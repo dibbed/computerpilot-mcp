@@ -71,6 +71,33 @@ def test_excel_inspect_and_list_sheets_use_real_workbook_metadata(tmp_path: Path
     assert listed["has_more"] is False
 
 
+def test_excel_sheet_pagination_only_summarizes_requested_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    excel = importlib.import_module("tools.documents.excel")
+    path = tmp_path / "sample.xlsx"
+    _workbook(path)
+    expected = excel.list_sheets(path, offset=0, max_items=2)["items"]
+    original = excel._sheet_summary
+    visited: list[int] = []
+
+    def counted(sheet: object, index: int) -> dict[str, object]:
+        visited.append(index)
+        return original(sheet, index)
+
+    monkeypatch.setattr(excel, "_sheet_summary", counted)
+    result = excel.list_sheets(path, offset=1, max_items=1)
+    assert visited == [1]
+    assert result["items"] == expected[1:]
+    assert result["total_count"] == 2
+
+    visited.clear()
+    result = excel.list_sheets(path, offset=10, max_items=1)
+    assert visited == []
+    assert result["items"] == []
+    assert result["total_count"] == 2
+
+
 def test_excel_inspect_and_list_sheets_are_registered_tools() -> None:
     tools = asyncio.run(create_server().list_tools())
     names = {tool.name for tool in tools}

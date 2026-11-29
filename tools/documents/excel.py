@@ -225,16 +225,17 @@ def list_sheets(
         raise ToolError("invalid_max_items", "max_items must be between 1 and 500.")
     target, workbook = load_excel(path)
     try:
+        sheets = workbook.worksheets
+        total = len(sheets)
         rows = [
             _sheet_summary(sheet, index)
-            for index, sheet in enumerate(workbook.worksheets)
+            for index, sheet in enumerate(sheets[offset : offset + max_items], start=offset)
         ]
-        total = len(rows)
         return {
             "ok": True,
             "path": str(target),
             **page(
-                rows[offset : offset + max_items],
+                rows,
                 total=total,
                 offset=offset,
                 limit=max_items,
