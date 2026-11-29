@@ -352,3 +352,25 @@ def test_validate_fast_and_full_paths(
 
     assert len(dependency_calls) == expected_dependency_calls
     assert len(full_calls) == expected_full_calls
+
+
+def test_native_bootstrap_clears_inherited_selection_in_source_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
+    monkeypatch.setenv("MCP_NATIVE_MANAGED_SHA", "stale")
+    bootstrap._prepare_native()
+    assert "MCP_NATIVE_MANAGED_SHA" not in os.environ
+
+
+@pytest.mark.parametrize("compatible", [False, True])
+def test_native_bootstrap_selects_only_verified_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compatible: bool,
+) -> None:
+    from scripts import native_wheel_bootstrap
+
+    (tmp_path / "RELEASE-MANIFEST.json").touch()
+    monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
+    monkeypatch.setenv("MCP_NATIVE_MANAGED_SHA", "stale")
+    target = tmp_path / ("a" * 64) if compatible else None
+    monkeypatch.setattr(native_wheel_bootstrap, "stage_bundled_wheel", lambda *args, **kwargs: target)
+    bootstrap._prepare_native()
+    assert os.environ["MCP_NATIVE_MANAGED_SHA"] == ("a" * 64 if compatible else "disabled")

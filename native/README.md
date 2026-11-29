@@ -2,8 +2,8 @@
 
 The optional PyO3/Maturin subproject accelerates pure changed-byte-span and
 JSON structural-depth computation. Python remains the authoritative fallback.
-Root requirements, source release packages and MCP startup do not require a
-native wheel. No wheel is automatically downloaded or built at runtime.
+Root requirements and MCP startup do not require a native wheel.
+Managed releases may bundle a wheel; no wheel is downloaded or built at runtime.
 
 `MCP_NATIVE_BACKEND=auto` (default, including an unset or blank setting) prefers
 Rust on the eligible execution paths when a compatible wheel is installed and
@@ -64,3 +64,26 @@ startup/catalog/health and first-use latency. This is not a live Tunnel
 measurement; p99 is exploratory at the default sample count. The acceptance
 workflow verifies that the default selects Rust when a compatible wheel exists,
 but does not publish production wheels.
+
+## Managed release wheel staging
+
+A schema-2 release manifest binds a platform wheel to its source SHA, digest
+and acceptance provenance. Bootstrap validates the bundle and actual Python
+compatibility tags, stages the wheel with offline pip into
+`.venv/managed-native/<wheel-sha256>`, and verifies installed files against
+the original wheel. The release archive must be authenticated independently
+by the operator; its manifest is not a cryptographic signature. No native
+code is loaded during staging, discovery or health checks.
+
+For extracted releases, a missing/incompatible selection cannot reuse a
+stale site-packages wheel. Source checkouts retain explicit installed-wheel
+experimentation. Managed native loading is lazy, rechecks the selected
+bundle and does not mutate sys.path or generate bytecode in the staged
+directory. The default selects only a compatible verified managed wheel;
+otherwise it falls back to Python. Explicit strict Rust mode fails closed.
+
+The native wheel must include the exact tracked LICENSE and NOTICE.txt.
+The notice records the complete license texts from the SHA-256-verified
+locked crate archives. license-inventory.json binds these files and Cargo.lock
+to the reviewed RustSec database revision. Any lock or notice change requires
+a refreshed review; the historical audit is not a current release clearance.

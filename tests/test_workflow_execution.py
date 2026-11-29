@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import ast
 import inspect
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -81,10 +83,15 @@ def test_cancellation_during_retry_backoff_prevents_next_attempt(tmp_path: Path,
 
     def cancel_during_backoff(seconds: float) -> None:
         current = store.get(workflow_id)
+        assert current["state"] == "running" and calls == 1
         store.request_cancel(workflow_id, current["version"])
 
     monkeypatch.setitem(ACTION_HANDLERS, "check_http", flaky)
-    monkeypatch.setattr("core.workflow_executor.time.sleep", cancel_during_backoff)
+    # Do not patch the shared stdlib time.sleep: SQLite contention retries
+    # in the store can otherwise trigger cancellation before the workflow starts.
+    monkeypatch.setattr("core.workflow_executor.time", SimpleNamespace(
+        monotonic=time.monotonic, sleep=cancel_during_backoff,
+    ))
     result = WorkflowExecutor(store, route_planner=NATIVE_ONLY_ROUTING).run(workflow_id)
 
     assert result["state"] == "cancelled"
