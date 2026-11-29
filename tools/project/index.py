@@ -140,8 +140,6 @@ def _read_version(path: Path, *, retain_source: bool) -> tuple[FileVersion, byte
     read = 0
     source: bytes | None = None
     with path.open("rb") as handle:
-        if _stat_identity(os.fstat(handle.fileno())) != identity:
-            raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
         if retain_source:
             source = handle.read(MAX_SOURCE_BYTES + 1)
             read = len(source)
