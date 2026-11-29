@@ -195,6 +195,15 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                         created = None
                 except (psutil.Error, OSError):
                     created = None
+                # A fresh native job owns its claim and its process tree. Keep
+                # the recovery marker in the resource store as well as the job
+                # row. Never overwrite a parent capability's dispatch identity.
+                if inherited_capability is None and created is not None:
+                    resource_id, resource_owner, _ = _parse_resource_capability(capability)
+                    if not resource_authority.record_resource_dispatch(
+                        resource_id, owner_token=resource_owner, process_pid=process.pid, process_created=created,
+                    ):
+                        raise ToolError("resource_dispatch_record_failed", "Could not persist native job dispatch identity.")
                 _update(db, job_id, pid=process.pid, pid_created=created)
                 started = time.monotonic()
                 deadline = started + spec["timeout_sec"]
