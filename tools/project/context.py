@@ -120,7 +120,8 @@ def _file_signature(files: tuple[Path, ...], root: Path) -> tuple[SourceSignatur
     rows: list[tuple[str, int, int, str]] = []
     for path in files:
         version = file_version(path)
-        rows.append((str(path), version.mtime_ns, version.size, version.content_sha256))
+        # Preserve canonical target identity and display spelling together.
+        rows.append((canonical_path(path) + "\0" + str(path), version.mtime_ns, version.size, version.content_sha256))
     if root.is_file():
         # File-only callers retain their original scope; project markers need a directory scope.
         inventory = ProjectInventory(root.parent, (), hashlib.sha256(canonical_path(root.parent).encode()).hexdigest(),
