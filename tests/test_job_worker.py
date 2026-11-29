@@ -321,8 +321,9 @@ def test_worker_spawn_owns_descendants_through_posix_process_group(
         process.close_ownership()
 
 
+@pytest.mark.parametrize("from_environment", [False, True])
 def test_worker_propagates_internal_resource_capability_to_child_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_environment: bool,
 ) -> None:
     path = tmp_path / "jobs.sqlite3"
     store = JobStore(path)
@@ -332,14 +333,17 @@ def test_worker_propagates_internal_resource_capability_to_child_environment(
         request_id="parent", owner_token="owner", category="test",
         claims=(coordination_claim(exclusive=True), path_claim(tmp_path, "write", scope="subtree")),
     )
+    assert resources.record_resource_dispatch("parent", owner_token="owner", process_pid=1234, process_created=123.0)
     capability = make_resource_capability("parent", "owner", resources.path)
+    if from_environment:
+        monkeypatch.setenv("COMPUTERPILOT_INTERNAL_RESOURCE_CAPABILITY", capability)
     spec = json.dumps(
         {
             "command": ["fake"],
             "cwd": str(tmp_path),
             "timeout_sec": 60.0,
             "encoding": "utf-8",
-            "_resource_capability": capability,
+            **({} if from_environment else {"_resource_capability": capability}),
         }
     )
     with closing(store.connect()) as db, db:
@@ -384,7 +388,9 @@ def test_worker_propagates_internal_resource_capability_to_child_environment(
 
     assert captured_env["COMPUTERPILOT_INTERNAL_RESOURCE_CAPABILITY"] == capability
     assert store.raw(job_id)["status"] == "succeeded"
-    assert resources.resource_request("parent")["state"] == "active"
+    parent = resources.resource_request("parent")
+    assert parent["state"] == "active"
+    assert parent["dispatch_pid"] == 1234 and parent["dispatch_process_created"] == 123.0
 
 
 @pytest.mark.parametrize("capability_state", ["forged", "scope", "released", "quarantined", "wrong_owner"])
@@ -678,3 +684,41 @@ def test_worker_records_failure_when_secondary_ownership_cleanup_also_fails(
     assert conflicting["reason"] == "resource_quarantined"
     if failure_phase in {"terminate", "alive"}:
         assert events.count("terminate") == 2
+
+
+def test_fresh_job_records_owned_dispatch_identity_before_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.resource_claims import RESOURCE_CAPABILITY_ENV, _parse_resource_capability
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    job_id = "d" * 32
+    _seed(store, job_id, tmp_path)
+    child_pid, child_created = 4321, 123.25
+    observations: list[tuple[int, float]] = []
+
+    def spawn(*args: object, **kwargs: object) -> SimpleNamespace:
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        request, owner, path = _parse_resource_capability(env[RESOURCE_CAPABILITY_ENV])
+
+        def wait(timeout: float | None = None) -> int:
+            row = WorkflowStore(path, recover=False).resource_request(request, expected_owner_token=owner)
+            assert row["category"] == "native.job" and row["state"] == "active"
+            assert row["dispatch_recorded_at"] is not None
+            observations.append((row["dispatch_pid"], row["dispatch_process_created"]))
+            return 0
+
+        return SimpleNamespace(pid=child_pid, poll=lambda: None, wait=wait, close_ownership=lambda: None)
+
+    original = psutil.Process
+
+    def process(pid: int | None = None) -> Any:
+        if pid == child_pid:
+            return SimpleNamespace(create_time=lambda: child_created)
+        return original(pid)
+
+    monkeypatch.setattr(job_worker, "spawn_owned_process", spawn)
+    monkeypatch.setattr(job_worker.psutil, "Process", process)
+    job_worker.run(store.path, job_id)
+    assert store.raw(job_id)["status"] == "succeeded"
+    assert observations == [(child_pid, child_created)]
+    assert WorkflowStore(tmp_path / "workflows.sqlite3", recover=False).health_summary()["active_resource_request_count"] == 0
