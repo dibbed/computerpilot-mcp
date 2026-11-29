@@ -528,7 +528,7 @@ def test_archive_refuses_windows_aliases_and_ancestor_conflicts(paths: list[str]
     members = _members()
     for name in paths:
         members[name] = b"" if name.endswith("/") else b"unsafe"
-    with pytest.raises(ValueError, match="Unsafe archive member path|Conflicting archive path"):
+    with pytest.raises(ValueError, match=r"Unsafe archive member path|Conflicting archive path"):
         _inspect(_zip(members))
 
 
