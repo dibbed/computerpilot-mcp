@@ -13,9 +13,12 @@ jobs:
   publish:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'main'
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.repository.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 55
     env:
       GH_TOKEN: ${{ github.token }}
       SHA: ${{ github.event.workflow_run.head_sha }}
@@ -48,38 +51,61 @@ jobs:
           python-version: "3.12"
 
       - name: Verify same-SHA validation workflows
+        id: gates
         if: steps.release.outputs.publish == 'true'
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          # One bounded budget for all gates, including the five native runners.
+          deadline=$((SECONDS + 2400))
           wait_for_workflow() {
-            workflow="$1"
-            for attempt in $(seq 1 90); do
-              json="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$SHA&event=push&per_page=10")"
-              status="$(jq -r '.workflow_runs[0].status // "missing"' <<<"$json")"
-              conclusion="$(jq -r '.workflow_runs[0].conclusion // ""' <<<"$json")"
-              if [[ "$status" == "completed" ]]; then
-                [[ "$conclusion" == "success" ]] || {
-                  echo "$workflow failed for $SHA: $conclusion" >&2
+            local workflow="$1" json run status conclusion id
+            while (( SECONDS < deadline )); do
+              json="$(timeout 30s gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$SHA&event=push&per_page=10")" || return 1
+              run="$(jq -ce '.workflow_runs[0] // {}' <<<"$json")" || return 1
+              if [[ "$run" != "{}" ]]; then
+                jq -e --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" '
+                  .head_sha == $sha and .head_branch == "main" and .event == "push" and
+                  .repository.full_name == $repo and .head_repository.full_name == $repo and
+                  (.id | type == "number" and . > 0)
+                ' <<<"$run" >/dev/null || {
+                  echo "$workflow returned unexpected workflow identity" >&2
                   return 1
                 }
-                return 0
+                status="$(jq -r '.status' <<<"$run")"
+                conclusion="$(jq -r '.conclusion // ""' <<<"$run")"
+                if [[ "$status" == "completed" ]]; then
+                  [[ "$conclusion" == "success" ]] || {
+                    echo "$workflow failed for $SHA: $conclusion" >&2
+                    return 1
+                  }
+                  id="$(jq -r '.id' <<<"$run")"
+                  [[ "$id" =~ ^[1-9][0-9]*$ ]] || return 1
+                  printf '%s\n' "$id"
+                  return 0
+                fi
               fi
               sleep 10
             done
             echo "Timed out waiting for $workflow on $SHA" >&2
             return 1
           }
-          wait_for_workflow "ci.yml"
-          wait_for_workflow "release-packaging.yml"
+          wait_for_workflow "ci.yml" >/dev/null
+          wait_for_workflow "release-packaging.yml" >/dev/null
+          native_run_id="$(wait_for_workflow "native-backend-acceptance.yml")"
+          echo "native_run_id=$native_run_id" >> "$GITHUB_OUTPUT"
 
       - name: Verify version and build artifacts
         if: steps.release.outputs.publish == 'true'
         shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          NATIVE_RUN_ID: ${{ steps.gates.outputs.native_run_id }}
         run: |
           set -euo pipefail
-          VERSION="${{ steps.release.outputs.version }}"
-          python -m scripts.package_release --version "$VERSION" --all --output-dir dist --json
+          [[ "$NATIVE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          python -m scripts.package_release --version "$VERSION" --all --ref "$SHA" --native-run-id "$NATIVE_RUN_ID" --output-dir dist --json
           (cd dist && sha256sum --check SHA256SUMS.txt)
           notes="docs/V${VERSION}-RELEASE-NOTES.md"
           test -s "$notes"
