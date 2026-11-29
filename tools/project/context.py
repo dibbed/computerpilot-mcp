@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import os
 import threading
 import time
@@ -21,7 +22,9 @@ from tools.project import service
 from tools.project.index import (
     CACHE_ENTRY_OVERHEAD_BYTES,
     CallMetadata,
+    ClassMetadata,
     FileVersion,
+    FunctionMetadata,
     PythonFileMetadata,
     _deep_size,
     file_version,
@@ -503,6 +506,54 @@ def _enclosing_definition(file: IndexedFile, line: int) -> Definition | None:
     return min(candidates, key=lambda item: ((item.end_line or item.line) - item.line, -item.line), default=None)
 
 
+class _EnclosingDefinitionSweep:
+    """Resolve owners for increasing call lines without rescanning every definition."""
+
+    def __init__(self, file: IndexedFile) -> None:
+        self._file = file
+        entries: list[FunctionMetadata | ClassMetadata] = [*file.metadata.functions, *file.metadata.classes]
+        # Original ties prefer functions before classes, then original metadata order.
+        self._starts = sorted(enumerate(entries), key=lambda entry: (entry[1].line, entry[0]))
+        self._active: list[tuple[int, int, int, int, FunctionMetadata | ClassMetadata]] = []
+        self._position = 0
+        self._last_line = -1
+        self._ordinal = -1
+        self._owner: Definition | None = None
+
+    def lookup(self, line: int) -> Definition | None:
+        if line < self._last_line:
+            return _enclosing_definition(self._file, line)
+        self._last_line = line
+        while self._position < len(self._starts):
+            ordinal, item = self._starts[self._position]
+            if item.line > line:
+                break
+            self._position += 1
+            end = item.end_line or item.line
+            if end >= line:
+                heapq.heappush(self._active, (end - item.line, -item.line, ordinal, end, item))
+        while self._active and self._active[0][3] < line:
+            heapq.heappop(self._active)
+        if not self._active:
+            self._ordinal = -1
+            self._owner = None
+            return None
+        _, _, ordinal, _, item = self._active[0]
+        if ordinal != self._ordinal:
+            self._ordinal = ordinal
+            self._owner = Definition(
+                file=self._file.relative,
+                module=self._file.module,
+                qualified_name=f"{self._file.module}.{item.qualified_name}",
+                local_name=item.qualified_name,
+                kind="function" if isinstance(item, FunctionMetadata) else "class",
+                line=item.line,
+                end_line=item.end_line,
+                signature=item.signature if isinstance(item, FunctionMetadata) else None,
+            )
+        return self._owner
+
+
 def _is_test_file(path: str) -> bool:
     parts = {part.casefold() for part in Path(path).parts}
     name = Path(path).name.casefold()
@@ -573,6 +624,9 @@ def _build_call_adjacency(
     stopped = False
     for file in index.files:
         imports = dict(file.imports)
+        owner_sweep: _EnclosingDefinitionSweep | None = None
+        resolved_calls = 0
+        definition_count = len(file.metadata.functions) + len(file.metadata.classes)
         for call in file.metadata.calls:
             if scanned % TRAVERSAL_BATCH == 0 and time.monotonic() > deadline:
                 budget.truncated = True
@@ -588,7 +642,11 @@ def _build_call_adjacency(
             target, evidence = _resolve_call(by_qualified, by_short, file.module, imports, call)
             if target is None:
                 continue
-            owner = _enclosing_definition(file, call.line)
+            # Sparse files keep the simple scan; dense resolved calls amortize the sweep.
+            if owner_sweep is None and resolved_calls == 8 and definition_count >= 32:
+                owner_sweep = _EnclosingDefinitionSweep(file)
+            owner = owner_sweep.lookup(call.line) if owner_sweep is not None else _enclosing_definition(file, call.line)
+            resolved_calls += 1
             edge = _CallEdge(
                 source=_identity(owner) if owner is not None else _module_identity(file),
                 target=_identity(target),
