@@ -9,7 +9,7 @@ import math
 import os
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -538,6 +538,23 @@ class ExtensionOwner:
                 self._runner_scope = None
 
 
+async def _wait_for_catalog_quiet(
+    last_notification: Callable[[], float],
+    max_wait: float,
+    *,
+    clock: Callable[[], float] = anyio.current_time,
+    sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+) -> None:
+    """Debounce a burst, but bound deferral under sustained notifications."""
+    quiet_period = 0.1
+    deadline = clock() + max(quiet_period, max_wait)
+    while True:
+        remaining = min(deadline, last_notification() + quiet_period) - clock()
+        if remaining <= 0:
+            return
+        await sleep(remaining)
+
+
 async def connect_and_discover_tools(
     owner: ExtensionOwner,
     registry: ExtensionRegistry | None = None,
@@ -559,11 +576,14 @@ async def connect_and_discover_tools(
     base_env = build_extension_environment(definition, parent=parent_env)
     owner._credential_values = tuple(base_env[name] for name in definition.environment.references)
     refresh_requested = anyio.Event()
+    last_refresh_notification = 0.0
     startup_deadline = time.monotonic() + startup_timeout
     session_id = f"{owner.extension_id}-gen{owner.generation}-{time.monotonic()}"
 
     async def notification(message: Any) -> None:
+        nonlocal last_refresh_notification
         if isinstance(message, types.ToolListChangedNotification):
+            last_refresh_notification = anyio.current_time()
             if owner.state_machine.can_transition(ExtensionState.DEGRADED):
                 owner.state_machine.transition(ExtensionState.DEGRADED, reason="catalog_refresh_pending")
             refresh_requested.set()
@@ -626,7 +646,7 @@ async def connect_and_discover_tools(
                     nonlocal refresh_requested, descriptors
                     while True:
                         await refresh_requested.wait()
-                        await anyio.sleep(0.1)
+                        await _wait_for_catalog_quiet(lambda: last_refresh_notification, discovery_timeout)
                         refresh_requested = anyio.Event()
                         try:
                             descriptors = await discover()

@@ -691,11 +691,22 @@ def test_existing_file_with_distinct_creation_and_write_times_is_readable(tmp_pa
 
 
 def test_deadline_discards_late_result_and_prevents_next_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from tools.filesystem import service
+    import time
+    from types import SimpleNamespace
+
+    from tools.filesystem import batch, service
 
     server = _server(tmp_path, monkeypatch)
     (tmp_path / "file.txt").write_text("data", encoding="utf-8")
     entered, release = threading.Event(), threading.Event()
+    expired = threading.Event()
+    clock = SimpleNamespace(
+        monotonic=lambda: time.monotonic() + (60 if expired.is_set() else 0),
+        sleep=time.sleep,
+    )
+    # Only advance the batch deadline clock, not the event loop or SQLite clock.
+    monkeypatch.setattr(batch, "time", clock)
+    monkeypatch.setattr(service, "time", clock)
     calls: list[bool] = []
     original = service.read_window
 
@@ -703,7 +714,7 @@ def test_deadline_discards_late_result_and_prevents_next_read(tmp_path: Path, mo
         calls.append(True)
         value = original(*args, **kwargs)
         entered.set()
-        assert release.wait(5)
+        assert release.wait(20)
         return value
 
     monkeypatch.setattr(service, "read_window", blocked)
@@ -712,14 +723,15 @@ def test_deadline_discards_late_result_and_prevents_next_read(tmp_path: Path, mo
         reader = server.native_read_batch_state
         task = asyncio.create_task(reader.execute(str(tmp_path), [
             {"id": "a", "path": "file.txt"}, {"id": "b", "path": "file.txt"},
-        ], timeout_sec=0.2))
+        ], timeout_sec=30))
         try:
-            assert await asyncio.to_thread(entered.wait, 2)
-            await asyncio.sleep(0.21)
+            # Expire only after the actual read returns, while it still owns its slot.
+            assert await asyncio.to_thread(entered.wait, 12), reader.snapshot()
+            expired.set()
             assert not task.done() and reader.snapshot()["active_reads"] == 1
         finally:
             release.set()
-        result = await task
+            result = await task
         assert result["ok"] is False and [row["status"] for row in result["items"]] == ["deadline", "deadline"]
         assert calls == [True] and reader.snapshot()["active_reads"] == 0
 

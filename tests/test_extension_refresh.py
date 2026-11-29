@@ -15,7 +15,7 @@ from mcp.server.context import ServerRequestContext
 from mcp.shared.subscriptions import ToolsListChanged
 from test_extension_bridge import bridge
 
-from core.extensions.manager import ExtensionLifecycleManager, connect_and_discover_tools
+from core.extensions.manager import ExtensionLifecycleManager, _wait_for_catalog_quiet, connect_and_discover_tools
 from core.extensions.models import LIMITS, ExtensionDefinition, ExtensionState
 from core.extensions.output import public_tool_descriptor
 from core.extensions.registry import CatalogLimitExceededError
@@ -154,6 +154,37 @@ def test_healthy_owned_connection_outlives_its_startup_deadline(tmp_path: Path) 
             stop.set()
 
     anyio.run(scenario)
+
+
+@pytest.mark.parametrize(
+    ("arrivals", "max_wait", "expected"),
+    [
+        ([0.08, 0.16, 0.24], 5.0, 0.34),
+        ([0.08, 0.16, 0.24, 0.32, 0.40], 0.35, 0.35),
+        ([], 5.0, 0.1),
+    ],
+)
+def test_catalog_refresh_waits_for_quiet_or_bounded_deadline(
+    arrivals: list[float], max_wait: float, expected: float,
+) -> None:
+    now = 0.0
+    latest = 0.0
+
+    def clock() -> float:
+        return now
+
+    async def sleep(delay: float) -> None:
+        nonlocal now, latest
+        now += delay
+        for arrival in arrivals:
+            if latest < arrival <= now:
+                latest = arrival
+
+    async def scenario() -> None:
+        await _wait_for_catalog_quiet(lambda: latest, max_wait, clock=clock, sleep=sleep)
+
+    anyio.run(scenario)
+    assert now == pytest.approx(expected)
 
 
 def test_real_provider_notification_flood_refreshes_a_coalesced_catalog(tmp_path: Path) -> None:
