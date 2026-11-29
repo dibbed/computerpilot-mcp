@@ -158,7 +158,7 @@ async def worker(backend: str, runs: int) -> dict[str, Any]:
         "machine": platform.machine(),
         "sdk_startup_catalog_health_ms": startup_ms,
         "backend_first_use_ms": first_use_ms,
-        "catalog_count": len(catalog),
+        "catalog_count": len(catalog.tools),
         "discovery_native_import": False,
         "cases": cases,
     }
