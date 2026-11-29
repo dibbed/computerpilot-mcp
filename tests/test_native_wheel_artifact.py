@@ -5,13 +5,18 @@ import hashlib
 import io
 import json
 import stat
+import subprocess
+import tarfile
 import zipfile
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from scripts.native_wheel_artifact import WORKFLOW_PATH, inspect_acceptance_payload, verify_release_artifact
 from scripts.native_wheel_fetch import GitHubArtifactAPI, collect_release_wheels
+from scripts.package_release import SUPPORTED_TARGETS, build_artifact
 
 SHA = "a" * 40
 VERSION = "0.1.0"
@@ -371,3 +376,140 @@ def test_download_rejects_unsafe_redirect(monkeypatch: pytest.MonkeyPatch, locat
     with pytest.raises(ValueError, match="Unsafe GitHub artifact download redirect"):
         api.archive("/repos/owner/repo/actions/artifacts/20/zip", 3)
     assert len(calls) == 1
+
+
+def _release_git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+
+def _commit_fixture(root: Path) -> str:
+    _release_git(root, "add", ".")
+    _release_git(root, "-c", "user.name=Tests", "-c", "user.email=tests@example.invalid", "commit", "-m", "fixture")
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+
+@pytest.fixture
+def native_release_repo(tmp_path: Path) -> tuple[Path, str]:
+    root = tmp_path / "source"
+    root.mkdir()
+    _release_git(root, "init")
+    (root / "core").mkdir()
+    (root / "native").mkdir()
+    (root / "core/config.py").write_text('class Settings:\n    version: str = "0.2.7"\n', encoding="utf-8")
+    (root / "pyproject.toml").write_text('[project]\nversion = "0.2.7"\n', encoding="utf-8")
+    (root / "native/pyproject.toml").write_text('[project]\nversion = "0.1.0"\n', encoding="utf-8")
+    (root / "native/Cargo.toml").write_text('[package]\nversion = "0.1.0"\n', encoding="utf-8")
+    return root, _commit_fixture(root)
+
+
+def _archive_members(path: Path) -> dict[str, bytes]:
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            return {name: archive.read(name) for name in archive.namelist()}
+    with tarfile.open(path, "r:gz") as archive:
+        result = {}
+        for member in archive.getmembers():
+            stream = archive.extractfile(member)
+            assert stream is not None
+            result[member.name] = stream.read()
+        return result
+
+
+@pytest.mark.parametrize("target", SUPPORTED_TARGETS)
+def test_release_embeds_one_verified_target_wheel(native_release_repo: tuple[Path, str], tmp_path: Path, target: str) -> None:
+    root, sha = native_release_repo
+    wheel = replace(_collect(_MatrixAPI())[target], source_commit=sha)
+    first = build_artifact(root, version="0.2.7", target=target, output_dir=tmp_path / "one", ref=sha, native_wheel=wheel)
+    second = build_artifact(root, version="0.2.7", target=target, output_dir=tmp_path / "two", ref=sha, native_wheel=wheel)
+    assert first.sha256 == second.sha256
+    prefix = "computerpilot-mcp-v0.2.7/"
+    contents = _archive_members(first.path)
+    manifest = json.loads(contents[prefix + "RELEASE-MANIFEST.json"])
+    native = manifest["native_wheel"]
+    assert manifest["schema_version"] == 2 and manifest["source_commit"] == sha
+    assert native["source_commit"] == sha and native["target"] == target
+    assert native["sha256"] == wheel.payload.sha256 and native["size_bytes"] == len(wheel.payload.data)
+    assert native["provenance"]["artifact_sha256"] == wheel.artifact_sha256
+    assert native["provenance"]["run_id"] == 11 and native["provenance"]["run_attempt"] == 2
+    assert [name for name in contents if name.endswith(".whl")] == [prefix + native["path"]]
+    assert contents[prefix + native["path"]] == wheel.payload.data
+    assert manifest["file_count"] + 1 == len(contents) == first.file_count
+
+
+@pytest.mark.parametrize("case", ["wrong_sha", "wrong_target", "corrupt", "bad_path", "bad_provenance"])
+def test_release_refuses_untrusted_wheel_before_writing(
+    native_release_repo: tuple[Path, str], tmp_path: Path, case: str,
+) -> None:
+    root, sha = native_release_repo
+    wheel = replace(_collect(_MatrixAPI())["windows-amd64"], source_commit=sha)
+    if case == "wrong_sha":
+        wheel = replace(wheel, source_commit="b" * 40)
+    elif case == "wrong_target":
+        wheel = replace(wheel, target="linux-amd64")
+    elif case == "corrupt":
+        wheel = replace(wheel, payload=replace(wheel.payload, data=b"corrupted"))
+    elif case == "bad_path":
+        wheel = replace(wheel, payload=replace(wheel.payload, filename="../" + wheel.payload.filename))
+    else:
+        wheel = replace(wheel, run_attempt=0)
+    output = tmp_path / "refused"
+    with pytest.raises(ValueError):
+        build_artifact(root, version="0.2.7", target="windows-amd64", output_dir=output, ref=sha, native_wheel=wheel)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("path", ["RELEASE-MANIFEST.json", "native/WHEELS/forged.whl"])
+def test_release_rejects_reserved_tracked_paths(native_release_repo: tuple[Path, str], tmp_path: Path, path: str) -> None:
+    root, _ = native_release_repo
+    tracked = root / path
+    tracked.parent.mkdir(parents=True, exist_ok=True)
+    tracked.write_bytes(b"untrusted")
+    sha = _commit_fixture(root)
+    with pytest.raises(RuntimeError, match="Reserved generated"):
+        build_artifact(root, version="0.2.7", target="windows-amd64", output_dir=tmp_path / "refused", ref=sha)
+
+
+def test_release_rejects_git_symlink_entry(native_release_repo: tuple[Path, str], tmp_path: Path) -> None:
+    root, _ = native_release_repo
+    blob = subprocess.check_output(["git", "hash-object", "-w", "--stdin"], input=b"../outside", cwd=root).decode().strip()
+    _release_git(root, "update-index", "--add", "--cacheinfo", f"120000,{blob},link")
+    _release_git(root, "-c", "user.name=Tests", "-c", "user.email=tests@example.invalid", "commit", "-m", "symlink")
+    with pytest.raises(RuntimeError, match="Non-regular"):
+        build_artifact(root, version="0.2.7", target="windows-amd64", output_dir=tmp_path / "refused")
+
+
+def test_native_release_cli_requires_complete_matrix(
+    native_release_repo: tuple[Path, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import package_release
+
+    root, sha = native_release_repo
+    monkeypatch.setattr(package_release, "PROJECT_ROOT", root)
+    output = tmp_path / "refused"
+    monkeypatch.setattr(package_release, "_collect_native", lambda *args: {})
+    with pytest.raises(RuntimeError, match="Incomplete native"):
+        package_release.main(["--version", "0.2.7", "--all", "--native-run-id", "11", "--ref", sha, "--output-dir", str(output)])
+    assert not output.exists()
+    with pytest.raises(SystemExit, match="requires --all"):
+        package_release.main(["--version", "0.2.7", "--target", "windows-amd64", "--native-run-id", "11"])
+
+
+def test_native_release_cli_embeds_complete_matrix(
+    native_release_repo: tuple[Path, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from scripts import package_release
+
+    root, sha = native_release_repo
+    monkeypatch.setattr(package_release, "PROJECT_ROOT", root)
+    wheels = {target: replace(wheel, source_commit=sha) for target, wheel in _collect(_MatrixAPI()).items()}
+    monkeypatch.setattr(package_release, "_collect_native", lambda *args: wheels)
+    output = tmp_path / "packages"
+    assert package_release.main([
+        "--version", "0.2.7", "--all", "--native-run-id", "11", "--ref", sha, "--output-dir", str(output), "--json",
+    ]) == 0
+    results = json.loads(capsys.readouterr().out)["artifacts"]
+    assert {result["target"] for result in results} == set(SUPPORTED_TARGETS)
+    for result in results:
+        contents = _archive_members(output / result["name"])
+        wheel = wheels[result["target"]].payload
+        assert contents["computerpilot-mcp-v0.2.7/native/wheels/" + wheel.filename] == wheel.data

@@ -130,6 +130,18 @@ def _wheel_metadata(data: bytes, filename: str, target: str, version: str) -> No
         _require(any(n.startswith("computerpilot_native/") and n.endswith(suffix) for n in names), "Native extension missing")
 
 
+def validate_wheel_payload(payload: WheelPayload, *, target: str, native_version: str) -> None:
+    """Recheck the immutable wheel bytes and target metadata at the packaging boundary."""
+    _require(target in PLATFORM_PATTERNS and bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", native_version)),
+             "Invalid target or version")
+    _require(0 < len(payload.data) <= MAX_ARCHIVE_BYTES and _sha256(payload.data) == payload.sha256,
+             "Wheel digest or size mismatch")
+    try:
+        _wheel_metadata(payload.data, payload.filename, target, native_version)
+    except (KeyError, TypeError, OverflowError, zipfile.BadZipFile, UnicodeError, csv.Error) as exc:
+        raise ValueError("Malformed wheel payload") from exc
+
+
 def _acceptance_reports(archive: zipfile.ZipFile, source_commit: str) -> None:
     report = _json(archive, "native-acceptance.json")
     _require(report.get("source_commit") == source_commit and report.get("output_parity") is True,
@@ -173,8 +185,9 @@ def inspect_acceptance_payload(archive_bytes: bytes, *, target: str, native_vers
             _require(report.get("identical") is True and report.get("filenames") == [filename, filename]
                      and report.get("sha256") == [digest, digest], "Reproducibility report mismatch")
             _acceptance_reports(archive, source_commit)
-            _wheel_metadata(data, filename, target, native_version)
-            return WheelPayload(filename, digest, data)
+            payload = WheelPayload(filename, digest, data)
+            validate_wheel_payload(payload, target=target, native_version=native_version)
+            return payload
     except (KeyError, TypeError, OverflowError, zipfile.BadZipFile, ET.ParseError, UnicodeError, csv.Error) as exc:
         raise ValueError("Malformed native acceptance archive") from exc
 
