@@ -928,3 +928,58 @@ def test_windows_stat_and_fstat_have_different_ctime_meanings(
         version, data = index._read_version(fixture, retain_source=retain)
         assert version.content_sha256 == hashlib.sha256(source).hexdigest()
         assert data == (source if retain else None)
+
+
+@pytest.mark.parametrize("change", ["add", "delete", "rename"])
+def test_context_rechecks_source_membership_during_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str,
+) -> None:
+    target = tmp_path / "app.py"
+    target.write_text("def old():\n    return 1\n", encoding="utf-8")
+    added = tmp_path / "new.py"
+    cache = project_context.ContextIndexCache(max_entries=4, max_bytes=4 * 1024 * 1024)
+    original = project_context._build_context_index
+    attempts = 0
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        attempts += 1
+        result = original(*args, **kwargs)
+        if attempts == 1:
+            if change == "add":
+                added.write_text("def fresh():\n    return 2\n", encoding="utf-8")
+            elif change == "delete":
+                target.unlink()
+            else:
+                target.rename(added)
+        return result
+
+    monkeypatch.setattr(project_context, "_build_context_index", observed)
+    index = cache.get(tmp_path, 5_000)
+    expected = {"app.old", "new.fresh"} if change == "add" else {"new.old"} if change == "rename" else set()
+    assert {item.qualified_name for item in index.definitions} == expected
+    assert index.freshness == "current" and attempts == 2
+    assert cache.get(tmp_path, 5_000) is index
+
+
+def test_context_does_not_publish_continuously_changing_membership(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache = project_context.ContextIndexCache()
+    (tmp_path / "app.py").write_text("def old():\n    return 1\n", encoding="utf-8")
+    original = project_context._build_context_index
+    attempts = 0
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        attempts += 1
+        result = original(*args, **kwargs)
+        (tmp_path / f"new_{attempts}.py").write_text("def fresh():\n    return 2\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(project_context, "_build_context_index", observed)
+    with pytest.raises(ToolError) as failure:
+        cache.get(tmp_path, 5_000)
+    assert failure.value.code == "context_stale"
+    assert attempts == project_context.MAX_CONTEXT_BUILD_ATTEMPTS
+    assert cache.stats()["entries"] == 0

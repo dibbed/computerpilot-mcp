@@ -103,11 +103,24 @@ class _ContextEntry:
     estimated_bytes: int
 
 
+def _discover_python_sources(root: Path, max_files: int) -> tuple[tuple[Path, ...], bool]:
+    discovered, truncated = service.iter_python_files(root, max_files)
+    return tuple(sorted(discovered, key=canonical_path)), truncated
+
+
+def _same_source_inventory(
+    left: tuple[Path, ...], right: tuple[Path, ...], left_truncated: bool, right_truncated: bool,
+) -> bool:
+    # WindowsPath equality folds case; the reported relative filenames must
+    # still reflect a case-only rename.
+    return left_truncated == right_truncated and tuple(map(str, left)) == tuple(map(str, right))
+
+
 def _file_signature(files: tuple[Path, ...], root: Path) -> tuple[SourceSignature, ProjectInventory]:
     rows: list[tuple[str, int, int, str]] = []
     for path in files:
         version = file_version(path)
-        rows.append((canonical_path(path), version.mtime_ns, version.size, version.content_sha256))
+        rows.append((str(path), version.mtime_ns, version.size, version.content_sha256))
     if root.is_file():
         # File-only callers retain their original scope; project markers need a directory scope.
         inventory = ProjectInventory(root.parent, (), hashlib.sha256(canonical_path(root.parent).encode()).hexdigest(),
@@ -305,8 +318,7 @@ class ContextIndexCache:
 
     def get(self, root: Path, max_files: int) -> ContextIndex:
         resolved = root.resolve(strict=False)
-        discovered, truncated = service.iter_python_files(resolved, max_files)
-        files = tuple(sorted(discovered, key=lambda path: canonical_path(path)))
+        files, truncated = _discover_python_sources(resolved, max_files)
         try:
             signature, inventory = _file_signature(files, resolved)
         except ToolError:
@@ -316,7 +328,8 @@ class ContextIndexCache:
         entry_key = (canonical_path(resolved), max_files)
         with self._lock:
             entry = self._entries.get(entry_key)
-            if inventory.complete and entry is not None and entry.signature == signature:
+            if (inventory.complete and entry is not None and entry.signature == signature
+                    and entry.index.scan_truncated == truncated):
                 self._entries.move_to_end(entry_key)
                 return entry.index
         self._begin_build(entry_key)
@@ -340,10 +353,25 @@ class ContextIndexCache:
     ) -> ContextIndex:
         current_signature = signature
         last_error: ToolError | None = None
+        refresh_inventory = False
         for _attempt in range(MAX_CONTEXT_BUILD_ATTEMPTS):
+            if refresh_inventory:
+                try:
+                    files, truncated = _discover_python_sources(resolved, max_files)
+                    current_signature, _ = _file_signature(files, resolved)
+                except ToolError as exc:
+                    if exc.code == "project_file_too_large":
+                        raise
+                    last_error = exc
+                    continue
+                except OSError:
+                    last_error = ToolError("context_stale", "Project sources changed during inventory refresh.")
+                    continue
+                refresh_inventory = False
             with self._lock:
                 entry = self._entries.get(entry_key)
-                if entry is not None and entry.signature == current_signature:
+                if (entry is not None and entry.signature == current_signature
+                        and entry.index.scan_truncated == truncated):
                     return entry.index
                 generation = self._generations.get(entry_key, 0)
             deadline = time.monotonic() + CONTEXT_INDEX_DEADLINE_SECONDS
@@ -353,21 +381,30 @@ class ContextIndexCache:
                 if exc.code == "project_file_too_large":
                     raise
                 last_error = exc
+                refresh_inventory = True
                 continue
             except OSError:
                 last_error = ToolError("context_stale", "Project sources changed while the context index was built.")
+                refresh_inventory = True
                 continue
             if index.deadline_exceeded:
                 return replace(index, freshness="stale")
             try:
                 after, inventory = _file_signature(files, resolved)
+                observed_files, observed_truncated = _discover_python_sources(resolved, max_files)
             except ToolError as exc:
                 if exc.code == "project_file_too_large":
                     raise
                 last_error = exc
+                refresh_inventory = True
                 continue
             except OSError:
                 last_error = ToolError("context_stale", "Project sources changed while the context index was built.")
+                refresh_inventory = True
+                continue
+            if not _same_source_inventory(files, observed_files, truncated, observed_truncated):
+                last_error = ToolError("context_stale", "Project source membership changed during context construction.")
+                refresh_inventory = True
                 continue
             # The metadata's version must also equal the final signature. A
             # file may change and revert between the two signature passes.
