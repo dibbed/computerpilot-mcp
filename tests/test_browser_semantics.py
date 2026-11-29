@@ -15,11 +15,13 @@ def test_snapshot_is_bounded_and_marks_truncation() -> None:
             url="https://example.test/",
             title=AsyncMock(return_value="Example"),
             evaluate=AsyncMock(
-                return_value=[
-                    {"role": "button", "name": "Download report", "text": "Download report", "tag": "button"},
-                    {"role": "textbox", "name": "Email", "label": "Email", "tag": "input"},
-                    {"role": "link", "name": "More information", "text": "More information", "tag": "a"},
-                ]
+                return_value={
+                    "nodes": [
+                        {"role": "button", "name": "Download report", "text": "Download report", "tag": "button"},
+                        {"role": "textbox", "name": "Email", "label": "Email", "tag": "input"},
+                    ],
+                    "source_node_count": 3,
+                }
             ),
         )
         result = await build_snapshot(page, generation=7, page_id="p1", max_nodes=2, max_text_chars=200)
@@ -27,6 +29,9 @@ def test_snapshot_is_bounded_and_marks_truncation() -> None:
         assert result["page_id"] == "p1"
         assert result["truncated"] is True
         assert result["node_count"] == 2
+        assert result["source_node_count"] == 3
+        page.evaluate.assert_awaited_once()
+        assert page.evaluate.await_args.args[1] == 2
         assert [node["ref"] for node in result["nodes"]] == ["n1", "n2"]
         assert result["nodes"][0]["role"] == "button"
         assert result["nodes"][0]["name"] == "Download report"
