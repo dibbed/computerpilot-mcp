@@ -29,7 +29,10 @@ def test_browser_snapshot_registers_refs_for_current_generation(monkeypatch: pyt
         page = SimpleNamespace(
             url="https://example.test/",
             title=AsyncMock(return_value="Example"),
-            evaluate=AsyncMock(return_value=[{"role": "button", "name": "Save", "text": "Save", "tag": "button"}]),
+            evaluate=AsyncMock(return_value={
+                "nodes": [{"role": "button", "name": "Save", "text": "Save", "tag": "button"}],
+                "source_node_count": 1,
+            }),
         )
         manager = BrowserManager()
         manager._sessions["s"] = Session(PoolKey("chromium", True), SimpleNamespace(), page, "chromium", True, generation=3)
@@ -53,10 +56,13 @@ def test_browser_query_returns_only_matching_nodes_and_uniqueness(monkeypatch: p
             url="https://example.test/",
             title=AsyncMock(return_value="Example"),
             evaluate=AsyncMock(
-                return_value=[
-                    {"role": "button", "name": "Save", "text": "Save", "tag": "button"},
-                    {"role": "button", "name": "Cancel", "text": "Cancel", "tag": "button", "test_id": "cancel"},
-                ]
+                return_value={
+                    "nodes": [
+                        {"role": "button", "name": "Save", "text": "Save", "tag": "button"},
+                        {"role": "button", "name": "Cancel", "text": "Cancel", "tag": "button", "test_id": "cancel"},
+                    ],
+                    "source_node_count": 2,
+                }
             ),
         )
         manager = BrowserManager()
