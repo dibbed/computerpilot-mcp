@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 from pathlib import Path
+from typing import Any
 from zipfile import ZipFile
 
 import pytest
@@ -226,9 +227,9 @@ def test_docx_offset_pages_preserve_grid_indices_and_text_limits(tmp_path: Path)
             cell.text = f"سلول {row_index}:{column}"
     table.cell(0, 0).merge(table.cell(1, 1))
     table.cell(2, 0).add_table(rows=1, cols=1).cell(0, 0).text = "Nested"
-    document.save(path)
-    loaded = Document(path)
-    expected = [
+    document.save(str(path))
+    loaded = Document(str(path))
+    expected: list[dict[str, Any]] = [
         {"kind": "paragraph", "index": index, "text": paragraph.text,
          "style": paragraph.style.name if paragraph.style is not None else None}
         for index, paragraph in enumerate(loaded.paragraphs)
