@@ -582,7 +582,7 @@ def test_indexed_call_resolution_respects_expired_budget(tmp_path: Path) -> None
 
 
 def test_enclosing_definition_sweep_matches_original_ties_and_intervals(tmp_path: Path) -> None:
-    from tools.project.context import IndexedFile, _EnclosingDefinitionSweep, _enclosing_definition
+    from tools.project.context import IndexedFile, _enclosing_definition, _EnclosingDefinitionSweep
     from tools.project.index import ClassMetadata, FileVersion, FunctionMetadata, PythonFileMetadata
 
     functions = (
