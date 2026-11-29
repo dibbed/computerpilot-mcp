@@ -7,7 +7,7 @@ from collections import defaultdict
 from typing import Any
 
 _SEMANTIC_SNAPSHOT_JS = r"""
-() => {
+(maxNodes) => {
   const implicitRole = (el) => {
     const explicit = el.getAttribute("role");
     if (explicit) return explicit.trim().toLowerCase();
@@ -87,9 +87,10 @@ _SEMANTIC_SNAPSHOT_JS = r"""
     "[contenteditable=true]", "h1", "h2", "h3", "h4", "h5", "h6"
   ].join(",");
 
-  return Array.from(document.querySelectorAll(selector))
-    .filter(isVisible)
-    .map((el) => {
+  // Count all visible candidates, but only project the requested prefix.
+  // Keep visibility and document order identical to the unbounded snapshot.
+  const visible = Array.from(document.querySelectorAll(selector)).filter(isVisible);
+  const nodes = visible.slice(0, maxNodes).map((el) => {
       const role = implicitRole(el);
       const name = accessibleName(el);
       const text = (el.innerText || el.textContent || "").trim();
@@ -113,6 +114,7 @@ _SEMANTIC_SNAPSHOT_JS = r"""
         value: input ? String(el.value || "") : null
       };
     });
+  return {nodes, source_node_count: visible.length};
 }
 """
 
@@ -151,9 +153,16 @@ async def build_snapshot(
 
     max_nodes = max(1, max_nodes)
     max_text_chars = max(1, max_text_chars)
-    raw = await page.evaluate(_SEMANTIC_SNAPSHOT_JS)
+    snapshot = await page.evaluate(_SEMANTIC_SNAPSHOT_JS, max_nodes)
+    raw = snapshot.get("nodes") if isinstance(snapshot, dict) else None
+    reported_count = snapshot.get("source_node_count") if isinstance(snapshot, dict) else None
     if not isinstance(raw, list):
         raw = []
+    source_node_count = (
+        max(len(raw), reported_count)
+        if isinstance(reported_count, int) and not isinstance(reported_count, bool)
+        else len(raw)
+    )
 
     nodes: list[dict[str, Any]] = []
     total_text_chars = 0
@@ -202,7 +211,7 @@ async def build_snapshot(
         nodes.append(node)
         total_text_chars += text_cost
 
-    if len(raw) > len(nodes):
+    if source_node_count > len(nodes):
         truncated = True
 
     title = await page.title()
@@ -214,7 +223,7 @@ async def build_snapshot(
         "generation": generation,
         "nodes": nodes,
         "node_count": len(nodes),
-        "source_node_count": len(raw),
+        "source_node_count": source_node_count,
         "text_chars": total_text_chars,
         "truncated": truncated,
     }
