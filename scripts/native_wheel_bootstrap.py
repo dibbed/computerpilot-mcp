@@ -6,6 +6,7 @@ No native code is imported here, and staging never changes sys.path.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -60,18 +61,13 @@ def _hex(value: object, length: int) -> bool:
     return isinstance(value, str) and re.fullmatch(rf"[0-9a-f]{{{length}}}", value) is not None
 
 
-def read_bundled_wheel(root: Path, *, project_version: str,
-                       supported_tags: Iterable[Tag] | None = None) -> WheelPayload | None:
-    """Return validated compatible wheel bytes, or None for source-only/incompatible hosts.
-
-    A corrupt or malformed bundle is an error, never a silent fallback.
-    Compatibility uses actual interpreter tags (including libc and ABI).
-    """
+def _read_bundle(root: Path, *, project_version: str) -> tuple[bytes, WheelPayload | None]:
+    """Read and validate the manifest and wheel independently of host compatibility."""
     root = root.resolve(strict=True)
     try:
         raw = _read(root, "RELEASE-MANIFEST.json", MAX_MANIFEST_BYTES)
     except FileNotFoundError:
-        return None
+        return b"", None
     manifest = json.loads(raw)
     if (not isinstance(manifest, dict) or manifest.get("project") != "computerpilot-mcp"
             or manifest.get("version") != project_version
@@ -80,7 +76,7 @@ def read_bundled_wheel(root: Path, *, project_version: str,
             or type(manifest.get("schema_version")) is not int):
         raise ValueError("Invalid release manifest identity")
     if manifest["schema_version"] == 1 and "native_wheel" not in manifest:
-        return None
+        return raw, None
     if manifest["schema_version"] != 2:
         raise ValueError("Unsupported native release manifest")
     native = manifest.get("native_wheel")
@@ -110,12 +106,30 @@ def read_bundled_wheel(root: Path, *, project_version: str,
         raise ValueError("Native wheel size mismatch")
     payload = WheelPayload(filename, digest, data)
     validate_wheel_payload(payload, target=manifest["target"], native_version=version)
-    name, wheel_version, build, tags = parse_wheel_filename(filename)
+    name, wheel_version, build, _ = parse_wheel_filename(filename)
     if name != "computerpilot-native" or str(wheel_version) != version or build:
         raise ValueError("Native wheel filename identity mismatch")
+    return raw, payload
+
+
+def read_bundled_wheel(root: Path, *, project_version: str,
+                       supported_tags: Iterable[Tag] | None = None) -> WheelPayload | None:
+    """A malformed bundle fails; an incompatible ABI/libc or source-only release falls back."""
+    _, payload = _read_bundle(root, project_version=project_version)
+    if payload is None:
+        return None
+    _, _, _, tags = parse_wheel_filename(payload.filename)
     if tags.isdisjoint(sys_tags() if supported_tags is None else supported_tags):
         return None
     return payload
+
+
+def bundle_fingerprint(root: Path, *, project_version: str) -> str:
+    raw, payload = _read_bundle(root, project_version=project_version)
+    digest = hashlib.sha256(raw)
+    if payload is not None:
+        digest.update(bytes.fromhex(payload.sha256))
+    return digest.hexdigest()
 
 
 def _verified_install(path: Path, payload: WheelPayload) -> None:
@@ -151,6 +165,28 @@ def _verified_install(path: Path, payload: WheelPayload) -> None:
             raise ValueError("Unexpected installed native wheel inventory")
 
 
+def _managed_venv(root: Path) -> Path:
+    venv = root / ".venv"
+    _regular(venv, directory=True)
+    _regular(venv / "pyvenv.cfg")
+    if Path(sys.prefix).resolve() != venv or sys.prefix == sys.base_prefix:
+        raise ValueError("Native wheel staging requires the project virtual environment")
+    return venv
+
+
+def verified_managed_package(root: Path, *, project_version: str, digest: str) -> Path:
+    """Revalidate the staged install on first use, never import an old site wheel."""
+    root = root.resolve(strict=True)
+    payload = read_bundled_wheel(root, project_version=project_version)
+    if payload is None or payload.sha256 != digest:
+        raise ValueError("Managed native selection differs from the compatible release wheel")
+    base = _managed_venv(root) / "managed-native"
+    _regular(base, directory=True)
+    target = base / digest
+    _verified_install(target, payload)
+    return target / "computerpilot_native"
+
+
 def stage_bundled_wheel(root: Path, *, project_version: str,
                         run: Callable[[list[str]], int]) -> Path | None:
     """Stage under the managed venv, never overwrite a live site-packages tree.
@@ -163,12 +199,7 @@ def stage_bundled_wheel(root: Path, *, project_version: str,
     payload = read_bundled_wheel(root, project_version=project_version)
     if payload is None:
         return None
-    venv = root / ".venv"
-    _regular(venv, directory=True)
-    _regular(venv / "pyvenv.cfg")
-    if Path(sys.prefix).resolve() != venv or sys.prefix == sys.base_prefix:
-        raise ValueError("Native wheel staging requires the project virtual environment")
-    base = venv / "managed-native"
+    base = _managed_venv(root) / "managed-native"
     base.mkdir(exist_ok=True)
     _regular(base, directory=True)
     target = base / payload.sha256

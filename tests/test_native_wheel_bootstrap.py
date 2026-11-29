@@ -201,3 +201,21 @@ def test_wheel_link_is_refused(tmp_path: Path) -> None:
         pytest.skip("host cannot create file symlinks")
     with pytest.raises(ValueError, match="link or non-regular"):
         bootstrap.read_bundled_wheel(tmp_path, project_version="0.9.0", supported_tags=[TAG])
+
+
+def test_bundle_fingerprint_tracks_same_size_manifest_and_refuses_corrupt_wheel(tmp_path: Path) -> None:
+    manifest, payload = _fixture(tmp_path)
+    before = bootstrap.bundle_fingerprint(tmp_path, project_version="0.9.0")
+    manifest["native_wheel"]["provenance"]["run_id"] = 3
+    _manifest(tmp_path, manifest)
+    assert bootstrap.bundle_fingerprint(tmp_path, project_version="0.9.0") != before
+    (tmp_path / manifest["native_wheel"]["path"]).write_bytes(b"x" * len(payload.data))
+    with pytest.raises(ValueError, match="digest"):
+        bootstrap.bundle_fingerprint(tmp_path, project_version="0.9.0")
+
+
+def test_verified_managed_package_refuses_stale_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fixture(tmp_path)
+    monkeypatch.setattr(bootstrap, "sys_tags", lambda: iter([TAG]))
+    with pytest.raises(ValueError, match="selection differs"):
+        bootstrap.verified_managed_package(tmp_path, project_version="0.9.0", digest="f" * 64)

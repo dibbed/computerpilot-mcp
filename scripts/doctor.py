@@ -37,6 +37,12 @@ def fingerprint(root: Path, mode: str, profile: str) -> str:
     """Hash inputs, never persist configuration values or credentials."""
     digest = hashlib.sha256()
     digest.update(json.dumps([sys.executable, sys.version, sys.prefix, mode, profile]).encode())
+    manifest = root / "RELEASE-MANIFEST.json"
+    if manifest.exists() or manifest.is_symlink():
+        from core.config import SETTINGS
+        from scripts.native_wheel_bootstrap import bundle_fingerprint
+
+        digest.update(bundle_fingerprint(root, project_version=SETTINGS.version).encode("ascii"))
     paths = {root / name for name in (
         "requirements.txt", "requirements-runtime.txt", "requirements-quality.txt",
         "requirements-browser.txt", "requirements-dev.txt", "pyproject.toml", "main.py",

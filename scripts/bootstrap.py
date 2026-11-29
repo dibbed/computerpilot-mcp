@@ -69,6 +69,7 @@ def _required_imports() -> tuple[str, ...]:
         "openpyxl",
         "docx",
         "pypdf",
+        "packaging",
         "reportlab",
         "pytest",
         "ruff",
@@ -299,6 +300,31 @@ def _ensure_dependencies(*, refresh: bool = False) -> None:
     marker.write_text(expected, encoding="ascii")
 
 
+def _release_bundle_present() -> bool:
+    manifest = ROOT / "RELEASE-MANIFEST.json"
+    return manifest.exists() or manifest.is_symlink()
+
+
+def _prepare_native() -> None:
+    # Never inherit a stale selection across a source checkout or release upgrade.
+    os.environ.pop("MCP_NATIVE_MANAGED_SHA", None)
+    if not _release_bundle_present():
+        return
+    os.environ["MCP_NATIVE_MANAGED_SHA"] = "disabled"
+    try:
+        from core.config import SETTINGS
+        from scripts.native_wheel_bootstrap import stage_bundled_wheel
+
+        target = stage_bundled_wheel(
+            ROOT, project_version=SETTINGS.version,
+            run=lambda command: _run(command, timeout=120).returncode,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise BootstrapError(f"Native bundle validation or offline staging failed ({type(exc).__name__}).", 13) from None
+    if target is not None:
+        os.environ["MCP_NATIVE_MANAGED_SHA"] = target.name
+
+
 def _full_doctor(mode: str, profile: str) -> None:
     result = _run([sys.executable, "-m", "scripts.doctor", "--mode", mode, "--profile", profile], timeout=900)
     if result.returncode:
@@ -319,12 +345,15 @@ def validate() -> tuple[str, str]:
     try:
         with exclusive_file_lock(ROOT / ".agent_state/startup-validation.lock", timeout_sec=900, label="startup validation"):
             repaired = _repair_dependencies()
-            if not repaired and _doctor_check(mode, profile):
-                print("[3/5] Successful startup fingerprint unchanged.")
-                print("[4/5] Fast checks complete.")
-                return mode, profile
+            if not repaired and (not _release_bundle_present() or imports_healthy()):
+                _prepare_native()
+                if _doctor_check(mode, profile):
+                    print("[3/5] Successful startup fingerprint unchanged.")
+                    print("[4/5] Fast checks complete.")
+                    return mode, profile
 
             _ensure_dependencies(refresh=repaired)
+            _prepare_native()
             print("[4/5] Running full startup doctor...")
             _full_doctor(mode, profile)
     except OSError as exc:
