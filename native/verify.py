@@ -5,17 +5,20 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 import platform
 import random
 import statistics
+import tempfile
 import time
 from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-from core.extensions.transport import scan_json_depth
-from tools.filesystem.service import _changed_bytes
+from core.extensions.transport import BoundedByteFrameReader, FrameDepthExceededError, scan_json_depth
+from core.native_acceleration import native_kernels
+from tools.filesystem.service import _changed_bytes, atomic_write
 
 native = import_module("computerpilot_native")
 
@@ -96,11 +99,41 @@ def benchmark() -> dict[str, Any]:
     return rows
 
 
+def verify_runtime() -> None:
+    old_mode = os.environ.get("MCP_NATIVE_BACKEND")
+    os.environ["MCP_NATIVE_BACKEND"] = "rust"
+    try:
+        assert native_kernels() is native
+        reader = BoundedByteFrameReader(max_json_depth=2)
+        assert reader.feed_chunk('{"payload":"فارسی🌱"}\n'.encode("utf-8")) == ['{"payload":"فارسی🌱"}']
+        try:
+            reader.feed_chunk(b"[[[]]]\n")
+        except FrameDepthExceededError:
+            pass
+        else:
+            raise AssertionError("Native frame accepted excessive nesting")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "span.txt"
+            path.write_text("abcde", encoding="utf-8")
+            result = atomic_write(
+                path, "abXYZde", encoding="utf-8", create_parents=False, backup=False, validate_python=False,
+            )
+            assert result["bytes_changed"] == 3
+            assert path.read_text(encoding="utf-8") == "abXYZde"
+    finally:
+        if old_mode is None:
+            os.environ.pop("MCP_NATIVE_BACKEND", None)
+        else:
+            os.environ["MCP_NATIVE_BACKEND"] = old_mode
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    verify_runtime()
     report = {
+        "runtime_opt_in_verified": True,
         "platform": platform.platform(),
         "python": platform.python_version(),
         "verification": verify(),

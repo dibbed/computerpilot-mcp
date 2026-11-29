@@ -30,6 +30,7 @@ from core.backups import BACKUP_RETENTION
 from core.config import SETTINGS, ensure_runtime_dirs, resolve_path
 from core.errors import ToolError
 from core.executor import run_bounded
+from core.native_acceleration import native_kernels
 from core.response import page, sha256_bytes
 from core.state_paths import unlinked_directory_tree, unlinked_regular_file
 
@@ -473,6 +474,8 @@ def atomic_write(
         raise FileExistsError(f"Target already exists: {path}")
     if existed and not path.is_file():
         raise ToolError("not_a_file", f"Target is not a regular file: {path}")
+    # Resolve an explicitly requested native backend before any write side effect.
+    kernels = native_kernels()
     if create_parents:
         path.parent.mkdir(parents=True, exist_ok=True)
     if not path.parent.is_dir():
@@ -503,6 +506,11 @@ def atomic_write(
         }
     if validate_python:
         _validate_python(path, content)
+    # Compute the pure result before backup/publication. Native failures must
+    # not turn a completed file replacement into a reported tool failure.
+    bytes_changed = None
+    if old_raw is not None:
+        bytes_changed = kernels.changed_bytes(old_raw, new_raw) if kernels is not None else _changed_bytes(old_raw, new_raw)
     backup_path = _backup_file(path, old_hash or "unknown") if existed and backup else None
     original_mode = stat.S_IMODE(path.stat().st_mode) if existed else None
     descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
@@ -529,7 +537,7 @@ def atomic_write(
         "created": not existed,
         "bytes_before": old_size,
         "bytes_after": len(new_raw),
-        "bytes_changed": _changed_bytes(old_raw, new_raw) if old_raw is not None else None,
+        "bytes_changed": bytes_changed,
         "sha256_before": old_hash,
         "sha256": new_hash,
         "encoding": old_encoding,

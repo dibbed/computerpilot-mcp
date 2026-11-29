@@ -82,6 +82,7 @@ fn scan_json_depth_utf8(
 
 #[pymodule]
 fn computerpilot_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(changed_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(scan_json_depth_utf8, module)?)?;
     Ok(())

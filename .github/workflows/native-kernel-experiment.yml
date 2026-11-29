@@ -34,8 +34,8 @@ jobs:
       - name: Rust format and tests
         run: |
           cargo +stable fmt --manifest-path native/Cargo.toml -- --check
-          cargo +stable test --manifest-path native/Cargo.toml
-          cargo +stable clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
+          cargo +stable test --locked --manifest-path native/Cargo.toml
+          cargo +stable clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
       - name: Build and install local wheel
         shell: python
         run: |
@@ -44,7 +44,7 @@ jobs:
           import sys
 
           subprocess.run(
-              [sys.executable, "-m", "maturin", "build", "--release", "--manifest-path",
+              [sys.executable, "-m", "maturin", "build", "--locked", "--release", "--manifest-path",
                "native/Cargo.toml", "--out", "native/dist"],
               check=True,
           )
@@ -52,7 +52,7 @@ jobs:
           if len(wheels) != 1:
               raise SystemExit("Expected exactly one experimental wheel")
           subprocess.run([sys.executable, "-m", "pip", "install", str(wheels[0])], check=True)
-      - name: Compare Python and Rust kernels
+      - name: Compare Python and Rust kernels and opted-in runtime paths
         run: python -m native.verify --output native-benchmark.json
       - name: Retain benchmark and dependency resolution
         uses: actions/upload-artifact@v4
