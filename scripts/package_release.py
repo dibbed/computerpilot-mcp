@@ -76,7 +76,7 @@ class ArtifactResult:
 
 def _git(root: Path, *args: str, text: bool = False) -> bytes | str:
     result = subprocess.run(
-        ["git", *args],
+        ["git", "--no-replace-objects", *args],
         cwd=root,
         capture_output=True,
         check=False,
@@ -86,6 +86,15 @@ def _git(root: Path, *args: str, text: bool = False) -> bytes | str:
         stderr = result.stderr if text else result.stderr.decode("utf-8", errors="replace")
         raise RuntimeError(f"git {' '.join(args)} failed: {stderr[-1000:]}")
     return result.stdout
+
+
+def _resolve_commit(root: Path, ref: str) -> str:
+    commit = _git(root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}", text=True)
+    assert isinstance(commit, str)
+    commit = commit.strip()
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit):
+        raise RuntimeError("Could not resolve an immutable source commit.")
+    return commit
 
 
 def tracked_entries(root: Path, ref: str = "HEAD") -> list[GitEntry]:
@@ -151,20 +160,17 @@ def _entries_for_target(entries: list[GitEntry], target: str) -> list[GitEntry]:
 
 def _manifest(
     *,
-    root: Path,
-    ref: str,
+    source_commit: str,
     version: str,
     target: str,
     entries: list[GitEntry],
 ) -> bytes:
-    commit = _git(root, "rev-parse", ref, text=True)
-    assert isinstance(commit, str)
     payload = {
         "schema_version": 1,
         "project": "computerpilot-mcp",
         "version": version,
         "target": target,
-        "source_commit": commit.strip(),
+        "source_commit": source_commit,
         "file_count": len(entries),
         "bundled_tunnel_runtime_included": False,
         "managed_tunnel_runtime": True,
@@ -249,13 +255,14 @@ def build_artifact(
     output_dir: Path,
     ref: str = "HEAD",
 ) -> ArtifactResult:
+    ref = _resolve_commit(root, ref)
     validate_version(root, ref, version)
     entries = _entries_for_target(tracked_entries(root, ref), target)
     prefix = _archive_prefix(version)
     output_dir.mkdir(parents=True, exist_ok=True)
     suffix = ".zip" if target.startswith("windows-") else ".tar.gz"
     output = output_dir / f"{prefix}-{target}{suffix}"
-    manifest = _manifest(root=root, ref=ref, version=version, target=target, entries=entries)
+    manifest = _manifest(source_commit=ref, version=version, target=target, entries=entries)
     if suffix == ".zip":
         _write_zip(root, ref, output, prefix=prefix, entries=entries, manifest=manifest)
     else:
@@ -295,14 +302,16 @@ def main(argv: list[str] | None = None) -> int:
     if not targets:
         raise SystemExit("At least one --target or --all is required.")
     output_dir = args.output_dir if args.output_dir.is_absolute() else PROJECT_ROOT / args.output_dir
+    source_commit = _resolve_commit(PROJECT_ROOT, args.ref)
     results = [
-        build_artifact(PROJECT_ROOT, version=args.version, target=target, output_dir=output_dir, ref=args.ref)
+        build_artifact(PROJECT_ROOT, version=args.version, target=target, output_dir=output_dir, ref=source_commit)
         for target in targets
     ]
     checksum_path = write_checksums(results, output_dir)
     payload = {
         "version": args.version,
         "ref": args.ref,
+        "source_commit": source_commit,
         "artifacts": [result.to_dict() for result in results],
         "checksums": str(checksum_path),
     }
