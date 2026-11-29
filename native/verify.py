@@ -12,6 +12,7 @@ import statistics
 import tempfile
 import time
 from collections.abc import Callable
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -55,8 +56,8 @@ def verify() -> dict[str, int]:
             text = "".join(chars)
             raw = text.encode("utf-8")
             for ceiling in (-1, 0, 1, 2, 32):
-                expected = _depth_outcome(lambda text=text, ceiling=ceiling: scan_json_depth(text, ceiling))
-                actual = _depth_outcome(lambda raw=raw, ceiling=ceiling: native.scan_json_depth_utf8(raw, ceiling))
+                expected = _depth_outcome(partial(scan_json_depth, text, ceiling))
+                actual = _depth_outcome(partial(native.scan_json_depth_utf8, raw, ceiling))
                 assert actual == expected, (text, ceiling, actual, expected)
                 depth_cases += 1
     return {"span_cases": span_cases, "depth_cases": depth_cases}
@@ -72,6 +73,10 @@ def _measure(function: Callable[[], int]) -> dict[str, float]:
         samples.append((time.perf_counter_ns() - start) / 1_000_000)
     samples.sort()
     return {"median_ms": statistics.median(samples), "min_ms": samples[0], "max_ms": samples[-1]}
+
+
+def _native_depth(text: str) -> int:
+    return native.scan_json_depth_utf8(text.encode("utf-8"), 32)
 
 
 def benchmark() -> dict[str, Any]:
@@ -92,9 +97,9 @@ def benchmark() -> dict[str, Any]:
     }
     for name, text in texts.items():
         rows[name] = {
-            "python": _measure(lambda text=text: scan_json_depth(text)),
+            "python": _measure(partial(scan_json_depth, text)),
             # Include encoding in the timed boundary, since the current caller owns a str.
-            "rust": _measure(lambda text=text: native.scan_json_depth_utf8(text.encode("utf-8"), 32)),
+            "rust": _measure(partial(_native_depth, text)),
         }
     return rows
 

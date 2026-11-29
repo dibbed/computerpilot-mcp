@@ -39,3 +39,23 @@ provenance; measure MCP workload p95, peak process-tree RSS, cancellation
 and event-loop behavior; verify Python and native full integration suites,
 cross-architecture wheel builds, and packaging. A microbenchmark alone is
 not sufficient.
+
+## Native backend acceptance (experimental)
+
+The separate Native Backend Acceptance workflow exercises the five supported
+native host architectures rather than treating source archive generation as
+native execution. It records the resolved Rust dependency license/source
+inventory, toolchain versions, actual built wheel, independent clean rebuild
+hashes, and installation/parity on Python 3.10 and 3.12. The full Python 3.12
+suite runs with explicit Rust selection; Python 3.10 exercises focused guarded
+runtime and ABI checks. The dependency inventory is evidence for review, not a
+completed license or vulnerability audit.
+
+`python -m native.acceptance --output native-acceptance.json --runs 30`
+compares fresh Python and Rust processes using committed source exports,
+including actual in-memory MCP SDK file writes and extension frame decoding
+plus SDK JSON-RPC validation. Output digests must agree. It reports latency
+percentiles, CPU samples, sampled process-tree RSS and available I/O counters,
+startup/catalog/health and first-use latency. This is not a live Tunnel
+measurement; p99 is exploratory at the default sample count. No default
+backend change or production wheel publication is implied by this workflow.
