@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 from collections import Counter
@@ -530,8 +531,9 @@ def test_concurrent_metadata_waiters_share_version_reads_during_mutation(
         assert second.result(timeout=5) is result
 
 
+@pytest.mark.parametrize("custom_loader", [False, True])
 def test_metadata_cache_bounds_retries_for_continuous_content_race(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, custom_loader: bool,
 ) -> None:
     from tools.project import index
 
@@ -544,8 +546,9 @@ def test_metadata_cache_bounds_retries_for_continuous_content_race(
         reads += 1
         raise ToolError("project_file_changed_during_parse", "Python source changed while being read")
 
-    monkeypatch.setattr(index, "file_version", changing)
-    cache = PythonMetadataCache(max_files=2, max_bytes=1024 * 1024)
+    monkeypatch.setattr(index, "file_version" if custom_loader else "read_source_snapshot", changing)
+    cache = PythonMetadataCache(max_files=2, max_bytes=1024 * 1024,
+                                loader=build_python_metadata if custom_loader else None)
     with pytest.raises(ToolError) as failure:
         cache.get(target)
     assert failure.value.code == "project_file_changed_during_parse"
@@ -781,3 +784,100 @@ def test_project_discovery_sorts_before_cap(tmp_path: Path) -> None:
 
     assert [path.name for path in files] == ["a.py", "b.py"]
     assert truncated is True
+
+
+def test_default_metadata_parse_uses_exact_hashed_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import index
+
+    target = tmp_path / "race.py"
+    original = b"def old():\n    return 1\n"
+    target.write_bytes(original)
+    stat_before = target.stat()
+    actual_open = index.tokenize.open
+
+    def aba_open(path: Path) -> Any:
+        # Simulate A -> B -> A between version checks while an independently
+        # opened parser sees B. The default cache must never use this second open.
+        target.write_bytes(b"def new():\n    return 2\n")
+        try:
+            import io
+
+            with actual_open(path) as handle:
+                return io.StringIO(handle.read())
+        finally:
+            target.write_bytes(original)
+            os.utime(target, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+
+    monkeypatch.setattr(index.tokenize, "open", aba_open)
+    cache = PythonMetadataCache(max_files=4, max_bytes=1024 * 1024)
+    metadata, version = cache.get_versioned(target)
+    assert metadata.functions[0].qualified_name == "old"
+    assert version.content_sha256 == hashlib.sha256(original).hexdigest()
+    assert cache.get(target) is metadata
+
+
+@pytest.mark.parametrize("source", [
+    b"# coding: latin-1\r\ndef caf\xe9():\r\n    return 'caf\xe9'\r\n",
+    b"\xef\xbb\xbfdef hello():\n    return '\xd8\xb3\xd9\x84\xd8\xa7\xd9\x85'\n",
+    b"def broken(:\n", b"# coding: not-a-codec\n", b"\xffinvalid\n",
+])
+def test_snapshot_metadata_matches_tokenize_open(tmp_path: Path, source: bytes) -> None:
+    target = tmp_path / "encoded.py"
+    target.write_bytes(source)
+    expected = build_python_metadata(target)
+    metadata, version = PythonMetadataCache().get_versioned(target)
+    assert metadata == expected
+    assert version.content_sha256 == hashlib.sha256(source).hexdigest()
+
+
+def test_default_cold_load_reads_source_twice_not_three_times(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import index
+
+    target = tmp_path / "app.py"
+    target.write_bytes(b"def old():\n    return 1\n")
+    reads: list[str] = []
+    snapshot, version = index.read_source_snapshot, index.file_version
+
+    def read_snapshot(path: Path) -> index.SourceSnapshot:
+        reads.append("snapshot")
+        return snapshot(path)
+
+    def read_version(path: Path) -> index.FileVersion:
+        reads.append("version")
+        return version(path)
+
+    monkeypatch.setattr(index, "read_source_snapshot", read_snapshot)
+    monkeypatch.setattr(index, "file_version", read_version)
+    cache = PythonMetadataCache()
+    first = cache.get(target)
+    assert reads == ["snapshot", "version"]
+    assert cache.get(target) is first
+    assert reads == ["snapshot", "version", "version"]
+
+
+def test_context_rejects_metadata_from_transient_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "app.py"
+    original = b"def foo():\n    return 1\n"
+    target.write_bytes(original)
+    stat_before = target.stat()
+    calls = 0
+    original_metadata = service.python_metadata_versioned
+
+    def transient(path: Path) -> tuple[PythonFileMetadata, Any]:
+        nonlocal calls
+        calls += 1
+        if calls != 1:
+            return original_metadata(path)
+        target.write_bytes(b"def bar():\n    return 2\n")
+        try:
+            return original_metadata(path)
+        finally:
+            target.write_bytes(original)
+            os.utime(target, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+
+    monkeypatch.setattr(service, "python_metadata_versioned", transient)
+    cache = project_context.ContextIndexCache(max_entries=4, max_bytes=4 * 1024 * 1024)
+    result = cache.get(tmp_path, 5000)
+    assert result.freshness == "current"
+    assert [item.qualified_name for item in result.definitions] == ["app.foo"]
+    assert calls == 2

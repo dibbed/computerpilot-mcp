@@ -195,8 +195,7 @@ def _build_context_index(
                 outside_root.append(relative)
                 continue
         module = service.module_name(root, path) if root.is_dir() else path.stem
-        version = file_version(path)
-        metadata = service.python_metadata(path)
+        metadata, version = service.python_metadata_versioned(path)
         versions.append((relative, version))
         if metadata.parse_error:
             if len(parse_errors) < 20:
@@ -370,7 +369,15 @@ class ContextIndexCache:
             except OSError:
                 last_error = ToolError("context_stale", "Project sources changed while the context index was built.")
                 continue
-            if after != current_signature and (inventory.complete or after[:-1] != current_signature[:-1]):
+            # The metadata's version must also equal the final signature. A
+            # file may change and revert between the two signature passes.
+            final_versions = {row[0]: row[1:] for row in after[:-1]}
+            versions_match = all(
+                final_versions.get(canonical_path(resolved / relative if resolved.is_dir() else resolved))
+                == (version.mtime_ns, version.size, version.content_sha256)
+                for relative, version in index.versions
+            )
+            if not versions_match or (after != current_signature and (inventory.complete or after[:-1] != current_signature[:-1])):
                 current_signature = after
                 last_error = None
                 continue
