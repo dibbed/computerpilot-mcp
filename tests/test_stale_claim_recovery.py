@@ -304,3 +304,26 @@ def test_sigkill_recovery_releases_after_owned_command_is_gone(tmp_path: Path) -
         if owner.poll() is None:
             owner.kill()
             owner.wait(timeout=10)
+
+
+def test_inaccessible_native_dispatch_identity_remains_fenced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999999-202.000000-inaccessible"
+    _reserve(store, "inaccessible-child", owner)
+    assert store.record_resource_dispatch(
+        "inaccessible-child", owner_token=owner, process_pid=999997, process_created=123.0,
+    )
+    original = psutil.Process
+
+    def inaccessible(pid: int | None = None) -> psutil.Process:
+        if pid == 999997:
+            raise psutil.AccessDenied(pid)
+        return original(pid)
+
+    monkeypatch.setattr(psutil, "Process", inaccessible)
+    result = store.reserve_resource_claims(
+        request_id="blocked-by-inaccessible-child", owner_token="other-owner", claims=CLAIMS, category="native.command",
+    )
+    assert result["admitted"] is False and result["reason"] == "resource_quarantined"
+    row = store.resource_request("inaccessible-child")
+    assert row["state"] == "quarantined" and row["reason"] == "stale_native_owner_command_alive"

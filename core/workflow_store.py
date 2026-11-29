@@ -3391,8 +3391,11 @@ class WorkflowStore:
                 and process.status() != psutil.STATUS_ZOMBIE
             ):
                 return True
-        except (psutil.Error, OSError):
+        except psutil.NoSuchProcess:
             pass
+        except (psutil.Error, OSError):
+            # An inaccessible identity is not evidence that the child exited.
+            return True
         if os.name != "nt":
             kill_group = getattr(os, "killpg", None)
             if kill_group is None:
