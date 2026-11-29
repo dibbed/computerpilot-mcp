@@ -181,6 +181,13 @@ class SearchSnapshotStore:
                     handle.flush()
                     os.fsync(handle.fileno())
                     written_identity = _file_identity(os.fstat(handle.fileno()))
+                # Windows may update last-write timestamps when the handle closes.
+                try:
+                    closed_identity = _file_identity(temp_path.stat())
+                except OSError:
+                    closed_identity = None
+                if closed_identity is not None and closed_identity[:3] != written_identity[:3]:
+                    closed_identity = None
                 os.replace(temp_path, final_path)
                 self._enforce_quota_locked(protect=final_path, now=now)
             except BaseException:
@@ -195,7 +202,7 @@ class SearchSnapshotStore:
             except OSError:
                 pass  # A cache miss must not change the outcome of publication.
             else:
-                if offsets and identity[:4] == written_identity[:4]:
+                if offsets and closed_identity is not None and identity[:4] == closed_identity[:4]:
                     self._seek_indexes[snapshot_id] = _SeekIndex(identity, stride, tuple(offsets))
                     while len(self._seek_indexes) > min(self.max_count, _SEEK_INDEX_MAX_SNAPSHOTS):
                         self._seek_indexes.popitem(last=False)
@@ -294,6 +301,9 @@ class SearchSnapshotStore:
                 if not isinstance(value, dict):
                     raise ValueError("snapshot row is not an object")
                 items.append(value)
+            if _file_identity(os.fstat(handle.fileno())) != index.identity:
+                self._seek_indexes.pop(path.stem, None)
+                return None
             self._seek_indexes.move_to_end(path.stem)
             return items
 
