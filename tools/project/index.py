@@ -138,26 +138,31 @@ def _read_version(path: Path, *, retain_source: bool) -> tuple[FileVersion, byte
     identity = _stat_identity(before)
     digest = hashlib.sha256()
     read = 0
-    source = bytearray() if retain_source else None
+    source: bytes | None = None
     with path.open("rb") as handle:
         if _stat_identity(os.fstat(handle.fileno())) != identity:
             raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
-        while True:
-            chunk = handle.read(SOURCE_READ_CHUNK_BYTES)
-            if not chunk:
-                break
-            read += len(chunk)
+        if retain_source:
+            source = handle.read(MAX_SOURCE_BYTES + 1)
+            read = len(source)
             if read > MAX_SOURCE_BYTES:
                 raise ToolError("project_file_too_large", PROJECT_FILE_TOO_LARGE_MESSAGE)
-            digest.update(chunk)
-            if source is not None:
-                source.extend(chunk)
+            digest.update(source)
+        else:
+            while True:
+                chunk = handle.read(SOURCE_READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                read += len(chunk)
+                if read > MAX_SOURCE_BYTES:
+                    raise ToolError("project_file_too_large", PROJECT_FILE_TOO_LARGE_MESSAGE)
+                digest.update(chunk)
         if _stat_identity(os.fstat(handle.fileno())) != identity:
             raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
     if read != before.st_size or _stat_identity(path.stat()) != identity:
         raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
     version = FileVersion(mtime_ns=before.st_mtime_ns, size=before.st_size, content_sha256=digest.hexdigest())
-    return version, bytes(source) if source is not None else None
+    return version, source
 
 
 def file_version(path: Path) -> FileVersion:

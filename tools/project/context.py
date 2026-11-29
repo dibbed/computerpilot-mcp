@@ -371,10 +371,12 @@ class ContextIndexCache:
                 continue
             # The metadata's version must also equal the final signature. A
             # file may change and revert between the two signature passes.
-            final_versions = {row[0]: row[1:] for row in after[:-1]}
+            final_versions = {
+                path.relative_to(resolved).as_posix() if path.is_relative_to(resolved) else path.name: row[1:]
+                for path, row in zip(files, after[:-1], strict=True)
+            }
             versions_match = all(
-                final_versions.get(canonical_path(resolved / relative if resolved.is_dir() else resolved))
-                == (version.mtime_ns, version.size, version.content_sha256)
+                final_versions.get(relative) == (version.mtime_ns, version.size, version.content_sha256)
                 for relative, version in index.versions
             )
             if not versions_match or (after != current_signature and (inventory.complete or after[:-1] != current_signature[:-1])):
