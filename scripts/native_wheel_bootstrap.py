@@ -99,6 +99,11 @@ def read_bundled_wheel(root: Path, *, project_version: str,
             or not all(type(provenance.get(k)) is int and provenance[k] > 0
                        for k in ("repository_id", "run_id", "run_attempt", "artifact_id"))):
         raise ValueError("Invalid native wheel manifest identity")
+    for source in ("native/Cargo.toml", "native/pyproject.toml"):
+        text = _read(root, source, MAX_MANIFEST_BYTES).decode("utf-8")
+        match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+        if match is None or match.group(1) != version:
+            raise ValueError("Native bundle version differs from source")
     filename = path.split("/")[-1]
     data = _read(root, path, size)
     if len(data) != size:
@@ -128,9 +133,13 @@ def _verified_install(path: Path, payload: WheelPayload) -> None:
         actual: set[str] = set()
         # Walk without traversing a symlink or a Windows reparse point.
         stack = [path]
+        visited = 0
         while stack:
             directory = stack.pop()
             for child in directory.iterdir():
+                visited += 1
+                if visited > 256:
+                    raise ValueError("Installed native wheel inventory exceeds limit")
                 info = child.lstat()
                 if stat.S_ISDIR(info.st_mode):
                     _regular(child, directory=True)
@@ -138,8 +147,6 @@ def _verified_install(path: Path, payload: WheelPayload) -> None:
                 else:
                     _regular(child)
                     actual.add(child.relative_to(path).as_posix())
-                if len(actual) + len(stack) > 256:
-                    raise ValueError("Installed native wheel inventory exceeds limit")
         if not expected <= actual <= allowed:
             raise ValueError("Unexpected installed native wheel inventory")
 

@@ -44,6 +44,8 @@ def _fixture(root: Path) -> tuple[dict[str, Any], WheelPayload]:
     path = root / "native/wheels" / FILENAME
     path.parent.mkdir(parents=True)
     path.write_bytes(data)
+    (root / "native/Cargo.toml").write_text('[package]\nversion = "0.1.0"\n', encoding="utf-8")
+    (root / "native/pyproject.toml").write_text('[project]\nversion = "0.1.0"\n', encoding="utf-8")
     manifest = {
         "schema_version": 2, "project": "computerpilot-mcp", "version": "0.9.0",
         "source_commit": "a" * 40, "target": "windows-amd64",
@@ -159,3 +161,43 @@ def test_real_offline_pip_staging_does_not_import_native(tmp_path: Path, monkeyp
     path = bootstrap.stage_bundled_wheel(tmp_path, project_version="0.9.0", run=run)
     assert path == venv / "managed-native" / payload.sha256
     assert sys.path == before and "computerpilot_native" not in sys.modules
+
+
+def test_source_version_mismatch_is_refused(tmp_path: Path) -> None:
+    _fixture(tmp_path)
+    (tmp_path / "native/Cargo.toml").write_text('[package]\nversion = "0.2.0"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="version differs"):
+        bootstrap.read_bundled_wheel(tmp_path, project_version="0.9.0", supported_tags=[TAG])
+
+
+def test_failed_staging_never_publishes_partial_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, payload = _fixture(tmp_path)
+    venv = tmp_path / ".venv"
+    venv.mkdir()
+    (venv / "pyvenv.cfg").touch()
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    monkeypatch.setattr(bootstrap, "sys_tags", lambda: iter([TAG]))
+
+    def fail(command: list[str]) -> int:
+        destination = Path(command[command.index("--target") + 1])
+        destination.mkdir()
+        (destination / "partial.py").touch()
+        return 1
+
+    with pytest.raises(RuntimeError, match="installation failed"):
+        bootstrap.stage_bundled_wheel(tmp_path, project_version="0.9.0", run=fail)
+    assert not (venv / "managed-native" / payload.sha256).exists()
+    assert not list((venv / "managed-native").iterdir())
+
+
+def test_wheel_link_is_refused(tmp_path: Path) -> None:
+    manifest, _ = _fixture(tmp_path)
+    path = tmp_path / manifest["native_wheel"]["path"]
+    outside = tmp_path / "other.whl"
+    path.rename(outside)
+    try:
+        path.symlink_to(outside)
+    except OSError:
+        pytest.skip("host cannot create file symlinks")
+    with pytest.raises(ValueError, match="link or non-regular"):
+        bootstrap.read_bundled_wheel(tmp_path, project_version="0.9.0", supported_tags=[TAG])
