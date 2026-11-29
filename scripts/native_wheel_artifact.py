@@ -71,7 +71,8 @@ def _inventory(archive: zipfile.ZipFile) -> set[str]:
         name = info.filename.rstrip("/")
         mode = stat.S_IFMT(info.external_attr >> 16)
         _require(bool(name) and not any(p in {"", ".", ".."} for p in name.split("/"))
-                 and "\\" not in name and ":" not in name and "\x00" not in info.orig_filename,
+                 and info.orig_filename == info.filename and "\\" not in name and ":" not in name
+                 and "\x00" not in info.orig_filename,
                  "Unsafe archive member path")
         _require(mode in {0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG}, "Non-regular archive member")
         _require(not info.flag_bits & 1 and name.casefold() not in folded, "Encrypted or duplicate archive member")

@@ -150,9 +150,35 @@ def test_failed_or_inconsistent_evidence_is_refused(name: str, replacement: byte
 @pytest.mark.parametrize("name", ["../escape", "/absolute", "C:/drive", "a\\b", FIRST.upper()])
 def test_unsafe_or_duplicate_archive_path_is_refused(name: str) -> None:
     members = _members()
-    members[name] = b"unsafe"
+    # zipfile normalizes backslashes on Windows when writing. Inject the raw
+    # name into both ZIP headers instead of testing a sanitized fixture.
+    if name == "a\\b":
+        members["a/b"] = b"unsafe"
+        data = _zip(members)
+        assert data.count(b"a/b") == 2
+        data = data.replace(b"a/b", b"a\\b")
+    else:
+        members[name] = b"unsafe"
+        data = _zip(members)
     with pytest.raises(ValueError):
-        _inspect(_zip(members))
+        _inspect(data)
+
+
+def test_normalized_zip_name_does_not_hide_backslash(monkeypatch: pytest.MonkeyPatch) -> None:
+    members = _members()
+    members["a/b"] = b"unsafe"
+    data = _zip(members)
+    assert data.count(b"a/b") == 2
+    data = data.replace(b"a/b", b"a\\b")
+    original = zipfile.ZipInfo.__init__
+
+    def normalized(info: zipfile.ZipInfo, *args: Any, **kwargs: Any) -> None:
+        original(info, *args, **kwargs)
+        info.filename = info.filename.replace("\\", "/")
+
+    monkeypatch.setattr(zipfile.ZipInfo, "__init__", normalized)
+    with pytest.raises(ValueError, match="Unsafe archive member path"):
+        _inspect(data)
 
 
 def test_symlink_member_is_refused() -> None:
