@@ -579,3 +579,44 @@ def test_indexed_call_resolution_respects_expired_budget(tmp_path: Path) -> None
     incoming, outgoing, budget = _build_call_adjacency(index, time.monotonic() - 1)
     assert incoming == outgoing == {}
     assert budget.truncated and budget.reason == "time_budget"
+
+
+def test_enclosing_definition_sweep_matches_original_ties_and_intervals(tmp_path: Path) -> None:
+    from tools.project.context import IndexedFile, _EnclosingDefinitionSweep, _enclosing_definition
+    from tools.project.index import ClassMetadata, FileVersion, FunctionMetadata, PythonFileMetadata
+
+    functions = (
+        FunctionMetadata("outer", 3, 30, False, "()"),
+        FunctionMetadata("outer.inner", 6, 12, False, "(x)"),
+        FunctionMetadata("same", 6, 12, False, "()"),
+        FunctionMetadata("single", 40, None, False, "()"),
+        FunctionMetadata("crossing", 10, 18, True, "()"),
+    )
+    classes = (
+        ClassMetadata("Container", 1, 35, (), 1),
+        ClassMetadata("SameStartAndEnd", 6, 12, (), 0),
+    )
+    file = IndexedFile(
+        tmp_path / "a.py", "a.py", "a",
+        PythonFileMetadata("a.py", functions, classes, (), (), ()),
+        (), FileVersion(0, 0, ""),
+    )
+    sweep = _EnclosingDefinitionSweep(file)
+    for line in [0, *range(1, 45), 6, 6, 45]:
+        assert sweep.lookup(line) == _enclosing_definition(file, line)
+
+
+def test_dense_call_graph_preserves_enclosing_owners(tmp_path: Path) -> None:
+    from tools.project.context import _build_call_adjacency, _enclosing_definition, build_context_index
+
+    source = "def target():\n    pass\n\n" + "\n".join(
+        f"def f{i}():\n    target()\n    target()\n" for i in range(50)
+    )
+    (tmp_path / "dense.py").write_text(source, encoding="utf-8")
+    index = build_context_index(tmp_path)
+    _, outgoing, budget = _build_call_adjacency(index, time.monotonic() + 10)
+    assert not budget.truncated
+    edges = [edge for group in outgoing.values() for edge in group]
+    assert len(edges) == 100
+    for edge in edges:
+        assert edge.source_definition == _enclosing_definition(index.files[0], edge.line)
