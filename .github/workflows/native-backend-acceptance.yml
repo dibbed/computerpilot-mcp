@@ -1,0 +1,152 @@
+name: Native Backend Acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'core/native_acceleration.py'
+      - 'core/extensions/transport.py'
+      - 'tools/filesystem/service.py'
+      - '.github/workflows/native-backend-acceptance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MCP_EXTENSIONS_ENABLED: "0"
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  acceptance:
+    name: Native acceptance (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, target: windows-amd64, machine: AMD64}
+          - {os: ubuntu-24.04, target: linux-amd64, machine: x86_64}
+          - {os: ubuntu-24.04-arm, target: linux-arm64, machine: aarch64}
+          - {os: macos-15-intel, target: macos-amd64, machine: x86_64}
+          - {os: macos-15, target: macos-arm64, machine: arm64}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Verify native runner architecture
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: python -c "import os, platform; assert platform.machine().lower() == os.environ['EXPECTED_MACHINE'].lower(), platform.machine()"
+      - name: Install build and test dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt "maturin>=1.9.4,<2"
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Rust gates and dependency inventory
+        shell: python
+        run: |
+          import json
+          import pathlib
+          import subprocess
+          import sys
+
+          manifest = ["--manifest-path", "native/Cargo.toml"]
+          subprocess.run(["cargo", "fmt", *manifest, "--", "--check"], check=True)
+          subprocess.run(["cargo", "test", "--locked", *manifest], check=True)
+          subprocess.run(["cargo", "clippy", "--locked", *manifest, "--all-targets", "--", "-D", "warnings"], check=True)
+          metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1", *manifest]))
+          report = {
+              "packages": [{key: pkg.get(key) for key in ("name", "version", "license", "license_file", "source")}
+                           for pkg in metadata["packages"]],
+              "rustc": subprocess.check_output(["rustc", "-Vv"], text=True),
+              "cargo": subprocess.check_output(["cargo", "-V"], text=True),
+              "maturin": subprocess.check_output([sys.executable, "-m", "maturin", "--version"], text=True),
+              "pip_freeze": subprocess.check_output([sys.executable, "-m", "pip", "freeze"], text=True),
+          }
+          pathlib.Path("native-dependencies.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+      - name: Build wheel and install on Python 3.12
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          os.environ["SOURCE_DATE_EPOCH"] = subprocess.check_output(["git", "show", "-s", "--format=%ct", "HEAD"], text=True).strip()
+          subprocess.run([sys.executable, "-m", "maturin", "build", "--locked", "--release", "--manifest-path",
+                          "native/Cargo.toml", "--out", "native/dist/first"], check=True)
+          wheels = list(pathlib.Path("native/dist/first").glob("*.whl"))
+          assert len(wheels) == 1
+          subprocess.run([sys.executable, "-m", "pip", "install", str(wheels[0])], check=True)
+      - name: Lint, type check and verify parity
+        run: |
+          python -m ruff check native
+          python -m mypy native
+          python -m native.verify --output native-parity-312.json
+      - name: Compare production paths with isolated Python baseline
+        run: python -m native.acceptance --output native-acceptance.json --runs 30
+      - name: Full Python 3.12 suite with explicit Rust backend
+        env:
+          MCP_NATIVE_BACKEND: rust
+        run: python -m pytest -o addopts= -q --basetemp=.pytest-native --junitxml=native-pytest.xml
+      - name: Independently rebuild and compare wheel bytes
+        shell: python
+        run: |
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          os.environ["SOURCE_DATE_EPOCH"] = subprocess.check_output(["git", "show", "-s", "--format=%ct", "HEAD"], text=True).strip()
+          subprocess.run(["cargo", "clean", "--manifest-path", "native/Cargo.toml"], check=True)
+          subprocess.run([sys.executable, "-m", "maturin", "build", "--locked", "--release", "--manifest-path",
+                          "native/Cargo.toml", "--out", "native/dist/second"], check=True)
+          first = list(pathlib.Path("native/dist/first").glob("*.whl"))
+          second = list(pathlib.Path("native/dist/second").glob("*.whl"))
+          assert len(first) == len(second) == 1
+          hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path in (first[0], second[0])]
+          report = {"filenames": [first[0].name, second[0].name], "sha256": hashes, "identical": hashes[0] == hashes[1]}
+          pathlib.Path("native-wheel-reproducibility.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          assert hashes[0] == hashes[1], report
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Install the same wheel on Python 3.10
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import platform
+          import subprocess
+          import sys
+
+          assert platform.machine().lower() == os.environ["EXPECTED_MACHINE"].lower()
+          subprocess.run([sys.executable, "-m", "pip", "install", "-r", "requirements-dev.txt"], check=True)
+          wheels = list(pathlib.Path("native/dist/first").glob("*.whl"))
+          assert len(wheels) == 1
+          subprocess.run([sys.executable, "-m", "pip", "install", str(wheels[0])], check=True)
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+      - name: Validate ABI and guarded runtime on Python 3.10
+        env:
+          MCP_NATIVE_BACKEND: rust
+        run: |
+          python -m native.verify --output native-parity-310.json
+          python -m pytest -o addopts= -q --basetemp=.pytest-native-310 tests/test_native_acceleration.py tests/test_extension_transport.py tests/test_filesystem_registry.py tests/test_mcp_integration.py
+      - name: Retain actual acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-acceptance-${{ matrix.target }}
+          path: |
+            native/dist/first/*.whl
+            native-dependencies.json
+            native-parity-*.json
+            native-acceptance.json
+            native-pytest.xml
+            native-wheel-reproducibility.json
+            native/Cargo.lock
