@@ -105,7 +105,7 @@ def verify_runtime() -> None:
     try:
         assert native_kernels() is native
         reader = BoundedByteFrameReader(max_json_depth=2)
-        assert reader.feed_chunk('{"payload":"فارسی🌱"}\n'.encode("utf-8")) == ['{"payload":"فارسی🌱"}']
+        assert reader.feed_chunk('{"payload":"فارسی🌱"}\n'.encode()) == ['{"payload":"فارسی🌱"}']
         try:
             reader.feed_chunk(b"[[[]]]\n")
         except FrameDepthExceededError:
