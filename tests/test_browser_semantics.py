@@ -1,5 +1,6 @@
 import asyncio
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -95,7 +96,7 @@ def test_navigation_increments_generation_and_clears_refs() -> None:
 
 @pytest.mark.parametrize("limit", [0, 1, 2, 10])
 def test_query_nodes_preserves_casefold_order_and_total_count(limit: int) -> None:
-    nodes = [
+    nodes: list[dict[str, Any]] = [
         {"ref": "n1", "role": "BUTTON", "name": "Straße", "label": None},
         {"ref": "n2", "role": "button", "name": "STRASSE", "label": ""},
         {"ref": "n3", "role": "button", "name": "سلام", "label": ""},
