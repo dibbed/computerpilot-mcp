@@ -263,10 +263,13 @@ def test_ripgrep_content_search_uses_complete_nul_records(
 
     def run(command: list[str], **kwargs: Any) -> dict[str, Any]:
         assert "--null" in command
-        assert kwargs["output_mode"] == "head"
+        assert kwargs["output_mode"] == "head" and kwargs["encoding"] == "latin-1"
+        assert kwargs["stdout_limit"] == service._RG_PATH_CAPTURE_BYTES
+        assert kwargs["stderr_limit"] == service._RG_ERROR_CAPTURE_BYTES
+        wire = ("\0".join(paths) + "\0" + ("incomplete" if partial else "")).encode("utf-8").decode("latin-1")
         return {
             "exit_code": 0, "capture_complete": not partial, "timed_out": False,
-            "stdout": {"text": "\0".join(paths) + "\0" + ("incomplete" if partial else ""), "truncated": partial},
+            "stdout": {"text": wire, "truncated": partial},
             "stderr": {"text": ""},
         }
 
@@ -291,3 +294,46 @@ def test_real_ripgrep_preserves_newline_and_unicode_paths(tmp_path: Path) -> Non
     )
     assert not truncated
     assert set(found) == paths
+
+
+def test_ripgrep_path_records_bound_count_and_reject_invalid_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "_RG_MAX_PATHS", 3)
+    wire = b"invalid-\xff.txt\0valid-\xef\xbf\xbd.txt\0plain.txt\0overflow.txt\0"
+    found, truncated = service._rg_path_records(wire.decode("latin-1"))
+    assert found == [Path("valid-\ufffd.txt"), Path("plain.txt")]
+    assert truncated
+    found, truncated = service._rg_path_records("a\0b\0c\0")
+    assert found == [Path("a"), Path("b"), Path("c")] and not truncated
+    found, truncated = service._rg_path_records("a\0b\0partial")
+    assert found == [Path("a"), Path("b")] and truncated
+
+
+@pytest.mark.skipif(os.name == "nt" or shutil.which("rg") is None, reason="requires POSIX filenames and ripgrep")
+def test_real_ripgrep_never_aliases_invalid_utf8_path(tmp_path: Path) -> None:
+    invalid = os.fsencode(tmp_path) + b"/same-\xff.txt"
+    with open(invalid, "wb") as handle:
+        handle.write(b"needle")
+    replacement_name = tmp_path / "same-\ufffd.txt"
+    replacement_name.write_text("does not match", encoding="utf-8")
+    valid = tmp_path / "سلام.txt"
+    valid.write_text("needle", encoding="utf-8")
+    found, truncated = service.search_by_content(
+        tmp_path, "needle", regex=False, case_sensitive=True, glob=None,
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
+    assert found == [valid]
+    assert truncated
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="requires ripgrep")
+def test_real_ripgrep_bounded_capture_never_publishes_partial_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths = {tmp_path / f"hit-{index}.txt" for index in range(4)}
+    for path in paths:
+        path.write_text("needle", encoding="utf-8")
+    limit = max(len(str(path).encode("utf-8")) for path in paths) + 2
+    monkeypatch.setattr(service, "_RG_PATH_CAPTURE_BYTES", limit)
+    found, truncated = service.search_by_content(
+        tmp_path, "needle", regex=False, case_sensitive=True, glob=None,
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
+    assert truncated and len(found) == 1 and set(found) <= paths

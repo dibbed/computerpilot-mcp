@@ -48,6 +48,11 @@ COMMON_EXCLUDES = {
     "dist",
 }
 
+# Bound internal path capture before decoding or allocating Path objects.
+_RG_PATH_CAPTURE_BYTES = 32 * 1024 * 1024
+_RG_ERROR_CAPTURE_BYTES = 64 * 1024
+_RG_MAX_PATHS = 500_000
+
 _WINDOWS_REPLACE_RETRIES = 8
 _WINDOWS_TRANSIENT_REPLACE_ERRORS = frozenset({5, 32, 33})
 
@@ -993,6 +998,28 @@ def search_by_name_streaming(
     )
 
 
+def _rg_path_records(output: str) -> tuple[list[Path], bool]:
+    """Parse reversible Latin-1 transport into complete UTF-8 paths.
+
+    Invalid UTF-8 filenames cannot be represented safely in the current
+    Unicode wire contract. Omit them and mark the inventory incomplete;
+    never publish a replacement-character alias for another file.
+    """
+    records = output.split("\0", _RG_MAX_PATHS + 1)
+    truncated = bool(records[-1]) or len(records) > _RG_MAX_PATHS + 1
+    matches: list[Path] = []
+    for record in records[:min(len(records) - 1, _RG_MAX_PATHS)]:
+        if not record:
+            continue
+        try:
+            decoded = record.encode("latin-1").decode("utf-8")
+        except UnicodeDecodeError:
+            truncated = True
+            continue
+        matches.append(Path(decoded))
+    return matches, truncated
+
+
 def search_by_content(
     root: Path,
     query: str,
@@ -1025,21 +1052,20 @@ def search_by_content(
             command,
             cwd=root,
             timeout_sec=timeout_sec,
-            stdout_limit=None,
-            stderr_limit=None,
+            stdout_limit=_RG_PATH_CAPTURE_BYTES,
+            stderr_limit=_RG_ERROR_CAPTURE_BYTES,
             output_mode="head",
-            encoding="utf-8",
+            # Preserve every output byte; the executor's UTF-8 replacement
+            # decoder would otherwise silently alter invalid POSIX names.
+            encoding="latin-1",
         )
         if result["exit_code"] not in (0, 1):
-            raise ToolError("search_failed", result["stderr"]["text"] or "ripgrep failed.")
-        # A path may contain newlines or Unicode line separators. Only
-        # NUL-terminated records are complete; never publish a partial path.
-        output = result["stdout"]["text"]
-        records = output.split("\0")
-        rg_matches = [Path(record) for record in records[:-1] if record]
+            message = result["stderr"]["text"].encode("latin-1").decode("utf-8", errors="replace")
+            raise ToolError("search_failed", message or "ripgrep failed.")
+        rg_matches, records_truncated = _rg_path_records(result["stdout"]["text"])
         return rg_matches, bool(
             result["stdout"]["truncated"] or result["timed_out"]
-            or not result.get("capture_complete", True) or records[-1]
+            or not result.get("capture_complete", True) or records_truncated
         )
     files, scan_truncated = _walk_files(root, include_hidden, 50_000, exclude_common)
     flags = 0 if case_sensitive else re.IGNORECASE
