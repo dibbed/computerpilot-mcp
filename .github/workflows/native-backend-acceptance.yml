@@ -89,9 +89,7 @@ jobs:
           python -m native.verify --output native-parity-312.json
       - name: Compare production paths with isolated Python baseline
         run: python -m native.acceptance --output native-acceptance.json --runs 30
-      - name: Full Python 3.12 suite with explicit Rust backend
-        env:
-          MCP_NATIVE_BACKEND: rust
+      - name: Full Python 3.12 suite with default Rust-preferred backend
         run: python -m pytest -o addopts= -q --basetemp=.pytest-native --junitxml=native-pytest.xml
       - name: Independently rebuild and compare wheel bytes
         shell: python

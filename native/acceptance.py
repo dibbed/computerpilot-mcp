@@ -93,12 +93,23 @@ async def worker(backend: str, runs: int) -> dict[str, Any]:
         health = await client.call_tool("server_health", {})
         assert not health.is_error and isinstance(health.structured_content, dict)
         assert health.structured_content["ok"] is True
+        mode = "auto" if backend == "default" else backend
+        assert health.structured_content["native_backend"] == {
+            "mode": mode, "state": "disabled" if mode == "python" else "not_initialized",
+            "selected": "python" if mode == "python" else None,
+        }
         startup_ms = (time.perf_counter_ns() - started) / 1_000_000
         assert "computerpilot_native" not in sys.modules, "Discovery or health imported the native extension"
         started = time.perf_counter_ns()
         kernels = native_kernels()
-        assert (kernels is not None) == (backend == "rust")
+        assert (kernels is not None) == (backend != "python")
         first_use_ms = (time.perf_counter_ns() - started) / 1_000_000
+        active_health = await client.call_tool("server_health", {})
+        assert not active_health.is_error and isinstance(active_health.structured_content, dict)
+        assert active_health.structured_content["native_backend"] == {
+            "mode": mode, "state": "disabled" if mode == "python" else "active",
+            "selected": "python" if mode == "python" else "rust",
+        }
         cases: dict[str, Any] = {}
 
         for name, payload in (("small", "hello"), ("large_unicode", "فارسی🌱" * 70_000)):
@@ -176,12 +187,15 @@ def compare(runs: int) -> dict[str, Any]:
         temporary = Path(directory)
         archive = temporary / "source.zip"
         subprocess.run(["git", "archive", "--format=zip", "-o", str(archive), commit], cwd=root, check=True, timeout=60)
-        for backend in ("python", "rust"):
+        for backend in ("python", "rust", "default"):
             source = temporary / backend
             source.mkdir()
             with ZipFile(archive) as snapshot:
                 snapshot.extractall(source)
-            env["MCP_NATIVE_BACKEND"] = backend
+            if backend == "default":
+                env.pop("MCP_NATIVE_BACKEND", None)
+            else:
+                env["MCP_NATIVE_BACKEND"] = backend
             output = temporary / (backend + ".json")
             started = time.perf_counter_ns()
             subprocess.run([sys.executable, "main.py", "--check"], cwd=source, env=env, check=True, timeout=60)
@@ -193,14 +207,16 @@ def compare(runs: int) -> dict[str, Any]:
             )
             reports[backend] = json.loads(output.read_text(encoding="utf-8"))
             reports[backend]["cold_check_process_ms"] = cold_check_ms
-    python_report, rust_report = reports["python"], reports["rust"]
-    assert python_report["catalog_count"] == rust_report["catalog_count"]
-    assert python_report["cases"].keys() == rust_report["cases"].keys()
-    for name, case in python_report["cases"].items():
-        assert case["output_sha256"] == rust_report["cases"][name]["output_sha256"], name
+    python_report = reports["python"]
+    for backend in ("rust", "default"):
+        report = reports[backend]
+        assert python_report["catalog_count"] == report["catalog_count"]
+        assert python_report["cases"].keys() == report["cases"].keys()
+        for name, case in python_report["cases"].items():
+            assert case["output_sha256"] == report["cases"][name]["output_sha256"], (backend, name)
     return {
         "source_commit": commit,
-        "scope": "same-host fresh-process Python vs Rust; in-memory SDK write and extension frame+SDK parse; no live tunnel",
+        "scope": "same-host fresh-process Python, Rust and default; in-memory SDK write and extension frame+SDK parse; no live tunnel",
         "output_parity": True,
         "reports": reports,
     }
@@ -211,13 +227,14 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--runs", type=int, default=30)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--backend", choices=("python", "rust"), help=argparse.SUPPRESS)
+    parser.add_argument("--backend", choices=("python", "rust", "default"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 1 <= args.runs <= 100:
         parser.error("runs must be 1..100")
     if args.worker:
         root = Path(__file__).resolve().parents[1]
-        if (root / ".git").exists() or args.backend != os.getenv("MCP_NATIVE_BACKEND"):
+        expected_mode = None if args.backend == "default" else args.backend
+        if (root / ".git").exists() or args.backend is None or expected_mode != os.getenv("MCP_NATIVE_BACKEND"):
             parser.error("worker requires an isolated source export and matching backend")
         result = asyncio.run(worker(args.backend, args.runs))
     else:
