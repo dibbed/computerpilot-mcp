@@ -572,3 +572,58 @@ def test_search_files_schema_exposes_snapshot_and_cursor_without_changing_defaul
     assert properties["count_mode"]["default"] == "exact"
     assert properties["snapshot"]["default"] is False
     assert properties["cursor"]["default"] is None
+
+
+def test_sparse_snapshot_seek_matches_restart_and_uses_byte_offsets(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    records = [{"path": f"فارسی/{index}/🌱", "index": index} for index in range(1_025)]
+    handle = store.create(
+        records, fingerprint="fp", count_mode="exact", result_order="path",
+        scan_truncated=False, total_count=len(records),
+    )
+    index = store._seek_indexes[handle.snapshot_id]
+    assert index.stride == 256
+    assert len(index.offsets) == 5
+    path = store.directory / f"{handle.snapshot_id}.jsonl"
+    with path.open("rb") as stream:
+        stream.seek(index.offsets[3])
+        assert b'"index":768' in stream.readline()
+    restarted = _store(tmp_path)
+    assert not restarted._seek_indexes
+    for offset in (0, 255, 256, 511, 768, 1_024, len(records)):
+        cursor = store.cursor(handle.snapshot_id, offset)
+        first = store.read_page(cursor, fingerprint="fp", limit=17)
+        second = restarted.read_page(cursor, fingerprint="fp", limit=17)
+        assert first == second
+        assert first.items == tuple(records[offset:offset + 17])
+
+
+def test_sparse_snapshot_seek_discards_changed_identity(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    records = [{"path": str(index)} for index in range(800)]
+    handle = store.create(
+        records, fingerprint="fp", count_mode="exact", result_order="path",
+        scan_truncated=False, total_count=len(records),
+    )
+    path = store.directory / f"{handle.snapshot_id}.jsonl"
+    assert handle.snapshot_id in store._seek_indexes
+    raw = path.read_bytes()
+    path.write_bytes(raw.replace(b'{"path":"0"}', b'{"path":"longer"}', 1))
+    page = store.read_page(store.cursor(handle.snapshot_id, 768), fingerprint="fp", limit=1)
+    assert page.items == (records[768],)
+    assert handle.snapshot_id not in store._seek_indexes
+
+
+def test_sparse_snapshot_seek_cache_is_bounded_and_evicted_with_quota(tmp_path: Path) -> None:
+    store = _store(tmp_path, max_count=2)
+    handles = [
+        store.create(
+            [{"path": str(number)}], fingerprint="fp", count_mode="exact", result_order="path",
+            scan_truncated=False, total_count=1,
+        )
+        for number in range(4)
+    ]
+    assert set(store._seek_indexes) == {path.stem for path in store.directory.glob("*.jsonl")}
+    assert len(store._seek_indexes) == 2
+    assert all(len(index.offsets) <= 1_024 for index in store._seek_indexes.values())
+    assert store.read_page(store.cursor(handles[-1].snapshot_id, 0), fingerprint="fp", limit=1).item_count == 1
