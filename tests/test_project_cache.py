@@ -881,3 +881,50 @@ def test_context_rejects_metadata_from_transient_version(tmp_path: Path, monkeyp
     assert result.freshness == "current"
     assert [item.qualified_name for item in result.definitions] == ["app.foo"]
     assert calls == 2
+
+
+@pytest.mark.parametrize("retain", [False, True])
+@pytest.mark.parametrize("change", ["none", "handle_ctime", "inode", "mtime"])
+def test_windows_stat_and_fstat_have_different_ctime_meanings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retain: bool, change: str,
+) -> None:
+    from types import SimpleNamespace
+
+    from tools.project import index
+
+    target = tmp_path / "win.py"
+    source = b"def ready():\n    return 1\n"
+    target.write_bytes(source)
+    info = target.stat()
+    # Python 3.12 Windows stat maps ctime to birthtime; fstat retains
+    # actual ChangeTime. The file identity and mtime are otherwise equal.
+    values = dict(st_dev=info.st_dev, st_ino=info.st_ino, st_size=info.st_size,
+                  st_mtime_ns=info.st_mtime_ns, st_birthtime_ns=100)
+    path_info = SimpleNamespace(**values, st_ctime_ns=100)
+    handle_info = SimpleNamespace(**values, st_ctime_ns=200)
+    final = dict(vars(handle_info))
+    if change == "handle_ctime":
+        final["st_ctime_ns"] += 1
+    elif change == "inode":
+        final["st_ino"] += 1
+    elif change == "mtime":
+        final["st_mtime_ns"] += 1
+    stats = iter((handle_info, SimpleNamespace(**final)))
+
+    class FixturePath:
+        def stat(self) -> Any:
+            return path_info
+
+        def open(self, mode: str) -> Any:
+            return target.open(mode)
+
+    monkeypatch.setattr(index, "os", SimpleNamespace(name="nt", fstat=lambda _: next(stats)))
+    fixture = cast(Path, FixturePath())
+    if change != "none":
+        with pytest.raises(ToolError) as error:
+            index._read_version(fixture, retain_source=retain)
+        assert error.value.code == "project_file_changed_during_parse"
+    else:
+        version, data = index._read_version(fixture, retain_source=retain)
+        assert version.content_sha256 == hashlib.sha256(source).hexdigest()
+        assert data == (source if retain else None)

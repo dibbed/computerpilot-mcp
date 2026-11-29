@@ -128,7 +128,11 @@ def _dotted_name(node: ast.AST, *, max_parts: int = 32) -> str | None:
 
 
 def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # CPython 3.12+ Windows path stat preserves creation time in st_ctime,
+    # while fstat exposes the real change time. Use the common birthtime
+    # for cross-source identity; POSIX keeps the change-time check.
+    stamp = getattr(info, "st_birthtime_ns", info.st_ctime_ns) if os.name == "nt" else info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, stamp
 
 
 def _read_version(path: Path, *, retain_source: bool) -> tuple[FileVersion, bytes | None]:
@@ -140,6 +144,11 @@ def _read_version(path: Path, *, retain_source: bool) -> tuple[FileVersion, byte
     read = 0
     source: bytes | None = None
     with path.open("rb") as handle:
+        # On modern Windows, compare handle change time to itself rather
+        # than to path stat's creation time. Catch in-place edits too.
+        opened = os.fstat(handle.fileno()) if os.name == "nt" and hasattr(before, "st_birthtime_ns") else None
+        if opened is not None and _stat_identity(opened) != identity:
+            raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
         if retain_source:
             source = handle.read(MAX_SOURCE_BYTES + 1)
             read = len(source)
@@ -155,7 +164,8 @@ def _read_version(path: Path, *, retain_source: bool) -> tuple[FileVersion, byte
                 if read > MAX_SOURCE_BYTES:
                     raise ToolError("project_file_too_large", PROJECT_FILE_TOO_LARGE_MESSAGE)
                 digest.update(chunk)
-        if _stat_identity(os.fstat(handle.fileno())) != identity:
+        finished = os.fstat(handle.fileno())
+        if _stat_identity(finished) != identity or (opened is not None and opened.st_ctime_ns != finished.st_ctime_ns):
             raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
     if read != before.st_size or _stat_identity(path.stat()) != identity:
         raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
