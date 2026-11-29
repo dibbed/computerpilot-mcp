@@ -111,7 +111,16 @@ jobs:
           second = list(pathlib.Path("native/dist/second").glob("*.whl"))
           assert len(first) == len(second) == 1
           hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path in (first[0], second[0])]
-          report = {"filenames": [first[0].name, second[0].name], "sha256": hashes, "identical": hashes[0] == hashes[1]}
+          from zipfile import ZipFile
+
+          def members(path):
+              with ZipFile(path) as wheel:
+                  return {info.filename: {"sha256": hashlib.sha256(wheel.read(info)).hexdigest(),
+                                          "timestamp": list(info.date_time)} for info in wheel.infolist()}
+
+          report = {"filenames": [first[0].name, second[0].name], "sha256": hashes,
+                    "identical": hashes[0] == hashes[1],
+                    "members": [members(first[0]), members(second[0])]}
           pathlib.Path("native-wheel-reproducibility.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
           assert hashes[0] == hashes[1], report
       - uses: actions/setup-python@v7
@@ -146,6 +155,7 @@ jobs:
           name: native-acceptance-${{ matrix.target }}
           path: |
             native/dist/first/*.whl
+            native/dist/second/*.whl
             native-dependencies.json
             native-parity-*.json
             native-acceptance.json
