@@ -176,6 +176,18 @@ def _import_targets(module: str, metadata: Any) -> set[str]:
     return targets
 
 
+def _resolve_internal_module(target: str, known_modules: set[str]) -> str | None:
+    """Return the longest known dot-delimited prefix without scanning all modules."""
+    candidate = target
+    while True:
+        if candidate in known_modules:
+            return candidate
+        prefix, separator, _ = candidate.rpartition(".")
+        if not separator:
+            return None
+        candidate = prefix
+
+
 def _changed_relative(root: Path, value: str) -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= 32_767 or "\x00" in value:
         raise ToolError("changed_path_invalid", "Changed paths must be bounded, nonempty strings.")
@@ -294,7 +306,7 @@ def select_affected_tests(
     files, scan_truncated = service.iter_python_files(root, max_files)
     modules: dict[str, Path] = {service.module_name(root, path): path for path in files}
     module_by_path = {path.relative_to(root).as_posix(): module for module, path in modules.items()}
-    known_modules = sorted(set(modules) | changed_modules, key=len, reverse=True)
+    known_modules = set(modules) | changed_modules
     reverse: dict[str, set[str]] = defaultdict(set)
     parse_errors: list[dict[str, str]] = []
     for module, path in modules.items():
@@ -305,7 +317,7 @@ def select_affected_tests(
                 parse_errors.append({"file": path.relative_to(root).as_posix(), "error": metadata.parse_error})
             continue
         for target in _import_targets(module, metadata):
-            internal = next((candidate for candidate in known_modules if target == candidate or target.startswith(candidate + ".")), None)
+            internal = _resolve_internal_module(target, known_modules)
             if internal:
                 reverse[internal].add(module)
 

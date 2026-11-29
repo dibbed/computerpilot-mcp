@@ -158,3 +158,20 @@ def test_affected_tests_maps_deleted_module_from_imports(tmp_path: Path) -> None
     assert "changed_python_outside_scan" not in result["full_suite_reasons"]
     selected = next(item for item in result["tests"] if item["path"] == "tests/test_service.py")
     assert "direct_import" in selected["evidence"]
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("app.services.db", "app.services.db"),
+        ("app.services.db.Model", "app.services.db"),
+        ("app.services.other", "app.services"),
+        ("app.service", "app"),
+        ("app2.services", None),
+        ("unrelated", None),
+    ],
+)
+def test_internal_module_resolution_uses_longest_dotted_prefix(target: str, expected: str | None) -> None:
+    from tools.testing.impact import _resolve_internal_module
+
+    known = {"app", "app.services", "app.services.db"}
+    assert _resolve_internal_module(target, known) == expected
