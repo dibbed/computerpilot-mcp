@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
 
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+
 jobs:
   kernels:
     name: Native kernels (${{ matrix.os }})
@@ -28,14 +31,14 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install experiment dependencies
-        run: python -m pip install -r requirements-dev.txt "maturin>=1.9.4,<2"
+        run: python -m pip install -r requirements-dev.txt "maturin==1.16.0"
       - name: Prepare Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Rust format and tests
         run: |
-          cargo +stable fmt --manifest-path native/Cargo.toml -- --check
-          cargo +stable test --locked --manifest-path native/Cargo.toml
-          cargo +stable clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+          cargo +1.100.1 fmt --manifest-path native/Cargo.toml -- --check
+          cargo +1.100.1 test --locked --manifest-path native/Cargo.toml
+          cargo +1.100.1 clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
       - name: Build and install local wheel
         shell: python
         run: |
@@ -51,7 +54,8 @@ jobs:
           wheels = list(pathlib.Path("native/dist").glob("*.whl"))
           if len(wheels) != 1:
               raise SystemExit("Expected exactly one experimental wheel")
-          subprocess.run([sys.executable, "-m", "pip", "install", str(wheels[0])], check=True)
+          subprocess.run([sys.executable, "-m", "pip", "--isolated", "install", "--no-index", "--no-deps",
+                          "--disable-pip-version-check", str(wheels[0])], check=True)
       - name: Compare Python and Rust kernels and opted-in runtime paths
         run: python -m native.verify --output native-benchmark.json
       - name: Retain benchmark and dependency resolution
