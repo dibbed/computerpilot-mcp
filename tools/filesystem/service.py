@@ -537,14 +537,31 @@ def atomic_write(
 
 
 def _changed_bytes(before: bytes, after: bytes) -> int:
+    if before == after:
+        return 0
+
+    # Compare equal spans using native bytes equality rather than a Python
+    # iteration per byte. Refine only the first mismatching block.
+    block = 65_536
     prefix = 0
     common = min(len(before), len(after))
+    while prefix + block <= common and before[prefix:prefix + block] == after[prefix:prefix + block]:
+        prefix += block
     while prefix < common and before[prefix] == after[prefix]:
         prefix += 1
+
     suffix = 0
+    before_size = len(before)
+    after_size = len(after)
+    while suffix + block <= common - prefix:
+        before_end = before_size - suffix
+        after_end = after_size - suffix
+        if before[before_end - block:before_end] != after[after_end - block:after_end]:
+            break
+        suffix += block
     while suffix < common - prefix and before[-1 - suffix] == after[-1 - suffix]:
         suffix += 1
-    return max(len(before) - prefix - suffix, len(after) - prefix - suffix)
+    return max(before_size - prefix - suffix, after_size - prefix - suffix)
 
 
 def diff_summary(before: str, after: str, path: Path, max_chars: int | None = None) -> dict[str, Any]:
