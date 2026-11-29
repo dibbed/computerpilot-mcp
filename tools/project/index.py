@@ -209,8 +209,29 @@ def build_python_metadata(path: Path) -> PythonFileMetadata:
                 )
             )
 
+    import_nodes: list[ast.Import | ast.ImportFrom] = []
+    references: list[NameReference] = []
+    calls: list[CallMetadata] = []
+    seen_references: set[tuple[str, int, int, str]] = set()
+    seen_calls: set[tuple[str, int, int]] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            import_nodes.append(node)
+        elif isinstance(node, ast.Name):
+            context: Literal["load", "store"] = "store" if isinstance(node.ctx, (ast.Store, ast.Del)) else "load"
+            reference_key = (node.id, node.lineno, node.col_offset, context)
+            if reference_key not in seen_references:
+                seen_references.add(reference_key)
+                references.append(NameReference(name=node.id, line=node.lineno, column=node.col_offset, context=context))
+        elif isinstance(node, ast.Call):
+            name = _dotted_name(node.func)
+            if name is not None:
+                call_key = (name, node.lineno, node.col_offset)
+                if call_key not in seen_calls:
+                    seen_calls.add(call_key)
+                    calls.append(CallMetadata(name=name, line=node.lineno, column=node.col_offset))
+
     imports: list[ImportMetadata] = []
-    import_nodes = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
     for node in sorted(import_nodes, key=lambda item: item.lineno):
         if isinstance(node, ast.Import):
             imports.append(
@@ -240,25 +261,6 @@ def build_python_metadata(path: Path) -> PythonFileMetadata:
                     ),
                 )
             )
-
-    references: list[NameReference] = []
-    calls: list[CallMetadata] = []
-    seen_references: set[tuple[str, int, int, str]] = set()
-    seen_calls: set[tuple[str, int, int]] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            context: Literal["load", "store"] = "store" if isinstance(node.ctx, (ast.Store, ast.Del)) else "load"
-            reference_key = (node.id, node.lineno, node.col_offset, context)
-            if reference_key not in seen_references:
-                seen_references.add(reference_key)
-                references.append(NameReference(name=node.id, line=node.lineno, column=node.col_offset, context=context))
-        elif isinstance(node, ast.Call):
-            name = _dotted_name(node.func)
-            if name is not None:
-                call_key = (name, node.lineno, node.col_offset)
-                if call_key not in seen_calls:
-                    seen_calls.add(call_key)
-                    calls.append(CallMetadata(name=name, line=node.lineno, column=node.col_offset))
 
     return PythonFileMetadata(
         path=str(path),
