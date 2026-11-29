@@ -211,3 +211,69 @@ def test_docx_replace_fails_closed_when_text_is_missing(tmp_path: Path) -> None:
         )
     assert error.value.code == "docx_text_not_found"
     assert path.read_bytes() == before
+
+
+def test_docx_offset_pages_preserve_grid_indices_and_text_limits(tmp_path: Path) -> None:
+    docx_tools = importlib.import_module("tools.documents.docx")
+    path = tmp_path / "merged.docx"
+    document = Document()
+    document.add_paragraph("سلام\tStraße", style="Quote")
+    document.add_paragraph("")
+    document.add_paragraph("Last paragraph")
+    table = document.add_table(rows=3, cols=3)
+    for row_index, row in enumerate(table.rows):
+        for column, cell in enumerate(row.cells):
+            cell.text = f"سلول {row_index}:{column}"
+    table.cell(0, 0).merge(table.cell(1, 1))
+    table.cell(2, 0).add_table(rows=1, cols=1).cell(0, 0).text = "Nested"
+    document.save(path)
+    loaded = Document(path)
+    expected = [
+        {"kind": "paragraph", "index": index, "text": paragraph.text,
+         "style": paragraph.style.name if paragraph.style is not None else None}
+        for index, paragraph in enumerate(loaded.paragraphs)
+    ]
+    expected.extend(
+        {"kind": "table_cell", "table_index": table_index, "row": row_index,
+         "column": column, "text": cell.text}
+        for table_index, item in enumerate(loaded.tables)
+        for row_index, row in enumerate(item.rows)
+        for column, cell in enumerate(row.cells)
+    )
+    for offset in range(len(expected) + 2):
+        for limit in (1, 4):
+            page = docx_tools.read_document(path, offset=offset, max_items=limit)
+            rows = expected[offset:offset + limit]
+            assert page["items"] == [dict(item, text_truncated=False) for item in rows]
+            assert page["total_items"] == len(expected)
+            assert page["next_offset"] == (offset + len(rows) if offset + len(rows) < len(expected) else None)
+            assert page["chars"] == sum(len(item["text"]) for item in rows)
+    clipped = docx_tools.read_document(path, offset=3, max_items=5, max_chars=2)
+    assert clipped["items"] == [dict(expected[3], text=expected[3]["text"][:2], text_truncated=True)]
+    assert clipped["chars"] == 2 and clipped["next_offset"] == 4
+
+
+def test_docx_offset_does_not_project_skipped_paragraphs_or_cells() -> None:
+    from types import SimpleNamespace
+
+    docx_tools = importlib.import_module("tools.documents.docx")
+
+    class Skipped:
+        @property
+        def text(self) -> str:
+            pytest.fail("Skipped item text must not be accessed")
+
+        @property
+        def style(self) -> object:
+            pytest.fail("Skipped paragraph style must not be accessed")
+
+    document = SimpleNamespace(
+        paragraphs=[Skipped(), Skipped()],
+        tables=[SimpleNamespace(rows=[
+            SimpleNamespace(cells=[Skipped(), Skipped()]),
+            SimpleNamespace(cells=[Skipped(), SimpleNamespace(text="selected")]),
+        ])],
+    )
+    assert list(docx_tools._iter_document_items(document, offset=5)) == [
+        {"kind": "table_cell", "table_index": 0, "row": 1, "column": 1, "text": "selected"},
+    ]

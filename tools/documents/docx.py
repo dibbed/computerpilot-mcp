@@ -177,23 +177,33 @@ def _document_item_count(document: Any) -> int:
     )
 
 
-def _iter_document_items(document: Any) -> Iterator[dict[str, Any]]:
-    for index, paragraph in enumerate(document.paragraphs):
+def _iter_document_items(document: Any, *, offset: int = 0) -> Iterator[dict[str, Any]]:
+    # Skip metadata and text projection for off-page objects. Retain the
+    # public python-docx row.cells grid semantics (including merged cells).
+    paragraphs = document.paragraphs
+    skipped = min(offset, len(paragraphs))
+    offset -= skipped
+    for index in range(skipped, len(paragraphs)):
+        paragraph = paragraphs[index]
+        style = paragraph.style
         yield {
             "kind": "paragraph",
             "index": index,
             "text": paragraph.text,
-            "style": paragraph.style.name if paragraph.style is not None else None,
+            "style": style.name if style is not None else None,
         }
     for table_index, table in enumerate(document.tables):
         for row_index, row in enumerate(table.rows):
-            for column_index, cell in enumerate(row.cells):
+            cells = row.cells
+            skipped = min(offset, len(cells))
+            offset -= skipped
+            for column_index in range(skipped, len(cells)):
                 yield {
                     "kind": "table_cell",
                     "table_index": table_index,
                     "row": row_index,
                     "column": column_index,
-                    "text": cell.text,
+                    "text": cells[column_index].text,
                 }
 
 
@@ -216,9 +226,7 @@ def read_document(
     bounded: list[dict[str, Any]] = []
     remaining = max_chars
     text_truncated = False
-    for position, item in enumerate(_iter_document_items(document)):
-        if position < offset:
-            continue
+    for item in _iter_document_items(document, offset=offset):
         if len(bounded) >= max_items:
             break
         if remaining <= 0:
