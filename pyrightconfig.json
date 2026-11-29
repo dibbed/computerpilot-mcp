@@ -4,6 +4,7 @@
     "tools",
     "scripts",
     "tests",
+    "native",
     "main.py",
     "local_pc_mcp.py"
   ],
@@ -12,6 +13,8 @@
     "graphify-out",
     ".worktrees",
     "tests/.real_lsp_runs",
-    "tests/.real_lsp_tools"
+    "tests/.real_lsp_tools",
+    "native/target",
+    "native/dist"
   ]
 }
