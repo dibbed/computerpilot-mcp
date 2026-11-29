@@ -58,9 +58,9 @@ jobs:
           EXPECTED_MACHINE: ${{ matrix.machine }}
         run: python -c "import os, platform; assert platform.machine().lower() == os.environ['EXPECTED_MACHINE'].lower(), platform.machine()"
       - name: Install build and test dependencies
-        run: |
-          python -m pip install -r requirements-dev.txt "maturin==1.16.0"
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+        run: python -m pip install -r requirements-dev.txt "maturin==1.16.0"
+      - name: Prepare pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Rust gates and dependency inventory
         shell: python
         run: |
