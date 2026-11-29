@@ -14,6 +14,7 @@ import anyio
 from mcp import types
 from mcp.shared.message import SessionMessage
 
+from core.native_acceleration import native_kernels
 from core.process_ownership import OwnedProcess, spawn_owned_process
 
 # Section 35 Provisional Experiment Defaults
@@ -178,7 +179,16 @@ class BoundedByteFrameReader:
                     f"Frame is not valid UTF-8: {exc}"
                 ) from exc
 
-            scan_json_depth(line_str, max_depth=self.max_json_depth)
+            kernels = native_kernels()
+            if kernels is None or type(self.max_json_depth) is not int or not -(2**63) <= self.max_json_depth < 2**63:
+                scan_json_depth(line_str, max_depth=self.max_json_depth)
+            else:
+                # Bytes have already passed strict UTF-8 and frame-size checks.
+                # Reuse them without a second encode; full SDK validation follows.
+                try:
+                    kernels.scan_json_depth_utf8(line_bytes, self.max_json_depth)
+                except ValueError as exc:
+                    raise FrameDepthExceededError(str(exc)) from exc
             completed.append(line_str)
 
         return completed

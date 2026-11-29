@@ -710,7 +710,10 @@ journal = OperationRecoveryJournal()
 journal.configure(Path(sys.argv[1]), "shared-stdio-generation")
 handle = journal.begin("ui_invoke", native_uia_protocol=True)
 assert handle is not None
-Path(sys.argv[2]).write_text(handle.operation_id, encoding="ascii")
+operation_id_path = Path(sys.argv[2])
+pending_path = operation_id_path.with_name(operation_id_path.name + ".tmp")
+pending_path.write_text(handle.operation_id, encoding="ascii")
+pending_path.replace(operation_id_path)
 deadline = time.monotonic() + 12
 while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:
     time.sleep(0.02)
@@ -728,6 +731,7 @@ while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:
             time.sleep(0.02)
         assert operation_id_path.exists()
         operation_id = operation_id_path.read_text(encoding="ascii")
+        assert operation_id
         recovered = OperationRecoveryJournal()
         recovered.configure(journal_path, "shared-stdio-generation")
         assert recovered.inspect(operation_id)["state"] == "running"

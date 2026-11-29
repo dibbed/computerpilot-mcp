@@ -11,6 +11,7 @@ import stat
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -24,6 +25,9 @@ from core.resource_locks import canonical_path
 from core.state_paths import unlinked_directory_tree
 
 SNAPSHOT_SCHEMA_VERSION = 1
+_SEEK_INDEX_MAX_SNAPSHOTS = 32
+_SEEK_INDEX_MAX_OFFSETS = 1_024
+_SEEK_INDEX_MIN_STRIDE = 256
 _CURSOR_RE = re.compile(r"^s1\.([0-9a-f]{32})\.(0|[1-9][0-9]{0,9})$")
 _SNAPSHOT_RE = re.compile(r"^[0-9a-f]{32}\.jsonl$")
 
@@ -36,6 +40,17 @@ def _unlinked_type(path: Path, *, directory: bool) -> bool:
     if os.name == "nt" and int(getattr(info, "st_file_attributes", 0)) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         return False
     return stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
+
+
+def _file_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class _SeekIndex:
+    identity: tuple[int, int, int, int, int]
+    stride: int
+    offsets: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +112,8 @@ class SearchSnapshotStore:
             raise ValueError("Search snapshot limits must be positive.")
         self._clock = clock
         self._lock = threading.RLock()
+        # Derived, process-local optimization only. JSONL remains authoritative.
+        self._seek_indexes: OrderedDict[str, _SeekIndex] = OrderedDict()
 
     @staticmethod
     def cursor(snapshot_id: str, offset: int) -> str:
@@ -145,9 +162,13 @@ class SearchSnapshotStore:
             temp_path = Path(temp_name)
             final_path = self.directory / f"{snapshot_id}.jsonl"
             written = 0
+            stride = max(_SEEK_INDEX_MIN_STRIDE, (len(items) + _SEEK_INDEX_MAX_OFFSETS - 1) // _SEEK_INDEX_MAX_OFFSETS)
+            offsets: list[int] = []
             try:
                 with os.fdopen(descriptor, "wb") as handle:
-                    for record in chain((header,), items):
+                    for index, record in enumerate(chain((header,), items), start=-1):
+                        if index >= 0 and index % stride == 0:
+                            offsets.append(written)
                         line = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
                         written += len(line)
                         if written > self.max_bytes:
@@ -159,12 +180,32 @@ class SearchSnapshotStore:
                         handle.write(line)
                     handle.flush()
                     os.fsync(handle.fileno())
+                    written_identity = _file_identity(os.fstat(handle.fileno()))
+                # Windows may update last-write timestamps when the handle closes.
+                try:
+                    closed_identity = _file_identity(temp_path.stat())
+                except OSError:
+                    closed_identity = None
+                if closed_identity is not None and closed_identity[:3] != written_identity[:3]:
+                    closed_identity = None
                 os.replace(temp_path, final_path)
                 self._enforce_quota_locked(protect=final_path, now=now)
             except BaseException:
                 temp_path.unlink(missing_ok=True)
                 final_path.unlink(missing_ok=True)
                 raise
+
+            # Rename can change ctime. Match the other identity fields to the
+            # file we wrote, then retain the full post-publication identity.
+            try:
+                identity = _file_identity(final_path.stat())
+            except OSError:
+                pass  # A cache miss must not change the outcome of publication.
+            else:
+                if offsets and closed_identity is not None and identity[:4] == closed_identity[:4]:
+                    self._seek_indexes[snapshot_id] = _SeekIndex(identity, stride, tuple(offsets))
+                    while len(self._seek_indexes) > min(self.max_count, _SEEK_INDEX_MAX_SNAPSHOTS):
+                        self._seek_indexes.popitem(last=False)
 
         return SnapshotHandle(snapshot_id=snapshot_id, expires_at=expires_at, item_count=len(items), bytes=written)
 
@@ -176,10 +217,12 @@ class SearchSnapshotStore:
         with self._lock:
             path = self.directory / f"{snapshot_id}.jsonl"
             if not _unlinked_type(path, directory=False):
+                self._seek_indexes.pop(snapshot_id, None)
                 raise ToolError("search_cursor_not_found", "Search cursor snapshot no longer exists.")
             header = self._read_header_locked(path)
             expires_at = float(header["expires_at"])
             if expires_at <= now:
+                self._seek_indexes.pop(snapshot_id, None)
                 path.unlink(missing_ok=True)
                 raise ToolError("search_cursor_expired", "Search cursor expired; run the search again.")
             if header.get("fingerprint") != fingerprint:
@@ -192,22 +235,27 @@ class SearchSnapshotStore:
             if offset > item_count:
                 raise ToolError("search_cursor_out_of_range", "Search cursor offset is outside the snapshot.")
 
-            items: list[dict[str, Any]] = []
             try:
-                with path.open("r", encoding="utf-8", newline="") as handle:
-                    next(handle)
-                    for index, line in enumerate(handle):
-                        if index < offset:
-                            continue
-                        if len(items) >= limit:
-                            break
-                        value = json.loads(line)
-                        if not isinstance(value, dict):
-                            raise ValueError("snapshot row is not an object")
-                        items.append(value)
+                items = self._read_indexed_rows_locked(path, offset, limit)
+                if items is None:
+                    # Old snapshots, restarts, evictions and changed file identities
+                    # use the original sequential reader and corruption checks.
+                    items = []
+                    with path.open("r", encoding="utf-8", newline="") as handle:
+                        next(handle)
+                        for index, line in enumerate(handle):
+                            if index < offset:
+                                continue
+                            if len(items) >= limit:
+                                break
+                            value = json.loads(line)
+                            if not isinstance(value, dict):
+                                raise ValueError("snapshot row is not an object")
+                            items.append(value)
                 if len(items) < min(limit, item_count - offset):
                     raise ValueError("snapshot ends before its declared item count")
             except (OSError, UnicodeError, json.JSONDecodeError, ValueError, StopIteration) as exc:
+                self._seek_indexes.pop(snapshot_id, None)
                 path.unlink(missing_ok=True)
                 raise ToolError("search_snapshot_corrupt", "Search snapshot is unreadable; run the search again.") from exc
 
@@ -232,6 +280,32 @@ class SearchSnapshotStore:
                 cursor=next_cursor,
                 expires_at=expires_at,
             )
+
+    def _read_indexed_rows_locked(self, path: Path, offset: int, limit: int) -> list[dict[str, Any]] | None:
+        index = self._seek_indexes.get(path.stem)
+        if index is None:
+            return None
+        with path.open("rb") as handle:
+            if _file_identity(os.fstat(handle.fileno())) != index.identity:
+                self._seek_indexes.pop(path.stem, None)
+                return None
+            checkpoint = min(offset // index.stride, len(index.offsets) - 1)
+            handle.seek(index.offsets[checkpoint])
+            items: list[dict[str, Any]] = []
+            for row, line in enumerate(handle, start=checkpoint * index.stride):
+                if row < offset:
+                    continue
+                if len(items) >= limit:
+                    break
+                value = json.loads(line.decode("utf-8"))
+                if not isinstance(value, dict):
+                    raise ValueError("snapshot row is not an object")
+                items.append(value)
+            if _file_identity(os.fstat(handle.fileno())) != index.identity:
+                self._seek_indexes.pop(path.stem, None)
+                return None
+            self._seek_indexes.move_to_end(path.stem)
+            return items
 
     def first_page(self, handle: SnapshotHandle, *, fingerprint: str, limit: int) -> SnapshotPage:
         return self.read_page(self.cursor(handle.snapshot_id, 0), fingerprint=fingerprint, limit=limit)
@@ -308,9 +382,11 @@ class SearchSnapshotStore:
             try:
                 header = self._read_header_locked(path)
             except ToolError:
+                self._seek_indexes.pop(path.stem, None)
                 removed += 1
                 continue
             if float(header["expires_at"]) <= now:
+                self._seek_indexes.pop(path.stem, None)
                 path.unlink(missing_ok=True)
                 removed += 1
         return removed
@@ -341,6 +417,7 @@ class SearchSnapshotStore:
                     "Search snapshot cannot fit inside the configured snapshot quota.",
                 )
             _, _, path, size = records.pop(removable_index)
+            self._seek_indexes.pop(path.stem, None)
             path.unlink(missing_ok=True)
             total_bytes -= size
         return expired

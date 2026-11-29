@@ -7,6 +7,7 @@ import codecs
 import difflib
 import fnmatch
 import hashlib
+import heapq
 import io
 import locale
 import os
@@ -29,6 +30,7 @@ from core.backups import BACKUP_RETENTION
 from core.config import SETTINGS, ensure_runtime_dirs, resolve_path
 from core.errors import ToolError
 from core.executor import run_bounded
+from core.native_acceleration import native_kernels
 from core.response import page, sha256_bytes
 from core.state_paths import unlinked_directory_tree, unlinked_regular_file
 
@@ -472,6 +474,8 @@ def atomic_write(
         raise FileExistsError(f"Target already exists: {path}")
     if existed and not path.is_file():
         raise ToolError("not_a_file", f"Target is not a regular file: {path}")
+    # Resolve an explicitly requested native backend before any write side effect.
+    kernels = native_kernels()
     if create_parents:
         path.parent.mkdir(parents=True, exist_ok=True)
     if not path.parent.is_dir():
@@ -502,6 +506,11 @@ def atomic_write(
         }
     if validate_python:
         _validate_python(path, content)
+    # Compute the pure result before backup/publication. Native failures must
+    # not turn a completed file replacement into a reported tool failure.
+    bytes_changed = None
+    if old_raw is not None:
+        bytes_changed = kernels.changed_bytes(old_raw, new_raw) if kernels is not None else _changed_bytes(old_raw, new_raw)
     backup_path = _backup_file(path, old_hash or "unknown") if existed and backup else None
     original_mode = stat.S_IMODE(path.stat().st_mode) if existed else None
     descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
@@ -528,7 +537,7 @@ def atomic_write(
         "created": not existed,
         "bytes_before": old_size,
         "bytes_after": len(new_raw),
-        "bytes_changed": _changed_bytes(old_raw, new_raw) if old_raw is not None else None,
+        "bytes_changed": bytes_changed,
         "sha256_before": old_hash,
         "sha256": new_hash,
         "encoding": old_encoding,
@@ -565,6 +574,15 @@ def _changed_bytes(before: bytes, after: bytes) -> int:
 
 
 def diff_summary(before: str, after: str, path: Path, max_chars: int | None = None) -> dict[str, Any]:
+    if before == after:
+        return {
+            "added_lines": 0,
+            "deleted_lines": 0,
+            "hunks": 0,
+            "preview": "",
+            "preview_truncated": max_chars is not None and max_chars < 0,
+        }
+
     before_lines = before.splitlines(keepends=True)
     after_lines = after.splitlines(keepends=True)
     matcher = difflib.SequenceMatcher(a=before_lines, b=after_lines, autojunk=False)
@@ -576,21 +594,36 @@ def diff_summary(before: str, after: str, path: Path, max_chars: int | None = No
         hunks += 1
         deleted += i2 - i1
         added += j2 - j1
-    raw_diff = "".join(
-        difflib.unified_diff(
-            before_lines,
-            after_lines,
-            fromfile=str(path),
-            tofile=str(path),
-            n=2,
-        )
+    # Retain unified_diff's own autojunk behavior, which differs from the
+    # summary matcher above. A bounded preview need not exhaust the generator.
+    diff_lines = difflib.unified_diff(
+        before_lines,
+        after_lines,
+        fromfile=str(path),
+        tofile=str(path),
+        n=2,
     )
-    truncated = max_chars is not None and len(raw_diff) > max_chars
+    if max_chars is None or max_chars < 0:
+        raw_diff = "".join(diff_lines)
+        preview = raw_diff if max_chars is None else raw_diff[:max_chars]
+        truncated = max_chars is not None and len(raw_diff) > max_chars
+    else:
+        chunks: list[str] = []
+        remaining = max_chars
+        truncated = False
+        for line in diff_lines:
+            if len(line) > remaining:
+                chunks.append(line[:remaining])
+                truncated = True
+                break
+            chunks.append(line)
+            remaining -= len(line)
+        preview = "".join(chunks)
     return {
         "added_lines": added,
         "deleted_lines": deleted,
         "hunks": hunks,
-        "preview": raw_diff if max_chars is None else raw_diff[:max_chars],
+        "preview": preview,
         "preview_truncated": truncated,
     }
 
@@ -802,9 +835,15 @@ def directory_listing(
         "size": lambda item: item["size"] or -1,
         "modified": lambda item: item["modified"] or "",
     }[sort_by]
-    entries.sort(key=key)
     total = len(entries)
-    result = page(entries[offset : offset + limit], total=total, offset=offset, limit=limit)
+    end = offset + limit
+    # nsmallest preserves the order of ties, like the stable full sort.
+    # Use it only for shallow pages; deep pages retain the normal sort.
+    if offset >= 0 and limit >= 0 and end < total // 16:
+        entries = heapq.nsmallest(end, entries, key=key)
+    else:
+        entries.sort(key=key)
+    result = page(entries[offset:end], total=total, offset=offset, limit=limit)
     result["truncated"] = bool(result["truncated"] or scan_truncated)
     return {"ok": True, "path": str(path), "scan_truncated": scan_truncated, **result}
 

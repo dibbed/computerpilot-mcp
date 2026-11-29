@@ -765,10 +765,11 @@ def lookup_code_context(
         traversal_reason = budget.reason or traversal_reason
 
     if max_depth >= 1:
+        reference_name = symbol.rsplit(".", 1)[-1].casefold()
         for file in index.files:
             if include_references:
                 for reference in file.metadata.references:
-                    if reference.context == "load" and reference.name.casefold() == symbol.rsplit(".", 1)[-1].casefold():
+                    if reference.context == "load" and reference.name.casefold() == reference_name:
                         references.append(
                             {
                                 "file": file.relative,
