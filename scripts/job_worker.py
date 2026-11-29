@@ -24,6 +24,7 @@ from core.process_ownership import OwnedProcess, spawn_owned_process
 from core.resource_claims import (
     RESOURCE_CAPABILITY_ENV,
     _parse_resource_capability,
+    current_resource_capability,
     managed_resource_claims,
     resource_capability,
     resource_requires_native_ownership,
@@ -147,6 +148,7 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                 if not isinstance(inherited_capability, str) or not inherited_capability:
                     raise ToolError("resource_capability_invalid", "Internal resource capability is malformed.")
                 resource_stack.enter_context(resource_capability(inherited_capability))
+            has_parent_capability = current_resource_capability() is not None
             capability = resource_stack.enter_context(
                 managed_resource_claims(
                     job_resource_claims(spec),
@@ -198,7 +200,7 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                 # A fresh native job owns its claim and its process tree. Keep
                 # the recovery marker in the resource store as well as the job
                 # row. Never overwrite a parent capability's dispatch identity.
-                if inherited_capability is None and created is not None:
+                if not has_parent_capability and created is not None:
                     resource_id, resource_owner, _ = _parse_resource_capability(capability)
                     if not resource_authority.record_resource_dispatch(
                         resource_id, owner_token=resource_owner, process_pid=process.pid, process_created=created,

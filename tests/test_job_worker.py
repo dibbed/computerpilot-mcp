@@ -321,8 +321,9 @@ def test_worker_spawn_owns_descendants_through_posix_process_group(
         process.close_ownership()
 
 
+@pytest.mark.parametrize("from_environment", [False, True])
 def test_worker_propagates_internal_resource_capability_to_child_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_environment: bool,
 ) -> None:
     path = tmp_path / "jobs.sqlite3"
     store = JobStore(path)
@@ -334,13 +335,15 @@ def test_worker_propagates_internal_resource_capability_to_child_environment(
     )
     assert resources.record_resource_dispatch("parent", owner_token="owner", process_pid=1234, process_created=123.0)
     capability = make_resource_capability("parent", "owner", resources.path)
+    if from_environment:
+        monkeypatch.setenv("COMPUTERPILOT_INTERNAL_RESOURCE_CAPABILITY", capability)
     spec = json.dumps(
         {
             "command": ["fake"],
             "cwd": str(tmp_path),
             "timeout_sec": 60.0,
             "encoding": "utf-8",
-            "_resource_capability": capability,
+            **({} if from_environment else {"_resource_capability": capability}),
         }
     )
     with closing(store.connect()) as db, db:
