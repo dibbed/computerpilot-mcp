@@ -18,6 +18,15 @@ from scripts.native_wheel_artifact import WORKFLOW_PATH, inspect_acceptance_payl
 from scripts.native_wheel_fetch import GitHubArtifactAPI, collect_release_wheels
 from scripts.package_release import SUPPORTED_TARGETS, build_artifact
 
+_FIXTURE_LICENSE = b"fixture license\n"
+_FIXTURE_NOTICE = b"fixture notice\n"
+_FIXTURE_LOCK = b"fixture cargo lock\n"
+_FIXTURE_POLICY = json.dumps({
+    "schema_version": 1, "cargo_lock_sha256": hashlib.sha256(_FIXTURE_LOCK).hexdigest(),
+    "license_sha256": hashlib.sha256(_FIXTURE_LICENSE).hexdigest(),
+    "notice_sha256": hashlib.sha256(_FIXTURE_NOTICE).hexdigest(), "rustsec_revision": "a" * 40,
+}).encode()
+
 SHA = "a" * 40
 VERSION = "0.1.0"
 TARGET = "linux-amd64"
@@ -49,7 +58,10 @@ def _members(tag: str = "cp310-abi3-manylinux_2_34_x86_64", *, bad_record: bool 
              extra_wheel: dict[str, bytes] | None = None) -> dict[str, bytes]:
     prefix = f"computerpilot_native-{VERSION}.dist-info"
     wheel_members = {
-        f"{prefix}/METADATA": b"Name: computerpilot-native\nVersion: 0.1.0\n",
+        f"{prefix}/METADATA": b"Name: computerpilot-native\nVersion: 0.1.0\nLicense-Expression: Apache-2.0\n"
+                             b"License-File: LICENSE\nLicense-File: NOTICE.txt\n",
+        f"{prefix}/licenses/LICENSE": _FIXTURE_LICENSE,
+        f"{prefix}/licenses/NOTICE.txt": _FIXTURE_NOTICE,
         f"{prefix}/WHEEL": f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}\n".encode(),
         "computerpilot_native/__init__.py": b"from .computerpilot_native import *\n",
         f"computerpilot_native/computerpilot_native{extension}": b"fixture, not an executable wheel",
@@ -402,6 +414,9 @@ def native_release_repo(tmp_path: Path) -> tuple[Path, str]:
     (root / "pyproject.toml").write_text('[project]\nversion = "0.2.7"\n', encoding="utf-8")
     (root / "native/pyproject.toml").write_text('[project]\nversion = "0.1.0"\n', encoding="utf-8")
     (root / "native/Cargo.toml").write_text('[package]\nversion = "0.1.0"\n', encoding="utf-8")
+    for name, data in (("LICENSE", _FIXTURE_LICENSE), ("NOTICE.txt", _FIXTURE_NOTICE),
+                       ("Cargo.lock", _FIXTURE_LOCK), ("license-inventory.json", _FIXTURE_POLICY)):
+        (root / "native" / name).write_bytes(data)
     return root, _commit_fixture(root)
 
 
@@ -557,3 +572,14 @@ def test_wheel_permits_conventional_license_and_sbom_payload() -> None:
     }
     members = _members(extra_wheel=extras)
     assert _inspect(_zip(members)).data == members[FIRST]
+
+
+def test_native_release_requires_notice_matching_tracked_source(native_release_repo: tuple[Path, str], tmp_path: Path) -> None:
+    root, _ = native_release_repo
+    (root / "native/NOTICE.txt").write_bytes(b"modified notice")
+    sha = _commit_fixture(root)
+    wheel = replace(_collect(_MatrixAPI())["windows-amd64"], source_commit=sha)
+    output = tmp_path / "refused"
+    with pytest.raises(ValueError, match="license inventory"):
+        build_artifact(root, version="0.2.7", target="windows-amd64", output_dir=output, ref=sha, native_wheel=wheel)
+    assert not output.exists()

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from scripts.native_wheel_artifact import WORKFLOW_PATH, VerifiedReleaseWheel, validate_wheel_payload
+from scripts.native_wheel_artifact import WORKFLOW_PATH, VerifiedReleaseWheel, validate_wheel_payload, verify_wheel_licenses
 from scripts.native_wheel_fetch import GitHubArtifactAPI, collect_release_wheels
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -193,6 +193,9 @@ def _native_manifest(root: Path, ref: str, target: str, wheel: VerifiedReleaseWh
             or not re.fullmatch(r"[0-9a-f]{64}", wheel.artifact_sha256)):
         raise ValueError("Native wheel source, target or provenance mismatch.")
     validate_wheel_payload(wheel.payload, target=target, native_version=version)
+    verify_wheel_licenses(wheel.payload, version=version, source_license=file_bytes(root, ref, "native/LICENSE"),
+                          notice=file_bytes(root, ref, "native/NOTICE.txt"), cargo_lock=file_bytes(root, ref, "native/Cargo.lock"),
+                          policy_bytes=file_bytes(root, ref, "native/license-inventory.json"))
     return {
         "distribution": "computerpilot-native",
         "version": version,

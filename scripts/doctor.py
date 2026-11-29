@@ -42,7 +42,10 @@ def fingerprint(root: Path, mode: str, profile: str) -> str:
         from core.config import SETTINGS
         from scripts.native_wheel_bootstrap import bundle_fingerprint
 
-        digest.update(bundle_fingerprint(root, project_version=SETTINGS.version).encode("ascii"))
+        try:
+            digest.update(bundle_fingerprint(root, project_version=SETTINGS.version).encode("ascii"))
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise RuntimeError(f"Native bundle fingerprint validation failed ({type(exc).__name__})") from None
     paths = {root / name for name in (
         "requirements.txt", "requirements-runtime.txt", "requirements-quality.txt",
         "requirements-browser.txt", "requirements-dev.txt", "pyproject.toml", "main.py",

@@ -16,6 +16,15 @@ from packaging.tags import Tag
 from scripts import native_wheel_bootstrap as bootstrap
 from scripts.native_wheel_artifact import WORKFLOW_PATH, WheelPayload
 
+_FIXTURE_LICENSE = b"fixture license\n"
+_FIXTURE_NOTICE = b"fixture notice\n"
+_FIXTURE_LOCK = b"fixture cargo lock\n"
+_FIXTURE_POLICY = json.dumps({
+    "schema_version": 1, "cargo_lock_sha256": hashlib.sha256(_FIXTURE_LOCK).hexdigest(),
+    "license_sha256": hashlib.sha256(_FIXTURE_LICENSE).hexdigest(),
+    "notice_sha256": hashlib.sha256(_FIXTURE_NOTICE).hexdigest(), "rustsec_revision": "a" * 40,
+}).encode()
+
 TAG = Tag("cp310", "abi3", "win_amd64")
 FILENAME = "computerpilot_native-0.1.0-cp310-abi3-win_amd64.whl"
 
@@ -25,7 +34,10 @@ def _wheel() -> bytes:
     files = {
         "computerpilot_native/__init__.py": b"# fixture, never executed\n",
         "computerpilot_native/computerpilot_native.pyd": b"not a loadable extension",
-        f"{prefix}/METADATA": b"Name: computerpilot-native\nVersion: 0.1.0\n",
+        f"{prefix}/METADATA": b"Name: computerpilot-native\nVersion: 0.1.0\nLicense-Expression: Apache-2.0\n"
+                             b"License-File: LICENSE\nLicense-File: NOTICE.txt\n",
+        f"{prefix}/licenses/LICENSE": _FIXTURE_LICENSE,
+        f"{prefix}/licenses/NOTICE.txt": _FIXTURE_NOTICE,
         f"{prefix}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp310-abi3-win_amd64\n",
     }
     rows = [f"{name},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}"
@@ -46,6 +58,9 @@ def _fixture(root: Path) -> tuple[dict[str, Any], WheelPayload]:
     path.write_bytes(data)
     (root / "native/Cargo.toml").write_text('[package]\nversion = "0.1.0"\n', encoding="utf-8")
     (root / "native/pyproject.toml").write_text('[project]\nversion = "0.1.0"\n', encoding="utf-8")
+    for name, content in (("LICENSE", _FIXTURE_LICENSE), ("NOTICE.txt", _FIXTURE_NOTICE),
+                          ("Cargo.lock", _FIXTURE_LOCK), ("license-inventory.json", _FIXTURE_POLICY)):
+        (root / "native" / name).write_bytes(content)
     manifest = {
         "schema_version": 2, "project": "computerpilot-mcp", "version": "0.9.0",
         "source_commit": "a" * 40, "target": "windows-amd64",
@@ -219,3 +234,10 @@ def test_verified_managed_package_refuses_stale_digest(tmp_path: Path, monkeypat
     monkeypatch.setattr(bootstrap, "sys_tags", lambda: iter([TAG]))
     with pytest.raises(ValueError, match="selection differs"):
         bootstrap.verified_managed_package(tmp_path, project_version="0.9.0", digest="f" * 64)
+
+
+def test_changed_source_license_policy_refuses_bundle(tmp_path: Path) -> None:
+    _fixture(tmp_path)
+    (tmp_path / "native/Cargo.lock").write_bytes(b"changed lock")
+    with pytest.raises(ValueError, match="license inventory"):
+        bootstrap.read_bundled_wheel(tmp_path, project_version="0.9.0", supported_tags=[TAG])

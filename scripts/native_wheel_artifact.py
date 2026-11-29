@@ -163,6 +163,37 @@ def validate_wheel_payload(payload: WheelPayload, *, target: str, native_version
         raise ValueError("Malformed wheel payload") from exc
 
 
+def verify_wheel_licenses(payload: WheelPayload, *, version: str, source_license: bytes,
+                          notice: bytes, cargo_lock: bytes, policy_bytes: bytes) -> None:
+    """Bind redistribution notices and reviewed lock identity to the actual wheel.
+
+    The checked RustSec revision records the audit snapshot, not perpetual
+    vulnerability clearance. Release approval still requires current review.
+    """
+    policy = json.loads(policy_bytes)
+    if not isinstance(policy, dict):
+        raise ValueError("Invalid native license policy")
+    _require(policy.get("schema_version") == 1
+             and policy.get("cargo_lock_sha256") == _sha256(cargo_lock)
+             and policy.get("license_sha256") == _sha256(source_license)
+             and policy.get("notice_sha256") == _sha256(notice)
+             and isinstance(policy.get("rustsec_revision"), str)
+             and bool(re.fullmatch(r"[0-9a-f]{40}", policy["rustsec_revision"])),
+             "Native license inventory does not match source")
+    prefix = f"computerpilot_native-{version}.dist-info"
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload.data)) as wheel:
+            _require(wheel.read(f"{prefix}/licenses/LICENSE") == source_license
+                     and wheel.read(f"{prefix}/licenses/NOTICE.txt") == notice,
+                     "Native wheel license contents differ from source")
+            metadata = BytesParser().parsebytes(wheel.read(f"{prefix}/METADATA"))
+            _require(metadata.get_all("License-Expression") == ["Apache-2.0"]
+                     and set(metadata.get_all("License-File", [])) == {"LICENSE", "NOTICE.txt"},
+                     "Native wheel license metadata mismatch")
+    except (KeyError, zipfile.BadZipFile) as exc:
+        raise ValueError("Native wheel redistribution notices missing") from exc
+
+
 def _acceptance_reports(archive: zipfile.ZipFile, source_commit: str) -> None:
     report = _json(archive, "native-acceptance.json")
     _require(report.get("source_commit") == source_commit and report.get("output_parity") is True,

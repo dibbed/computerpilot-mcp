@@ -27,6 +27,7 @@ from scripts.native_wheel_artifact import (
     WORKFLOW_PATH,
     WheelPayload,
     validate_wheel_payload,
+    verify_wheel_licenses,
 )
 
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -106,6 +107,9 @@ def _read_bundle(root: Path, *, project_version: str) -> tuple[bytes, WheelPaylo
         raise ValueError("Native wheel size mismatch")
     payload = WheelPayload(filename, digest, data)
     validate_wheel_payload(payload, target=manifest["target"], native_version=version)
+    verify_wheel_licenses(payload, version=version, source_license=_read(root, "native/LICENSE", 256 * 1024),
+                          notice=_read(root, "native/NOTICE.txt", 256 * 1024), cargo_lock=_read(root, "native/Cargo.lock", 256 * 1024),
+                          policy_bytes=_read(root, "native/license-inventory.json", MAX_MANIFEST_BYTES))
     name, wheel_version, build, _ = parse_wheel_filename(filename)
     if name != "computerpilot-native" or str(wheel_version) != version or build:
         raise ValueError("Native wheel filename identity mismatch")

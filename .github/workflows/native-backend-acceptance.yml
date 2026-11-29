@@ -6,6 +6,13 @@ on:
   pull_request:
     paths:
       - 'native/**'
+      - 'requirements*.txt'
+      - 'pyproject.toml'
+      - 'scripts/native_wheel*.py'
+      - 'scripts/bootstrap.py'
+      - 'scripts/doctor.py'
+      - 'tests/test_native_wheel*.py'
+      - 'tests/test_managed_native_loading.py'
       - 'core/native_acceleration.py'
       - 'core/extensions/transport.py'
       - 'core/extensions/manager.py'
@@ -40,10 +47,10 @@ jobs:
           - {os: macos-15-intel, target: macos-amd64, machine: x86_64}
           - {os: macos-15, target: macos-arm64, machine: arm64}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
       - name: Verify native runner architecture
@@ -91,6 +98,15 @@ jobs:
           assert len(wheels) == 1
           subprocess.run([sys.executable, "-m", "pip", "--isolated", "install", "--no-index", "--no-deps",
                           "--disable-pip-version-check", str(wheels[0])], check=True)
+      - name: Validate real wheel redistribution and managed staging
+        shell: python
+        run: |
+          import pathlib
+          import subprocess
+          import sys
+
+          wheel, = pathlib.Path("native/dist/first").glob("*.whl")
+          subprocess.run([sys.executable, "-m", "native.managed_acceptance", str(wheel)], check=True, timeout=180)
       - name: Lint, type check and verify parity
         run: |
           python -m ruff check native
@@ -132,7 +148,7 @@ jobs:
                     "members": [members(first[0]), members(second[0])]}
           pathlib.Path("native-wheel-reproducibility.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
           assert hashes[0] == hashes[1], report
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.10"
       - name: Install the same wheel on Python 3.10
@@ -160,7 +176,7 @@ jobs:
           python -m pytest -o addopts= -q --basetemp=.pytest-native-310 tests/test_native_acceleration.py tests/test_extension_transport.py tests/test_filesystem_registry.py tests/test_mcp_integration.py
       - name: Retain actual acceptance evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-acceptance-${{ matrix.target }}-attempt-${{ github.run_attempt }}
           path: |
