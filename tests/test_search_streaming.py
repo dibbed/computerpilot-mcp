@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
@@ -249,3 +251,43 @@ def test_search_files_schema_exposes_compatible_count_mode_default() -> None:
 
     assert schema["default"] == "exact"
     assert set(schema["enum"]) == {"exact", "none"}
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_ripgrep_content_search_uses_complete_nul_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, partial: bool,
+) -> None:
+    # These are wire records; Windows cannot create every POSIX filename.
+    names = ["first\nsecond.txt", "unicode\u2028separator.txt", "سلام.txt"]
+    paths = [str(tmp_path / name) for name in names]
+
+    def run(command: list[str], **kwargs: Any) -> dict[str, Any]:
+        assert "--null" in command
+        assert kwargs["output_mode"] == "head"
+        return {
+            "exit_code": 0, "capture_complete": not partial, "timed_out": False,
+            "stdout": {"text": "\0".join(paths) + "\0" + ("incomplete" if partial else ""), "truncated": partial},
+            "stderr": {"text": ""},
+        }
+
+    monkeypatch.setattr(service.shutil, "which", lambda _: "rg")
+    monkeypatch.setattr(service, "run_bounded", run)
+    found, truncated = service.search_by_content(
+        tmp_path, "needle", regex=False, case_sensitive=True, glob=None,
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
+    assert found == [Path(path) for path in paths]
+    assert truncated is partial
+
+
+@pytest.mark.skipif(os.name == "nt" or shutil.which("rg") is None, reason="requires POSIX filenames and ripgrep")
+def test_real_ripgrep_preserves_newline_and_unicode_paths(tmp_path: Path) -> None:
+    paths = {tmp_path / name for name in ["first\nsecond.txt", "unicode\u2028separator.txt", "سلام.txt", "plain.txt"]}
+    for path in paths:
+        path.write_text("needle", encoding="utf-8")
+    found, truncated = service.search_by_content(
+        tmp_path, "needle", regex=False, case_sensitive=True, glob=None,
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
+    assert not truncated
+    assert set(found) == paths

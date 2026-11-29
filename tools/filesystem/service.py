@@ -1006,7 +1006,7 @@ def search_by_content(
 ) -> tuple[list[Path], bool]:
     executable = shutil.which("rg")
     if executable:
-        command = [executable, "--files-with-matches", "--no-messages", "--color", "never"]
+        command = [executable, "--files-with-matches", "--null", "--no-messages", "--color", "never"]
         if not regex:
             command.append("--fixed-strings")
         if not case_sensitive:
@@ -1032,8 +1032,15 @@ def search_by_content(
         )
         if result["exit_code"] not in (0, 1):
             raise ToolError("search_failed", result["stderr"]["text"] or "ripgrep failed.")
-        rg_matches = [Path(line) for line in result["stdout"]["text"].splitlines() if line]
-        return rg_matches, bool(result["stdout"]["truncated"] or result["timed_out"])
+        # A path may contain newlines or Unicode line separators. Only
+        # NUL-terminated records are complete; never publish a partial path.
+        output = result["stdout"]["text"]
+        records = output.split("\0")
+        rg_matches = [Path(record) for record in records[:-1] if record]
+        return rg_matches, bool(
+            result["stdout"]["truncated"] or result["timed_out"]
+            or not result.get("capture_complete", True) or records[-1]
+        )
     files, scan_truncated = _walk_files(root, include_hidden, 50_000, exclude_common)
     flags = 0 if case_sensitive else re.IGNORECASE
     compiled = re.compile(query, flags) if regex else None
