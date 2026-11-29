@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 from scripts.native_wheel_artifact import WORKFLOW_PATH, VerifiedReleaseWheel, validate_wheel_payload
 from scripts.native_wheel_fetch import GitHubArtifactAPI, collect_release_wheels
@@ -288,7 +288,7 @@ def _write_tar_gz(
 ) -> None:
     with output.open("wb") as raw:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as compressed:
-            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as archive:
+            with tarfile.open(fileobj=cast(BinaryIO, compressed), mode="w", format=tarfile.PAX_FORMAT) as archive:
                 for entry in entries:
                     data = file_bytes(root, ref, entry.path)
                     info = _tar_info(f"{prefix}/{entry.path}", mode=entry.mode, size=len(data))
