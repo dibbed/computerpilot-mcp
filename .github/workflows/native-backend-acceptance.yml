@@ -33,6 +33,8 @@ jobs:
           - {os: macos-15, target: macos-arm64, machine: arm64}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"

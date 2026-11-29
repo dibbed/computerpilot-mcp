@@ -91,7 +91,8 @@ async def worker(backend: str, runs: int) -> dict[str, Any]:
     async with Client(server, raise_exceptions=True) as client:
         catalog = await client.list_tools()
         health = await client.call_tool("server_health", {})
-        assert not health.is_error and health.structured_content["ok"] is True
+        assert not health.is_error and isinstance(health.structured_content, dict)
+        assert health.structured_content["ok"] is True
         startup_ms = (time.perf_counter_ns() - started) / 1_000_000
         assert "computerpilot_native" not in sys.modules, "Discovery or health imported the native extension"
         started = time.perf_counter_ns()
