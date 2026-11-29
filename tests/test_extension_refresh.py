@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -315,3 +316,94 @@ def test_refresh_state_history_stays_bounded_during_sustained_changes() -> None:
         state.transition(ExtensionState.HEALTHY)
     assert len(state.history) <= LIMITS.recent_errors
     assert state.history[-1][0] == ExtensionState.HEALTHY
+
+
+@pytest.mark.parametrize("during_startup", [True, False])
+def test_discovery_invalidated_by_notification_is_never_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, during_startup: bool,
+) -> None:
+    from core.extensions import manager as extension_manager
+
+    manager = configured_manager(tmp_path, "readonly")
+    owner = manager.get_owner("refresh-fixture")
+    assert owner is not None
+    public_name = "external.refresh-fixture.read_value"
+
+    async def scenario() -> None:
+        stop = anyio.Event()
+        retry_entered = anyio.Event()
+        release_retry = anyio.Event()
+        invalidated_call = 1 if during_startup else 2
+        calls = 0
+        sessions: list[Any] = []
+        original_generation = manager.registry.manager_generation
+        notice = types.ToolListChangedNotification.model_validate({"method": "notifications/tools/list_changed"})
+
+        @asynccontextmanager
+        async def transport(*args: Any, **kwargs: Any) -> Any:
+            read = SimpleNamespace(statistics=lambda: SimpleNamespace(open_send_streams=1))
+            yield read, object()
+
+        class Session:
+            def __init__(self, *args: Any, message_handler: Any) -> None:
+                self.handler = message_handler
+                sessions.append(self)
+
+            async def __aenter__(self) -> Any:
+                return self
+
+            async def __aexit__(self, *args: Any) -> None:
+                pass
+
+            async def initialize(self) -> None:
+                pass
+
+            async def list_tools(self, **kwargs: Any) -> types.ListToolsResult:
+                nonlocal calls
+                calls += 1
+                stale = calls == invalidated_call
+                if stale:
+                    await self.handler(notice)
+                if calls == invalidated_call + 1:
+                    retry_entered.set()
+                    await release_retry.wait()
+                return types.ListToolsResult(tools=[types.Tool(
+                    name="read_value",
+                    description="fixture",
+                    input_schema={"type": "object", "properties": {
+                        "value": {"type": "integer" if stale else "string"},
+                    }},
+                )])
+
+        monkeypatch.setattr(extension_manager, "bounded_stdio_transport", transport)
+        monkeypatch.setattr(extension_manager, "ClientSession", Session)
+        expected_generation = original_generation
+        async with anyio.create_task_group() as tasks:
+            async def run() -> None:
+                await connect_and_discover_tools(owner, manager.registry, keep_alive_event=stop)
+
+            tasks.start_soon(run)
+            if not during_startup:
+                with anyio.fail_after(5):
+                    while owner.state != ExtensionState.HEALTHY:
+                        await anyio.sleep(0.01)
+                expected_generation = manager.registry.manager_generation
+                assert manager.registry.get_tool(public_name) is not None
+                await sessions[0].handler(notice)
+            with anyio.fail_after(5):
+                await retry_entered.wait()
+            assert manager.registry.manager_generation == expected_generation
+            assert owner.state == (ExtensionState.STARTING if during_startup else ExtensionState.DEGRADED)
+            assert not owner.is_routable
+            release_retry.set()
+            with anyio.fail_after(5):
+                while owner.state != ExtensionState.HEALTHY:
+                    await anyio.sleep(0.01)
+            assert manager.registry.manager_generation == expected_generation + 1
+            descriptor = manager.registry.get_tool(public_name)
+            assert descriptor is not None
+            assert owner.is_routable
+            assert calls == invalidated_call + 1
+            stop.set()
+
+    anyio.run(scenario)
