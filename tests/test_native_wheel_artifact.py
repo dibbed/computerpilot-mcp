@@ -45,13 +45,16 @@ def _json(value: Any) -> bytes:
 
 
 def _members(tag: str = "cp310-abi3-manylinux_2_34_x86_64", *, bad_record: bool = False,
-             filename: str = FILENAME, extension: str = ".abi3.so") -> dict[str, bytes]:
+             filename: str = FILENAME, extension: str = ".abi3.so",
+             extra_wheel: dict[str, bytes] | None = None) -> dict[str, bytes]:
     prefix = f"computerpilot_native-{VERSION}.dist-info"
     wheel_members = {
         f"{prefix}/METADATA": b"Name: computerpilot-native\nVersion: 0.1.0\n",
         f"{prefix}/WHEEL": f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}\n".encode(),
+        "computerpilot_native/__init__.py": b"from .computerpilot_native import *\n",
         f"computerpilot_native/computerpilot_native{extension}": b"fixture, not an executable wheel",
     }
+    wheel_members.update(extra_wheel or {})
     rows = [f"{name},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode('ascii')},{len(data)}"
             for name, data in wheel_members.items()]
     record = f"{prefix}/RECORD"
@@ -513,3 +516,44 @@ def test_native_release_cli_embeds_complete_matrix(
         contents = _archive_members(output / result["name"])
         wheel = wheels[result["target"]].payload
         assert contents["computerpilot-mcp-v0.2.7/native/wheels/" + wheel.filename] == wheel.data
+
+
+@pytest.mark.parametrize("paths", [
+    ["CON.txt"], ["aux .txt"], ["COM¹.bin"], ["CONOUT$"],
+    ["dir/name."], ["dir/name "], ["dir/a?b"], ["dir/a|b"],
+    ["parent", "parent/child"], ["parent/child", "parent"],
+    ["Parent/one", "parent/two"], ["parent/", "Parent/file"],
+])
+def test_archive_refuses_windows_aliases_and_ancestor_conflicts(paths: list[str]) -> None:
+    members = _members()
+    for name in paths:
+        members[name] = b"" if name.endswith("/") else b"unsafe"
+    with pytest.raises(ValueError, match="Unsafe archive member path|Conflicting archive path"):
+        _inspect(_zip(members))
+
+
+@pytest.mark.parametrize("name", [
+    "startup.pth", "sitecustomize.py", "computerpilot_native/extra.py",
+    "computerpilot_native/other.abi3.so",
+    "computerpilot_native-0.1.0.data/scripts/run",
+    "computerpilot_native-0.1.0.dist-info/entry_points.txt",
+])
+def test_wheel_rejects_unexpected_install_payload_even_with_valid_record(name: str) -> None:
+    with pytest.raises(ValueError, match="Unexpected wheel install payload"):
+        _inspect(_zip(_members(extra_wheel={name: b"fixture"})))
+
+
+def test_wheel_refuses_unexpected_runtime_dependency() -> None:
+    metadata = b"Name: computerpilot-native\nVersion: 0.1.0\nRequires-Dist: another-package\n"
+    with pytest.raises(ValueError, match="Unexpected native wheel dependency"):
+        _inspect(_zip(_members(extra_wheel={"computerpilot_native-0.1.0.dist-info/METADATA": metadata})))
+
+
+def test_wheel_permits_conventional_license_and_sbom_payload() -> None:
+    extras = {
+        "computerpilot_native-0.1.0.dist-info/licenses/LICENSE": b"license fixture",
+        "computerpilot_native-0.1.0.dist-info/licenses/NOTICE.txt": b"notice fixture",
+        "computerpilot_native-0.1.0.dist-info/sboms/computerpilot-native.cyclonedx.json": b"{}",
+    }
+    members = _members(extra_wheel=extras)
+    assert _inspect(_zip(members)).data == members[FIRST]

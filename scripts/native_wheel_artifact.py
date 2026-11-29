@@ -67,16 +67,27 @@ def _inventory(archive: zipfile.ZipFile) -> set[str]:
     _require(sum(info.file_size for info in members) <= MAX_UNCOMPRESSED_BYTES, "Archive exceeds expansion limit")
     names: set[str] = set()
     folded: set[str] = set()
+    prefixes: dict[str, tuple[str, bool]] = {}
     for info in members:
         name = info.filename.rstrip("/")
         mode = stat.S_IFMT(info.external_attr >> 16)
-        _require(bool(name) and not any(p in {"", ".", ".."} for p in name.split("/"))
-                 and info.orig_filename == info.filename and "\\" not in name and ":" not in name
+        parts = name.split("/")
+        _require(bool(name) and info.orig_filename == info.filename
+                 and all(p and p not in {".", ".."} and not p.endswith((".", " ")) for p in parts)
+                 and not any(ord(c) < 32 or c in '<>:"\\|?*' for c in name)
+                 and not any(re.fullmatch(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])",
+                                          p.split(".", 1)[0].rstrip(" "), re.IGNORECASE) for p in parts)
                  and "\x00" not in info.orig_filename,
                  "Unsafe archive member path")
         _require(mode in {0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG}, "Non-regular archive member")
         _require(not info.flag_bits & 1 and name.casefold() not in folded, "Encrypted or duplicate archive member")
         folded.add(name.casefold())
+        for count in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:count])
+            directory = count < len(parts) or info.is_dir()
+            identity = (prefix, directory)
+            _require(prefixes.setdefault(prefix.casefold(), identity) == identity,
+                     "Conflicting archive path or ancestor")
         if info.is_dir():
             _require(info.file_size == 0, "Invalid archive directory")
         else:
@@ -117,7 +128,18 @@ def _wheel_metadata(data: bytes, filename: str, target: str, version: str) -> No
     info = f"computerpilot_native-{version}.dist-info"
     with zipfile.ZipFile(io.BytesIO(data)) as wheel:
         names = _inventory(wheel)
-        _require({f"{info}/METADATA", f"{info}/WHEEL", f"{info}/RECORD"} <= names, "Missing wheel metadata")
+        extension = "computerpilot_native.pyd" if target.startswith("windows-") else "computerpilot_native.abi3.so"
+        required = {
+            f"{info}/METADATA", f"{info}/WHEEL", f"{info}/RECORD",
+            "computerpilot_native/__init__.py", f"computerpilot_native/{extension}",
+        }
+        _require(required <= names, "Missing wheel metadata or native extension")
+        optional = {f"{info}/sboms/computerpilot-native.cyclonedx.json"}
+        # No .pth, .data, entry points, unrelated modules or additional executables.
+        # Allow conventional text license/notice files, not arbitrary dist-info payloads.
+        license_pattern = re.compile(re.escape(info) + r"/(?:licenses/)?(?:LICENSE|NOTICE|COPYING)(?:[-_.][A-Za-z0-9_-]+)*")
+        _require(all(name in required or name in optional or license_pattern.fullmatch(name) for name in names),
+                 "Unexpected wheel install payload")
         _verify_record(wheel, names, f"{info}/RECORD")
         metadata = BytesParser().parsebytes(wheel.read(f"{info}/METADATA"))
         wheel_info = BytesParser().parsebytes(wheel.read(f"{info}/WHEEL"))
@@ -126,8 +148,7 @@ def _wheel_metadata(data: bytes, filename: str, target: str, version: str) -> No
         _require(wheel_info.get_all("Wheel-Version") == ["1.0"] and wheel_info.get_all("Root-Is-Purelib") == ["false"],
                  "Expected a native wheel")
         _require(set(wheel_info.get_all("Tag", [])) == tags, "Wheel metadata tag mismatch")
-        suffix = ".pyd" if target.startswith("windows-") else ".so"
-        _require(any(n.startswith("computerpilot_native/") and n.endswith(suffix) for n in names), "Native extension missing")
+        _require(not metadata.get_all("Requires-Dist"), "Unexpected native wheel dependency")
 
 
 def validate_wheel_payload(payload: WheelPayload, *, target: str, native_version: str) -> None:
