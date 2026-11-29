@@ -539,3 +539,43 @@ def test_file_only_context_does_not_scan_sibling_project_inputs(tmp_path: Path) 
     result = lookup_code_context(source, "alpha", max_depth=0)
     assert result["complete"] and result["definitions"][0]["symbol_key"]["relative_uri"] == "a.py"
     assert not result["missing_inputs"]
+
+def test_indexed_call_resolution_preserves_precedence_and_ambiguity(tmp_path: Path) -> None:
+    from tools.project.context import _build_call_adjacency, build_context_index
+
+    (tmp_path / "a.py").write_text(
+        "def foo():\n    pass\n\ndef foo():\n    pass\n\ndef local():\n    foo()\n", encoding="utf-8"
+    )
+    (tmp_path / "b.py").write_text(
+        "def foo():\n    pass\n\ndef unique():\n    pass\n\ndef missing_alias():\n    pass\n", encoding="utf-8"
+    )
+    (tmp_path / "c.py").write_text(
+        "from a import foo as alias\nfrom missing import foo as missing_alias\n"
+        "def run():\n    alias()\n    missing_alias()\n    foo()\n    unique()\n    b.foo()\n",
+        encoding="utf-8",
+    )
+
+    index = build_context_index(tmp_path)
+    _, outgoing, budget = _build_call_adjacency(index, time.monotonic() + 10)
+    assert not budget.truncated
+    actual = {
+        (edge.file, edge.call): (edge.target_definition.qualified_name, edge.target_definition.line, edge.evidence)
+        for edges in outgoing.values()
+        for edge in edges
+    }
+    assert actual == {
+        ("a.py", "foo"): ("a.foo", 1, "same_module"),
+        ("c.py", "alias"): ("a.foo", 1, "import_bound"),
+        ("c.py", "unique"): ("b.unique", 4, "name_only"),
+        ("c.py", "b.foo"): ("b.foo", 1, "exact_qualified"),
+    }
+
+
+def test_indexed_call_resolution_respects_expired_budget(tmp_path: Path) -> None:
+    from tools.project.context import _build_call_adjacency, build_context_index
+
+    (tmp_path / "a.py").write_text("def foo():\n    foo()\n", encoding="utf-8")
+    index = build_context_index(tmp_path)
+    incoming, outgoing, budget = _build_call_adjacency(index, time.monotonic() - 1)
+    assert incoming == outgoing == {}
+    assert budget.truncated and budget.reason == "time_budget"

@@ -449,22 +449,25 @@ def _definition_row(item: Definition, evidence: Evidence) -> dict[str, Any]:
     }
 
 
-def _resolve_call(index: ContextIndex, file: IndexedFile, call: CallMetadata) -> tuple[Definition | None, Evidence]:
-    imports = dict(file.imports)
+def _resolve_call(
+    by_qualified: dict[str, Definition],
+    by_short: dict[str, Definition | None],
+    module: str,
+    imports: dict[str, str],
+    call: CallMetadata,
+) -> tuple[Definition | None, Evidence]:
     first, dot, remainder = call.name.partition(".")
     if first in imports:
         candidate = imports[first] + (dot + remainder if remainder else "")
-        match = next((item for item in index.definitions if item.qualified_name == candidate), None)
-        return match, "import_bound"
-    same_module = f"{file.module}.{call.name}"
-    match = next((item for item in index.definitions if item.qualified_name == same_module), None)
+        return by_qualified.get(candidate), "import_bound"
+    same_module = f"{module}.{call.name}"
+    match = by_qualified.get(same_module)
     if match is not None:
         return match, "same_module"
-    exact = next((item for item in index.definitions if item.qualified_name == call.name), None)
+    exact = by_qualified.get(call.name)
     if exact is not None:
         return exact, "exact_qualified"
-    short_matches = [item for item in index.definitions if item.qualified_name.rsplit(".", 1)[-1] == call.name.rsplit(".", 1)[-1]]
-    return (short_matches[0], "name_only") if len(short_matches) == 1 else (None, "name_only")
+    return by_short.get(call.name.rsplit(".", 1)[-1]), "name_only"
 
 
 def _enclosing_definition(file: IndexedFile, line: int) -> Definition | None:
@@ -555,9 +558,21 @@ def _build_call_adjacency(
     budget = _TraversalBudget(deadline)
     incoming: dict[Identity, list[_CallEdge]] = {}
     outgoing: dict[Identity, list[_CallEdge]] = {}
+    # Preserve the original first qualified match and ambiguous short-name semantics.
+    # Keep these lookup tables local to this traversal, not in the retained index cache.
+    by_qualified: dict[str, Definition] = {}
+    by_short: dict[str, Definition | None] = {}
+    for position, definition in enumerate(index.definitions):
+        if position % TRAVERSAL_BATCH == 0 and budget.expire():
+            return {}, {}, budget
+        by_qualified.setdefault(definition.qualified_name, definition)
+        short = definition.qualified_name.rsplit(".", 1)[-1]
+        by_short[short] = None if short in by_short else definition
+
     scanned = 0
     stopped = False
     for file in index.files:
+        imports = dict(file.imports)
         for call in file.metadata.calls:
             if scanned % TRAVERSAL_BATCH == 0 and time.monotonic() > deadline:
                 budget.truncated = True
@@ -570,7 +585,7 @@ def _build_call_adjacency(
                 stopped = True
                 break
             scanned += 1
-            target, evidence = _resolve_call(index, file, call)
+            target, evidence = _resolve_call(by_qualified, by_short, file.module, imports, call)
             if target is None:
                 continue
             owner = _enclosing_definition(file, call.line)
