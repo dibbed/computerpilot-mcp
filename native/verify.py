@@ -52,8 +52,8 @@ def verify() -> dict[str, int]:
             text = "".join(chars)
             raw = text.encode("utf-8")
             for ceiling in (-1, 0, 1, 2, 32):
-                expected = _depth_outcome(lambda: scan_json_depth(text, ceiling))
-                actual = _depth_outcome(lambda: native.scan_json_depth_utf8(raw, ceiling))
+                expected = _depth_outcome(lambda text=text, ceiling=ceiling: scan_json_depth(text, ceiling))
+                actual = _depth_outcome(lambda raw=raw, ceiling=ceiling: native.scan_json_depth_utf8(raw, ceiling))
                 assert actual == expected, (text, ceiling, actual, expected)
                 depth_cases += 1
     return {"span_cases": span_cases, "depth_cases": depth_cases}
@@ -89,9 +89,9 @@ def benchmark() -> dict[str, Any]:
     }
     for name, text in texts.items():
         rows[name] = {
-            "python": _measure(lambda: scan_json_depth(text)),
+            "python": _measure(lambda text=text: scan_json_depth(text)),
             # Include encoding in the timed boundary, since the current caller owns a str.
-            "rust": _measure(lambda: native.scan_json_depth_utf8(text.encode("utf-8"), 32)),
+            "rust": _measure(lambda text=text: native.scan_json_depth_utf8(text.encode("utf-8"), 32)),
         }
     return rows
 
