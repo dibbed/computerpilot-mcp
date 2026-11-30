@@ -1,6 +1,6 @@
 # Testing standards
 
-These standards describe current repository test patterns and the required v0.9 release gates. Native and extension tests exercise the implemented boundaries with isolated local fixtures. The [agent contract](../../AGENTS.md), [native tool guide](MCP-TOOL-AUTHORING.md), and [release process](../release-process.md) own their respective contracts.
+These standards describe current repository test patterns and the required v0.9 release gates. Native and extension tests exercise the implemented boundaries with isolated local fixtures. The [contributor contract](contributor-contract.md), [native tool guide](MCP-TOOL-AUTHORING.md), and [release process](../release-process.md) own their respective contracts.
 
 ## Isolation and existing patterns
 

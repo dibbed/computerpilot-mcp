@@ -99,3 +99,11 @@ node_modules/
 Thumbs.db
 [Dd]esktop.ini
 .DS_Store
+
+# Local assistant instructions and indexes
+/AGENTS.md
+/AGENTS.local.md
+/.local-agent/
+/.codebase-memory/
+/.freebuff/
+/.superpowers/

@@ -1,6 +1,6 @@
 # Native MCP tool authoring
 
-This guide describes the native implementation, including the language, verification and Batch contracts in v0.9.0. The [agent contract](../../AGENTS.md) owns execution rules; [architecture](../architecture.md) owns runtime boundaries, and [release process](../release-process.md) owns publication.
+This guide describes the native implementation, including the language, verification and Batch contracts in v0.9.0. The [contributor contract](contributor-contract.md) owns execution rules; [architecture](../architecture.md) owns runtime boundaries, and [release process](../release-process.md) owns publication.
 
 ## Registration and caller contract
 
