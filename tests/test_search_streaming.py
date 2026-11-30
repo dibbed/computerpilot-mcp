@@ -432,9 +432,9 @@ def test_streamed_literal_matches_across_encoding_and_newline_boundaries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str, case_sensitive: bool,
 ) -> None:
     target = tmp_path / "boundary.txt"
-    target.write_bytes(("x" * 65_533 + "🌱\r\nStraße\rسلام").encode(encoding))
+    target.write_bytes(("x" * 65_533 + "🌱\r\nStraße\r\u0633\u0644\u0627\u0645").encode(encoding))
     monkeypatch.setattr(service.shutil, "which", lambda _: None)
-    for query in ("🌱\nStraße\nسلام", "STRASSE", "not present"):
+    for query in ("🌱\nStraße\n\u0633\u0644\u0627\u0645", "STRASSE", "not present"):
         normalized = target.read_text(encoding=encoding)
         expected = query in normalized if case_sensitive else query.casefold() in normalized.casefold()
         found, truncated = service.search_by_content(
