@@ -403,7 +403,8 @@ def test_fallback_search_bounds_read_chunks_when_file_grows_after_stat(
     consumed: list[int] = []
 
     class TrackedBytes(io.BytesIO):
-        def read(self, size: int = -1) -> bytes:
+        def read(self, size: int | None = -1) -> bytes:
+            assert size is not None
             requested.append(size)
             chunk = super().read(size)
             consumed.append(len(chunk))
