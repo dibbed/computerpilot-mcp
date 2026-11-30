@@ -247,7 +247,6 @@ def test_supervisor_marks_failed_terminal_delivery_uncertain_without_restart(
         _close(supervisor)
 
 
-
 def test_sustained_outage_requires_confirmations_and_success_resets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -266,11 +265,48 @@ def test_sustained_outage_requires_confirmations_and_success_resets(
         result = supervisor.transport_snapshot(True)
         assert result["diagnosis"] == "POLL_OUTAGE"
         assert result["restart_confirmed"] is True
+        history = (tmp_path / "transport-health.jsonl").read_text(encoding="utf-8")
+        assert any(json.loads(line)["restart_confirmed"] for line in history.splitlines())
         details.update(last_success=time.time(), consecutive_failures=0)
         control.update(status="ok", state="idle")
         result = supervisor.transport_snapshot(True)
         assert result["diagnosis"] == "HEALTHY"
         assert result["stall_observations"] == 0
         assert result["restart_confirmed"] is False
+    finally:
+        _close(supervisor)
+
+
+def test_initial_failure_timer_is_monotonic_and_scoped_to_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = Supervisor([], readiness_url="http://127.0.0.1:8080/readyz", state_dir=tmp_path)
+    tunnel = _payload(poll_age=0)
+    components = tunnel["components"]
+    runtime = tunnel["runtime"]
+    assert isinstance(components, dict) and isinstance(runtime, dict)
+    runtime["uptime_seconds"] = 7200
+    control = components["control-plane"]
+    details = control["details"]
+    details.pop("last_success")
+    details["consecutive_failures"] = 4
+    control.update(status="degraded", state="backoff")
+    clock = [100.0]
+    monkeypatch.setattr("scripts.supervisor.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+    try:
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is False
+        clock[0] += 200
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is True
+        # A different runtime cannot inherit the previous failure duration.
+        runtime["instance_id"] = "runtime-new"
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is False
+        clock[0] += 200
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is True
+        # Missing evidence resets the timer; recovery must be reconfirmed.
+        monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: None)
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is False
+        monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is False
     finally:
         _close(supervisor)

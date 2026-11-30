@@ -56,6 +56,26 @@ def _age(now: float, value: Any) -> float | None:
     return max(now - timestamp, 0.0) if timestamp is not None else None
 
 
+def initial_poll_failure_instance(payload: dict[str, Any] | None) -> str | None:
+    """Identify a runtime with observed failures but no successful poll yet."""
+    if payload is None:
+        return None
+    runtime = _mapping(payload.get("runtime"))
+    instance = runtime.get("instance_id")
+    control, details = _component(payload, "control-plane")
+    state = control.get("state")
+    failures = _integer(details.get("consecutive_failures")) or 0
+    if (
+        isinstance(instance, str) and instance
+        and runtime.get("lifecycle") == "running"
+        and details.get("last_success") is None
+        and _epoch(details.get("last_attempt")) is not None
+        and (state == "stopped" or (state in {"polling", "backoff"} and failures >= 2))
+    ):
+        return instance
+    return None
+
+
 def classify_transport_health(
     payload: dict[str, Any] | None,
     *,
@@ -67,6 +87,7 @@ def classify_transport_health(
     upstream_idle_sec: float,
     mcp_tool_stall_sec: float,
     poll_outage_sec: float = 180,
+    initial_failure_age_sec: float | None = None,
 ) -> dict[str, Any]:
     """Return a compact diagnosis without inventing transport state.
 
@@ -153,18 +174,21 @@ def classify_transport_health(
         or control_state not in {"", "polling", "idle"}
     )
     success_age = _age(now, control_details.get("last_success"))
-    attempt_age = _age(now, control_details.get("last_attempt"))
-    uptime = _number(runtime.get("uptime_seconds"))
     retry_at = _epoch(control_details.get("next_retry"))
+    last_error_at = _epoch(control_details.get("last_error"))
     http_status = _integer(control_details.get("http_status"))
     # A new attempt resets current_poll_age_seconds; backoff and stopped report
     # zero. Use the last successful poll (including empty polls) independently.
     outage_threshold = max(poll_outage_sec, 2 * poll_stall_threshold)
-    never_succeeded = (
-        control_details.get("last_success") is None
-        and attempt_age is not None and uptime is not None and uptime >= 0
+    # Process uptime is not failure duration: startup gates may delay the
+    # first poll. With no prior success, use continuous supervisor observations
+    # of the same failing runtime, measured on the monotonic clock.
+    initial_age = _number(initial_failure_age_sec)
+    outage_age = (
+        max(0.0, initial_age)
+        if initial_age is not None and initial_poll_failure_instance(payload) is not None
+        else success_age
     )
-    outage_age = uptime if never_succeeded else success_age
     outage_observed = (
         outage_age is not None
         and outage_age >= outage_threshold
@@ -176,7 +200,10 @@ def classify_transport_health(
     # repaired by restarting a local process. Honor them rather than looping.
     retry_blocked = (
         (http_status is not None and 400 <= http_status < 500 and http_status != 408)
-        or (retry_at is not None and retry_at - now > max(10.0, poll_stall_grace_sec))
+        or (
+            retry_at is not None and retry_at > now
+            and (last_error_at is None or retry_at - last_error_at > 10.0)
+        )
     )
 
     active_calls = _integer(activity.get("active_calls")) or 0
@@ -196,7 +223,7 @@ def classify_transport_health(
         and _number(dispatcher_details.get("active")) == 0
         and (response_status == "ok" or response_unobserved)
         and _number(response_details.get("in_progress")) == 0
-        and active_calls == 0
+        and (not activity or _number(activity.get("active_calls")) == 0)
         and runtime.get("lifecycle") == "running"
     )
     upstream_idle = (
@@ -237,7 +264,7 @@ def classify_transport_health(
             f"{poll_stall_threshold:.1f}s stall threshold."
         )
         restart_recommended = True
-    elif outage_observed:
+    elif outage_observed and outage_age is not None:
         diagnosis = "POLL_OUTAGE"
         severity = "bad"
         reason = (

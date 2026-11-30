@@ -300,6 +300,7 @@ def summarize_transport_history(
     counts: dict[str, int] = {}
     incident_count = 0
     poll_stall_count = 0
+    poll_outage_count = 0
     watchdog_recovery_count = 0
     restart_recommended_count = 0
     longest_poll_age_seconds = 0.0
@@ -313,8 +314,10 @@ def summarize_transport_history(
             incident_count += 1
             if latest_incident is None:
                 latest_incident = item
-        if diagnosis in {"POLL_STALLED", "POLL_OUTAGE"}:
+        if diagnosis == "POLL_STALLED":
             poll_stall_count += 1
+        elif diagnosis == "POLL_OUTAGE":
+            poll_outage_count += 1
         if item.get("restart_confirmed") is True:
             watchdog_recovery_count += 1
         if item.get("restart_recommended") is True:
@@ -339,6 +342,7 @@ def summarize_transport_history(
         "diagnosis_counts": counts,
         "incident_count": incident_count,
         "poll_stall_count": poll_stall_count,
+        "poll_outage_count": poll_outage_count,
         "watchdog_recovery_count": watchdog_recovery_count,
         "restart_recommended_count": restart_recommended_count,
         "response_deadline_drop_count": response_deadline_drop_count,

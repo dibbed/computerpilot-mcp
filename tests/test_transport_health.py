@@ -102,6 +102,7 @@ def _classify(
     activity: dict[str, object] | None = None,
     ready: bool | None = True,
     tunnel_mode: bool = True,
+    initial_failure_age_sec: float | None = None,
 ) -> dict[str, object]:
     return classify_transport_health(
         payload,
@@ -112,6 +113,7 @@ def _classify(
         poll_stall_grace_sec=10,
         upstream_idle_sec=300,
         mcp_tool_stall_sec=3600,
+        initial_failure_age_sec=initial_failure_age_sec,
     )
 
 
@@ -198,7 +200,6 @@ def test_local_and_unknown_modes_fail_safe() -> None:
     assert unknown["restart_recommended"] is False
 
 
-
 @pytest.mark.parametrize("state", ["backoff", "polling", "stopped", "idle"])
 def test_sustained_poll_outage_survives_reset_of_current_attempt(state: str) -> None:
     payload = _payload(
@@ -219,7 +220,10 @@ def test_new_runtime_with_no_success_can_recover_after_repeated_failures() -> No
     payload["components"]["response-delivery"] = {
         "status": "unknown", "state": "not_observed", "details": {"in_progress": 0},
     }
-    result = _classify(payload)
+    # An old process may have only just begun attempting to poll.
+    assert _classify(payload)["restart_recommended"] is False
+    assert _classify(payload, initial_failure_age_sec=20)["restart_recommended"] is False
+    result = _classify(payload, initial_failure_age_sec=240)
     assert result["diagnosis"] == "POLL_OUTAGE"
     assert result["restart_recommended"] is True
 
@@ -241,6 +245,16 @@ def test_outage_honors_long_server_retry_window() -> None:
         last_success=_iso(240), next_retry=_iso(-120),
     )
     assert _classify(payload)["restart_recommended"] is False
+    # Still respect a long Retry-After even in its final second.
+    payload["components"]["control-plane"]["details"].update(
+        last_error=_iso(120), next_retry=_iso(-1),
+    )
+    assert _classify(payload)["restart_recommended"] is False
+    # A normal short retry window does not mask a sustained outage.
+    payload["components"]["control-plane"]["details"].update(
+        last_error=_iso(1), next_retry=_iso(-1),
+    )
+    assert _classify(payload)["restart_recommended"] is True
 
 
 @pytest.mark.parametrize("component,field", [
@@ -259,6 +273,7 @@ def test_outage_does_not_interrupt_active_tool_or_uncertain_response() -> None:
     payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
     payload["components"]["control-plane"]["details"]["last_success"] = _iso(240)
     assert _classify(payload, activity={"active_calls": 1})["restart_recommended"] is False
+    assert _classify(payload, activity={"active_calls": "invalid"})["restart_recommended"] is False
     payload["components"]["response-delivery"].update(status="degraded", state="failed")
     assert _classify(payload)["diagnosis"] == "RESPONSE_DELIVERY_STALLED"
     assert _classify(payload)["restart_recommended"] is False
