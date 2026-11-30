@@ -293,3 +293,23 @@ def test_invalid_success_timestamp_is_not_evidence_of_never_succeeded() -> None:
     payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
     payload["components"]["control-plane"]["details"]["last_success"] = "invalid"
     assert _classify(payload)["restart_recommended"] is False
+
+
+def test_missing_component_data_does_not_report_healthy() -> None:
+    assert _classify({})["diagnosis"] == "UNKNOWN"
+    payload = _payload()
+    del payload["components"]["control-plane"]
+    assert _classify(payload)["diagnosis"] == "UNKNOWN"
+    assert _classify(payload)["restart_recommended"] is False
+
+
+def test_previous_dispatch_failure_does_not_mask_sustained_poll_outage() -> None:
+    payload = _payload(
+        poll_age=0, consecutive_failures=4, control_state="backoff",
+        dispatcher_status="degraded", dispatcher_state="accepting", accepting=True,
+    )
+    payload["components"]["control-plane"]["details"]["last_success"] = _iso(240)
+    assert _classify(payload)["diagnosis"] == "POLL_OUTAGE"
+    assert _classify(payload)["restart_recommended"] is True
+    payload["components"]["response-delivery"]["state"] = "deadline_dropped"
+    assert _classify(payload)["restart_recommended"] is False

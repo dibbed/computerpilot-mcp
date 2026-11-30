@@ -25,7 +25,7 @@ def _number(value: Any) -> float | None:
 
 def _integer(value: Any) -> int | None:
     number = _number(value)
-    return int(number) if number is not None else None
+    return int(number) if number is not None and number.is_integer() else None
 
 
 def _epoch(value: Any) -> float | None:
@@ -38,11 +38,11 @@ def _epoch(value: Any) -> float | None:
         text = text[:-1] + "+00:00"
     try:
         parsed = datetime.fromisoformat(text)
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.timestamp()
 
 
 def _component(payload: dict[str, Any], name: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -63,7 +63,7 @@ def initial_poll_failure_instance(payload: dict[str, Any] | None) -> str | None:
     runtime = _mapping(payload.get("runtime"))
     instance = runtime.get("instance_id")
     control, details = _component(payload, "control-plane")
-    state = control.get("state")
+    state = str(control.get("state") or "")
     failures = _integer(details.get("consecutive_failures")) or 0
     if (
         isinstance(instance, str) and instance
@@ -147,8 +147,14 @@ def classify_transport_health(
     dispatcher_status = str(dispatcher.get("status") or "")
     dispatcher_state = str(dispatcher.get("state") or "")
     accepting = dispatcher_details.get("accepting")
+    # In the upstream contract, degraded can mean the previous operation
+    # failed, even when the dispatcher is accepting and has no active work.
+    dispatcher_historical_failure = (
+        dispatcher_status == "degraded" and dispatcher_state == "accepting"
+        and accepting is True and _number(dispatcher_details.get("active")) == 0
+    )
     dispatcher_bad = (
-        dispatcher_status not in {"", "ok"}
+        (dispatcher_status not in {"", "ok"} and not dispatcher_historical_failure)
         or dispatcher_state not in {"", "accepting"}
         or accepting is False
     )
@@ -219,12 +225,14 @@ def classify_transport_health(
     idle_for_recovery = (
         queue_status == "ok" and queue_state == "available"
         and _number(queue_details.get("depth")) == 0
-        and dispatcher_status == "ok" and dispatcher_state == "accepting" and accepting is True
+        and (dispatcher_status == "ok" or dispatcher_historical_failure)
+        and dispatcher_state == "accepting" and accepting is True
         and _number(dispatcher_details.get("active")) == 0
-        and (response_status == "ok" or response_unobserved)
+        and ((response_status == "ok" and response_state == "accepted") or response_unobserved)
         and _number(response_details.get("in_progress")) == 0
         and (not activity or _number(activity.get("active_calls")) == 0)
         and runtime.get("lifecycle") == "running"
+        and isinstance(runtime.get("instance_id"), str) and bool(runtime["instance_id"])
     )
     upstream_idle = (
         upstream_idle_age is not None
@@ -244,6 +252,10 @@ def classify_transport_health(
         diagnosis = "TUNNEL_UNAVAILABLE"
         severity = "bad"
         reason = "The Secure Tunnel readiness endpoint is not healthy."
+    elif not all((control_state, control_status, control_details, queue_status, dispatcher_status, response_status)):
+        diagnosis = "UNKNOWN"
+        severity = "warn"
+        reason = "Detailed Secure Tunnel component evidence is incomplete; connectivity is unverified."
     elif queue_pressured:
         diagnosis = "QUEUE_BACKPRESSURE"
         severity = "warn"

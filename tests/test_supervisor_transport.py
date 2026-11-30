@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -310,3 +313,92 @@ def test_initial_failure_timer_is_monotonic_and_scoped_to_runtime(
         assert supervisor.transport_snapshot(True)["restart_recommended"] is False
     finally:
         _close(supervisor)
+
+
+def test_supervisor_restarts_sustained_poll_outage_with_healthy_local_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise real supervisor, child heartbeat and HTTP readiness boundaries."""
+    monkeypatch.setattr("scripts.supervisor.restart_delay", lambda failures: 0)
+    monkeypatch.setattr("scripts.supervisor.audit_action", lambda *args, **kwargs: None)
+    counter = tmp_path / "attempts"
+    outage = threading.Event()
+    code = f"""
+import os
+import time
+from pathlib import Path
+
+p = Path({str(counter)!r})
+n = int(p.read_text()) + 1 if p.exists() else 1
+p.write_text(str(n))
+heartbeat = Path(os.environ["MCP_HEARTBEAT_FILE"])
+while True:
+    heartbeat.write_text(str(os.getpid()))
+    time.sleep(0.05)
+"""
+
+    class HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b"ready"
+            if self.path.startswith("/health"):
+                tunnel = _payload(poll_age=0)
+                components = tunnel["components"]
+                assert isinstance(components, dict)
+                if outage.is_set() and counter.is_file() and counter.read_text() == "1":
+                    control = components["control-plane"]
+                    control.update(status="degraded", state="backoff")
+                    control["details"].update(last_success=time.time() - 240, consecutive_failures=4)
+                body = json.dumps(tunnel).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), HealthHandler)
+    http_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    supervisor = Supervisor(
+        [sys.executable, "-c", code],
+        readiness_url=f"http://127.0.0.1:{httpd.server_port}/readyz",
+        state_dir=tmp_path, grace=2.0, interval=0.05,
+    )
+    thread = threading.Thread(target=supervisor.run)
+    http_thread.start()
+    thread.start()
+    try:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            snapshot = supervisor.state_snapshot()
+            if snapshot["state"] == "running" and snapshot["restart_count"] == 0:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(supervisor.state_snapshot())
+        assert snapshot["mcp_healthy"] is True
+        assert snapshot["tunnel_healthy"] is True
+        outage.set()
+
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            snapshot = supervisor.state_snapshot()
+            if snapshot["state"] == "running" and snapshot["restart_count"] == 1:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(supervisor.state_snapshot())
+        assert counter.read_text() == "2"
+        assert snapshot["last_exit_reason"] == "watchdog_poll_outage"
+        assert snapshot["mcp_healthy"] is True
+        assert snapshot["tunnel_healthy"] is True
+        history = (tmp_path / "transport-health.jsonl").read_text(encoding="utf-8")
+        assert any(
+            item["diagnosis"] == "POLL_OUTAGE" and item["restart_confirmed"] and item["ready"]
+            for item in (json.loads(line) for line in history.splitlines())
+        )
+    finally:
+        supervisor.stop.set()
+        thread.join(timeout=10)
+        httpd.shutdown()
+        httpd.server_close()
+        http_thread.join(timeout=5)
+        _close(supervisor)
+    assert not thread.is_alive()
