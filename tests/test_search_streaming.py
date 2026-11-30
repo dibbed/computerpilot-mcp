@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import shutil
 from collections.abc import Callable, Iterator
@@ -390,3 +391,35 @@ def test_fallback_search_consumes_paths_incrementally(
     )
     assert found == [first] and truncated
     assert reads == [first, second]
+
+
+def test_fallback_search_bounds_read_chunks_when_file_grows_after_stat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "growing.txt"
+    target.write_text("needle", encoding="utf-8")
+    original = Path.open
+    requested: list[int] = []
+    consumed: list[int] = []
+
+    class TrackedBytes(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            requested.append(size)
+            chunk = super().read(size)
+            consumed.append(len(chunk))
+            return chunk
+
+    def observed_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == target:
+            return TrackedBytes(b"needle" + b"x" * 5_000_000)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(service.shutil, "which", lambda _: None)
+    monkeypatch.setattr(Path, "open", observed_open)
+    found, truncated = service.search_by_content(
+        tmp_path, "needle", regex=False, case_sensitive=True, glob=None,
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
+    assert found == [] and not truncated
+    assert requested and all(0 < size <= 65_536 for size in requested)
+    assert sum(consumed) == 5_000_001

@@ -1080,11 +1080,16 @@ def search_by_content(
             if path.stat().st_size > 5_000_000:
                 continue
             with path.open("rb") as handle:
-                data = handle.read(5_000_001)
+                data = bytearray()
+                while len(data) <= 5_000_000:
+                    chunk = handle.read(min(65_536, 5_000_001 - len(data)))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
             if len(data) > 5_000_000:
                 # The file may have grown since stat; never read unbounded input.
                 continue
-            encoding = _sample_encoding(data[:65_536], path)
+            encoding = _sample_encoding(bytes(data[:65_536]), path)
             text = data.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         except (OSError, ToolError):
             continue
