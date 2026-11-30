@@ -1067,22 +1067,27 @@ def search_by_content(
             result["stdout"]["truncated"] or result["timed_out"]
             or not result.get("capture_complete", True) or records_truncated
         )
-    files, scan_truncated = _walk_files(root, include_hidden, 50_000, exclude_common)
+    progress = _WalkProgress()
     flags = 0 if case_sensitive else re.IGNORECASE
     compiled = re.compile(query, flags) if regex else None
     needle = query if case_sensitive else query.casefold()
     fallback_matches: list[Path] = []
-    for path in files:
+    for path in _iter_files(root, include_hidden, 50_000, exclude_common, progress):
         relative = str(path.relative_to(root))
         if glob and not fnmatch.fnmatch(relative, glob):
             continue
         try:
             if path.stat().st_size > 5_000_000:
                 continue
-            text = path.read_text(encoding=detect_encoding(path), errors="replace")
+            with path.open("rb") as handle:
+                data = handle.read(5_000_001)
+            if len(data) > 5_000_000:
+                # The file may have grown since stat; never read unbounded input.
+                continue
+            encoding = _sample_encoding(data[:65_536], path)
+            text = data.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
         except (OSError, ToolError):
             continue
-        candidate = text if case_sensitive else text.casefold()
-        if compiled.search(text) if compiled else needle in candidate:
+        if compiled.search(text) if compiled else needle in (text if case_sensitive else text.casefold()):
             fallback_matches.append(path)
-    return fallback_matches, scan_truncated
+    return fallback_matches, progress.truncated

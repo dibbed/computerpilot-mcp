@@ -337,3 +337,52 @@ def test_real_ripgrep_bounded_capture_never_publishes_partial_path(tmp_path: Pat
         include_hidden=False, timeout_sec=10, exclude_common=True,
     )
     assert truncated and len(found) == 1 and set(found) <= paths
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
+def test_fallback_search_preserves_encoding_and_universal_newlines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str,
+) -> None:
+    target = tmp_path / "match.txt"
+    target.write_bytes("سلام\r\nStraße\rnext".encode(encoding))
+    (tmp_path / "binary.txt").write_bytes(b"\x00needle")
+    monkeypatch.setattr(service.shutil, "which", lambda _: None)
+    common = dict(case_sensitive=False, glob="*.txt", include_hidden=False, timeout_sec=10, exclude_common=True)
+    found, truncated = service.search_by_content(tmp_path, "STRASSE", regex=False, **common)
+    assert found == [target] and not truncated
+    found, truncated = service.search_by_content(tmp_path, r"سلام\nStraße\nnext", regex=True, **common)
+    assert found == [target] and not truncated
+
+
+def test_fallback_search_consumes_paths_incrementally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("needle", encoding="utf-8")
+    second.write_text("other", encoding="utf-8")
+    reads: list[Path] = []
+    original = service._sample_encoding
+
+    def observed(data: bytes, path: Path | None = None) -> str:
+        assert path is not None
+        reads.append(path)
+        return original(data, path)
+
+    def walk(*args: Any) -> Iterator[Path]:
+        progress = args[-1]
+        yield first
+        assert reads == [first]
+        yield second
+        progress.truncated = True
+
+    monkeypatch.setattr(service.shutil, "which", lambda _: None)
+    monkeypatch.setattr(service, "_sample_encoding", observed)
+    monkeypatch.setattr(service, "_iter_files", walk)
+    found, truncated = service.search_by_content(
+        tmp_path, "needle", regex=False, case_sensitive=True, glob=None,
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
+    assert found == [first] and truncated
+    assert reads == [first, second]
+
