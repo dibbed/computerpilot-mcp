@@ -1839,7 +1839,11 @@ class WorkflowStore:
         return {"admitted": True, "request_id": request_id, "state": "active", "reason": None}
 
     def resource_request(self, request_id: str, *, expected_owner_token: str | None = None) -> dict[str, Any]:
-        if expected_owner_token is not None and native_resource_owner_alive(expected_owner_token) is False:
+        if (
+            expected_owner_token is not None
+            and expected_owner_token.startswith("native-owner-")
+            and native_resource_owner_alive(expected_owner_token) is not True
+        ):
             raise ToolError("resource_capability_invalid", "Native resource ownership cannot be verified.")
         with closing(self._connect()) as connection:
             if expected_owner_token is None:
@@ -2066,7 +2070,11 @@ class WorkflowStore:
             raise ToolError("invalid_capacity_request", "Capacity weight/limit are invalid.")
         if not 1 <= len(admission_id) <= 200 or not 1 <= len(owner_token) <= 200 or not 1 <= len(category) <= 80:
             raise ToolError("invalid_capacity_request", "Capacity identifiers exceed their bounded lengths.")
-        if resource_owner_token is not None and native_resource_owner_alive(resource_owner_token) is False:
+        if (
+            resource_owner_token is not None
+            and resource_owner_token.startswith("native-owner-")
+            and native_resource_owner_alive(resource_owner_token) is not True
+        ):
             raise ToolError("resource_capability_invalid", "Native resource ownership cannot be verified.")
         now = _now()
         with self._lock, closing(self._connect()) as connection:
