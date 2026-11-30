@@ -147,7 +147,8 @@ def has_vba_project(path: Path) -> bool:
     return vba_project_sha256(path) is not None
 
 
-def load_excel(path: str | Path, *, data_only: bool = False) -> tuple[Path, Any]:
+def load_excel(path: str | Path, *, data_only: bool = False, preserve_vba: bool = True) -> tuple[Path, Any]:
+    """Keep VBA for mutation; inspection callers may skip the full archive copy."""
     target = excel_path(path)
     validate_excel_archive(target)
     try:
@@ -155,7 +156,7 @@ def load_excel(path: str | Path, *, data_only: bool = False) -> tuple[Path, Any]
             filename=target,
             read_only=False,
             data_only=data_only,
-            keep_vba=target.suffix.casefold() == ".xlsm",
+            keep_vba=preserve_vba and target.suffix.casefold() == ".xlsm",
         )
     except (InvalidFileException, BadZipFile, KeyError, ValueError, OSError) as exc:
         raise ToolError("invalid_excel", f"Workbook could not be opened: {target}") from exc
@@ -189,7 +190,7 @@ def _sheet_summary(sheet: Any, index: int) -> dict[str, Any]:
 def inspect_workbook(path: str | Path, *, max_sheets: int = 100) -> dict[str, Any]:
     if not 1 <= max_sheets <= 500:
         raise ToolError("invalid_max_sheets", "max_sheets must be between 1 and 500.")
-    target, workbook = load_excel(path)
+    target, workbook = load_excel(path, preserve_vba=False)
     try:
         total = len(workbook.worksheets)
         sheets = [
@@ -223,7 +224,7 @@ def list_sheets(
         raise ToolError("invalid_offset", "offset must be zero or greater.")
     if not 1 <= max_items <= 500:
         raise ToolError("invalid_max_items", "max_items must be between 1 and 500.")
-    target, workbook = load_excel(path)
+    target, workbook = load_excel(path, preserve_vba=False)
     try:
         sheets = workbook.worksheets
         total = len(sheets)
@@ -297,7 +298,7 @@ def read_range(
             hint="Read a smaller range or raise max_cells within the tool limit.",
         )
 
-    target, workbook = load_excel(path, data_only=data_only)
+    target, workbook = load_excel(path, data_only=data_only, preserve_vba=False)
     try:
         worksheet = _worksheet(workbook, sheet)
         values: list[list[Any]] = []
@@ -353,7 +354,7 @@ def find_cells(
             "max_cells_scanned must be between 1 and 1000000.",
         )
 
-    target, workbook = load_excel(path)
+    target, workbook = load_excel(path, preserve_vba=False)
     try:
         worksheets = [_worksheet(workbook, sheet)] if sheet is not None else list(workbook.worksheets)
         needle = query if case_sensitive else query.casefold()
@@ -410,7 +411,7 @@ def get_formula(path: str | Path, *, sheet: str, cell: str) -> dict[str, Any]:
         coordinate_to_tuple(cell)
     except (TypeError, ValueError) as exc:
         raise ToolError("invalid_cell", f"Invalid Excel cell coordinate: {cell!r}.") from exc
-    target, workbook = load_excel(path)
+    target, workbook = load_excel(path, preserve_vba=False)
     try:
         worksheet = _worksheet(workbook, sheet)
         resolved = worksheet[cell]
@@ -439,7 +440,7 @@ def table_info(
         raise ToolError("invalid_offset", "offset must be zero or greater.")
     if not 1 <= max_items <= 500:
         raise ToolError("invalid_max_items", "max_items must be between 1 and 500.")
-    target, workbook = load_excel(path)
+    target, workbook = load_excel(path, preserve_vba=False)
     try:
         worksheets = [_worksheet(workbook, sheet)] if sheet is not None else list(workbook.worksheets)
         tables: list[dict[str, Any]] = []

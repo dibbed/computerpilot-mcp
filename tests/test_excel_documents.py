@@ -7,6 +7,7 @@ import importlib
 import importlib.util
 import sys
 from pathlib import Path
+from typing import Any
 from zipfile import ZipFile
 
 import pytest
@@ -381,3 +382,53 @@ def test_excel_archive_guards_reject_unsafe_paths_and_resource_excess(
     with pytest.raises(ToolError) as expanded:
         excel.inspect_workbook(bounded)
     assert expanded.value.code == "unsafe_excel_archive"
+
+
+def test_xlsm_inspection_skips_vba_copy_but_preserves_read_results_and_mutations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    excel = importlib.import_module("tools.documents.excel")
+    path = tmp_path / "inspection.xlsm"
+    _workbook(path)
+    with ZipFile(path, "a") as archive:
+        archive.writestr("xl/vbaProject.bin", b"fixture VBA bytes")
+    original_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    original = excel.load_workbook
+    calls: list[bool] = []
+    force_copy = True
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs["keep_vba"])
+        if force_copy:
+            kwargs["keep_vba"] = True
+        workbook = original(*args, **kwargs)
+        assert (workbook.vba_archive is not None) is kwargs["keep_vba"]
+        return workbook
+
+    monkeypatch.setattr(excel, "load_workbook", observed)
+
+    def inspect_all() -> list[dict[str, Any]]:
+        return [
+            excel.inspect_workbook(path),
+            excel.list_sheets(path),
+            excel.read_range(path, sheet="Summary", cell_range="A1:E2"),
+            excel.read_range(path, sheet="Summary", cell_range="A1:E2", data_only=True),
+            excel.find_cells(path, query="alpha"),
+            excel.get_formula(path, sheet="Summary", cell="B2"),
+            excel.table_info(path),
+        ]
+
+    expected = inspect_all()
+    calls.clear()
+    force_copy = False
+    assert inspect_all() == expected
+    assert calls == [False] * 7
+    assert expected[0]["has_macros"] is True
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == original_sha
+    calls.clear()
+    _, workbook = excel.load_excel(path)
+    try:
+        assert workbook.vba_archive is not None
+        assert calls == [True]
+    finally:
+        excel._close_excel(workbook)
