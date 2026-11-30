@@ -3504,7 +3504,7 @@ class WorkflowStore:
             owner = str(native["owner_token"])
             identity, _, nonce = owner.rpartition("-")
             # An empty nonce is invalid even when another token shares its PID
-            # and creation time. Never reuse that token\x27s process evidence.
+            # and creation time. Never reuse another token's process evidence.
             if not nonce:
                 continue
             if identity not in owner_snapshots:

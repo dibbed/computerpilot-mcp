@@ -439,12 +439,17 @@ def test_startup_owner_cache_never_reuses_death_proof_for_empty_nonce(
     owners = [("valid", valid), ("malformed", malformed)]
     if malformed_first:
         owners.reverse()
-    for request_id, owner in owners:
-        result = store.reserve_resource_claims(
-            request_id=request_id, owner_token=owner, claims=CLAIMS, category="native.command",
-        )
-        assert result["admitted"] is False
-        assert store.resource_request(request_id)["state"] == "pending"
+    # Prevent incidental runtime reconciliation from affecting setup on slow CI.
+    from core import workflow_store
+
+    with monkeypatch.context() as setup:
+        setup.setattr(workflow_store, "native_resource_owner_alive", lambda token: None)
+        for request_id, owner in owners:
+            result = store.reserve_resource_claims(
+                request_id=request_id, owner_token=owner, claims=CLAIMS, category="native.command",
+            )
+            assert result["admitted"] is False
+            assert store.resource_request(request_id)["state"] == "pending"
     assert store.release_resource_request("blocker", owner_token="test-owner")
 
     original = psutil.Process
