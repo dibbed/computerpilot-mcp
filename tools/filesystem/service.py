@@ -1020,6 +1020,77 @@ def _rg_path_records(output: str) -> tuple[list[Path], bool]:
     return matches, truncated
 
 
+_FALLBACK_FILE_BYTES = 5_000_000
+_FALLBACK_CHUNK_BYTES = 65_536
+
+
+def _fallback_content_match(
+    path: Path, compiled: re.Pattern[str] | None, needle: str, case_sensitive: bool, deadline: float,
+) -> bool | None:
+    """Match a bounded file; None means the cooperative scan deadline elapsed."""
+    if path.stat().st_size > _FALLBACK_FILE_BYTES:
+        return False
+    with path.open("rb") as handle:
+        sample = bytearray()
+        eof = False
+        while len(sample) < _FALLBACK_CHUNK_BYTES:
+            if time.monotonic() >= deadline:
+                return None
+            chunk = handle.read(_FALLBACK_CHUNK_BYTES - len(sample))
+            if not chunk:
+                eof = True
+                break
+            sample.extend(chunk)
+        encoding = _sample_encoding(bytes(sample), path)
+        size = len(sample)
+        if compiled is None:
+            decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder(encoding)(errors="replace"), True)
+            overlap = max(0, len(needle) - 1)
+            carry = ""
+            matched = False
+
+            def consume(raw: bytes, *, final: bool = False) -> None:
+                nonlocal carry, matched
+                text = decoder.decode(raw, final=final)
+                if matched:
+                    return
+                combined = carry + (text if case_sensitive else text.casefold())
+                matched = needle in combined
+                carry = combined[-overlap:] if overlap else ""
+
+            consume(bytes(sample))
+            while not eof:
+                if time.monotonic() >= deadline:
+                    return None
+                chunk = handle.read(min(_FALLBACK_CHUNK_BYTES, _FALLBACK_FILE_BYTES + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > _FALLBACK_FILE_BYTES:
+                    # Even an earlier match must not publish a file that grew beyond the cap.
+                    return False
+                consume(chunk)
+            consume(b"", final=True)
+        else:
+            # Preserve arbitrary regex semantics, including cross-line matches.
+            data = sample
+            while not eof:
+                if time.monotonic() >= deadline:
+                    return None
+                chunk = handle.read(min(_FALLBACK_CHUNK_BYTES, _FALLBACK_FILE_BYTES + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > _FALLBACK_FILE_BYTES:
+                    return False
+                data.extend(chunk)
+            if time.monotonic() >= deadline:
+                return None
+            text = data.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            matched = bool(compiled.search(text))
+    return None if time.monotonic() >= deadline else matched
+
+
 def search_by_content(
     root: Path,
     query: str,
@@ -1072,27 +1143,19 @@ def search_by_content(
     compiled = re.compile(query, flags) if regex else None
     needle = query if case_sensitive else query.casefold()
     fallback_matches: list[Path] = []
+    deadline = time.monotonic() + timeout_sec
     for path in _iter_files(root, include_hidden, 50_000, exclude_common, progress):
+        if time.monotonic() >= deadline:
+            return fallback_matches, True
         relative = str(path.relative_to(root))
         if glob and not fnmatch.fnmatch(relative, glob):
             continue
         try:
-            if path.stat().st_size > 5_000_000:
-                continue
-            with path.open("rb") as handle:
-                data = bytearray()
-                while len(data) <= 5_000_000:
-                    chunk = handle.read(min(65_536, 5_000_001 - len(data)))
-                    if not chunk:
-                        break
-                    data.extend(chunk)
-            if len(data) > 5_000_000:
-                # The file may have grown since stat; never read unbounded input.
-                continue
-            encoding = _sample_encoding(bytes(data[:65_536]), path)
-            text = data.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            matched = _fallback_content_match(path, compiled, needle, case_sensitive, deadline)
         except (OSError, ToolError):
             continue
-        if compiled.search(text) if compiled else needle in (text if case_sensitive else text.casefold()):
+        if matched is None:
+            return fallback_matches, True
+        if matched:
             fallback_matches.append(path)
-    return fallback_matches, progress.truncated
+    return fallback_matches, progress.truncated or time.monotonic() >= deadline

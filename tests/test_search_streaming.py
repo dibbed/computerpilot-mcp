@@ -424,3 +424,51 @@ def test_fallback_search_bounds_read_chunks_when_file_grows_after_stat(
     assert found == [] and not truncated
     assert requested and all(0 < size <= 65_536 for size in requested)
     assert sum(consumed) == 5_000_001
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
+@pytest.mark.parametrize("case_sensitive", [False, True])
+def test_streamed_literal_matches_across_encoding_and_newline_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str, case_sensitive: bool,
+) -> None:
+    target = tmp_path / "boundary.txt"
+    target.write_bytes(("x" * 65_533 + "🌱\r\nStraße\rسلام").encode(encoding))
+    monkeypatch.setattr(service.shutil, "which", lambda _: None)
+    for query in ("🌱\nStraße\nسلام", "STRASSE", "not present"):
+        normalized = target.read_text(encoding=encoding)
+        expected = query in normalized if case_sensitive else query.casefold() in normalized.casefold()
+        found, truncated = service.search_by_content(
+            tmp_path, query, regex=False, case_sensitive=case_sensitive, glob=None,
+            include_hidden=False, timeout_sec=10, exclude_common=True,
+        )
+        assert found == ([target] if expected else []) and not truncated
+
+
+def test_fallback_search_deadline_does_not_publish_unfinished_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "unfinished.txt"
+    target.write_text("needle", encoding="utf-8")
+    original = Path.open
+    clock = [0.0]
+
+    class SlowBytes(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            assert size is not None
+            chunk = super().read(size)
+            clock[0] = 11.0
+            return chunk
+
+    def observed_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == target:
+            return SlowBytes(b"needle" + b"x" * 100_000)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(service.shutil, "which", lambda _: None)
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(Path, "open", observed_open)
+    found, truncated = service.search_by_content(
+        tmp_path, "needle", regex=False, case_sensitive=True, glob=None,
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
+    assert found == [] and truncated
