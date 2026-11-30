@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
-          # One bounded budget for all gates, including the five native runners.
+          # One bounded budget for all gates, including the three supported native runners.
           deadline=$((SECONDS + 2400))
           wait_for_workflow() {
             local workflow="$1" json run status conclusion id

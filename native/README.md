@@ -28,11 +28,11 @@ python -m pip install <built-wheel>
 python -m native.verify --output native-benchmark.json
 ```
 
-The CI experiment builds and tests locally installable wheels on Linux,
-Windows and macOS, using the committed Cargo.lock. It exercises real opted-in
+The CI experiment builds and tests locally installable wheels on Linux
+and Windows, using the committed Cargo.lock. It exercises real opted-in
 frame and atomic-write paths, compares pure kernel output against Python,
 and measures kernel latency including UTF-8 encoding at the scanner boundary.
-It does not publish wheels or claim five-target release support.
+It does not publish wheels. macOS remains experimental source compatibility only, without official CI or release wheels.
 
 Before default activation or release: audit dependency licenses and
 provenance; measure MCP workload p95, peak process-tree RSS, cancellation
@@ -42,8 +42,8 @@ not sufficient.
 
 ## Native backend acceptance (experimental)
 
-The separate Native Backend Acceptance workflow exercises the five supported
-native host architectures rather than treating source archive generation as
+The separate Native Backend Acceptance workflow exercises the three supported
+native host architectures (Windows amd64 and Linux amd64/arm64) rather than treating source archive generation as
 native execution. It records the resolved Rust dependency license/source
 inventory, toolchain versions, actual built wheel, independent clean rebuild
 hashes, and installation/parity on Python 3.10 and 3.12. The full Python 3.12

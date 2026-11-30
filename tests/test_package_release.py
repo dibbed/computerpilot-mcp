@@ -49,6 +49,16 @@ def release_repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def test_official_release_targets_exclude_macos() -> None:
+    assert SUPPORTED_TARGETS == ("windows-amd64", "linux-amd64", "linux-arm64")
+
+
+@pytest.mark.parametrize("target", ["macos-amd64", "macos-arm64"])
+def test_macos_is_not_a_release_target(target: str) -> None:
+    with pytest.raises(ValueError, match="Unsupported target"):
+        _entries_for_target([], target)
+
+
 def test_target_filter_uses_same_source_inventory_for_all_platforms(release_repo: Path) -> None:
     entries = tracked_entries(release_repo)
     windows = {entry.path for entry in _entries_for_target(entries, "windows-amd64")}

@@ -32,8 +32,6 @@ jobs:
             platform: Windows
           - os: ubuntu-latest
             platform: Linux
-          - os: macos-latest
-            platform: macOS
 
     steps:
       - name: Checkout repository
