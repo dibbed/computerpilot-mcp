@@ -204,8 +204,9 @@ def classify_transport_health(
     )
     # Explicit client errors and long server-directed retry windows cannot be
     # repaired by restarting a local process. Honor them rather than looping.
+    client_rejection = http_status is not None and 400 <= http_status < 500 and http_status != 408
     retry_blocked = (
-        (http_status is not None and 400 <= http_status < 500 and http_status != 408)
+        client_rejection
         or (
             retry_at is not None and retry_at > now
             and (last_error_at is None or retry_at - last_error_at > 10.0)
@@ -252,6 +253,16 @@ def classify_transport_health(
         diagnosis = "TUNNEL_UNAVAILABLE"
         severity = "bad"
         reason = "The Secure Tunnel readiness endpoint is not healthy."
+    elif client_rejection and consecutive_failures > 0:
+        # The poller's last observed HTTP failure is stronger connectivity
+        # evidence than historical dispatcher/delivery status. Preserve that
+        # evidence below, but do not restart to overcome upstream rejection.
+        diagnosis = "CONTROL_PLANE_THROTTLED" if http_status == 429 else "CONTROL_PLANE_REJECTED"
+        severity = "warn" if http_status == 429 else "bad"
+        reason = (
+            f"The control plane rejected polling (HTTP {http_status}). "
+            "Automatic restart is not a remedy; respect the upstream retry and access policy."
+        )
     elif not all((control_state, control_status, control_details, queue_status, dispatcher_status, response_status)):
         diagnosis = "UNKNOWN"
         severity = "warn"

@@ -235,7 +235,7 @@ def test_outage_does_not_restart_for_client_http_errors(status: int) -> None:
         last_success=_iso(240), http_status=status,
     )
     result = _classify(payload)
-    assert result["diagnosis"] == "POLL_OUTAGE"
+    assert result["diagnosis"] == ("CONTROL_PLANE_THROTTLED" if status == 429 else "CONTROL_PLANE_REJECTED")
     assert result["restart_recommended"] is False
 
 
@@ -313,3 +313,35 @@ def test_previous_dispatch_failure_does_not_mask_sustained_poll_outage() -> None
     assert _classify(payload)["restart_recommended"] is True
     payload["components"]["response-delivery"]["state"] = "deadline_dropped"
     assert _classify(payload)["restart_recommended"] is False
+
+
+def test_repeated_http_rejection_is_not_hidden_by_failed_response() -> None:
+    # Observed incident shape: readiness remained true, poll age reset to zero
+    # in backoff and response delivery retained a historical HTTP rejection.
+    payload = _payload(
+        poll_age=0, consecutive_failures=253, control_state="backoff", control_status="degraded",
+        dispatcher_status="degraded", response_status="degraded", response_state="failed",
+    )
+    payload["components"]["control-plane"]["details"].update(
+        last_success=_iso(2520), http_status=403, failure_category="http_error",
+    )
+    payload["components"]["response-delivery"]["details"]["http_status"] = 403
+    result = _classify(payload)
+    assert result["diagnosis"] == "CONTROL_PLANE_REJECTED"
+    assert result["restart_recommended"] is False
+    assert result["control_plane"]["http_status"] == 403  # type: ignore[index]
+    assert result["response_delivery"]["state"] == "failed"  # type: ignore[index]
+    # A recovered poll clears the rejection; the prior uncertain response is
+    # still visible and must not be replayed.
+    control = payload["components"]["control-plane"]
+    control.update(status="ok", state="polling")
+    control["details"].update(last_success=_iso(1), http_status=None, consecutive_failures=0)
+    assert _classify(payload)["diagnosis"] == "RESPONSE_DELIVERY_STALLED"
+
+
+def test_stale_poll_with_prior_rejection_still_respects_access_policy() -> None:
+    payload = _payload(poll_age=250, consecutive_failures=2)
+    payload["components"]["control-plane"]["details"]["http_status"] = 403
+    result = _classify(payload)
+    assert result["diagnosis"] == "CONTROL_PLANE_REJECTED"
+    assert result["restart_recommended"] is False

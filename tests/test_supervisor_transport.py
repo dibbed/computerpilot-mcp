@@ -402,3 +402,29 @@ while True:
         http_thread.join(timeout=5)
         _close(supervisor)
     assert not thread.is_alive()
+
+
+def test_repeated_control_plane_rejection_is_visible_without_watchdog_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = Supervisor([], readiness_url="http://127.0.0.1:8080/readyz", state_dir=tmp_path)
+    tunnel = _payload(poll_age=0)
+    components = tunnel["components"]
+    assert isinstance(components, dict)
+    control = components["control-plane"]
+    control.update(status="degraded", state="backoff")
+    control["details"].update(last_success=time.time() - 2520, consecutive_failures=253, http_status=403)
+    response = components["response-delivery"]
+    response.update(status="degraded", state="failed")
+    response["details"].update(http_status=403, disposition="failed")
+    monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+    try:
+        for _ in range(6):
+            result = supervisor.transport_snapshot(True)
+            assert result["diagnosis"] == "CONTROL_PLANE_REJECTED"
+            assert result["restart_recommended"] is False
+            assert result["restart_confirmed"] is False
+            assert result["stall_observations"] == 0
+        assert supervisor.state_snapshot()["transport_diagnosis"] == "CONTROL_PLANE_REJECTED"
+    finally:
+        _close(supervisor)
