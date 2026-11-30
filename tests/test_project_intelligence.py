@@ -468,3 +468,40 @@ def test_cold_readiness_then_five_second_batch_budget(tmp_path: Path, monkeypatc
     result = semantic_context(manager, deadline=30, max_depth=0)
     assert result.fallback_reason is None
     assert manager.calls[0][2] == 30 and manager.calls[1][2] <= 5
+
+
+def test_batch_symbol_evidence_uses_index_after_hierarchy_alias_normalization(tmp_path: Path) -> None:
+    from tools.language.sessions import LspSessionManager
+    from tools.project.intelligence import _Batch
+    from tools.project.intelligence_models import SymbolKey
+
+    manager = SemanticManager(tmp_path)
+
+    class NoLinearLookup(dict[tuple[str, int, int, str, str], SymbolKey]):
+        def items(self) -> Any:
+            raise AssertionError("Symbol evidence and position lookup must not scan the symbol table")
+
+    async def probe() -> None:
+        batch = _Batch(cast(LspSessionManager, manager), tmp_path, "typescript", time.monotonic() + 5, 16)
+        await batch.request("workspace/symbol", {"query": "alpha"})
+        raw = await batch.key(manager.alpha["uri"], manager.alpha["selectionRange"], "alpha", 12)
+        selected = await batch.key(manager.alpha["uri"], manager.alpha["selectionRange"], "Container.alpha", 12)
+        other = await batch.key(manager.bravo["uri"], manager.bravo["selectionRange"], "bravo", 12)
+        assert raw != selected
+        _, canonical = await batch.hierarchy_item(manager.alpha, selected)
+        assert canonical == selected
+        alias = await batch.key(manager.alpha["uri"], manager.alpha["selectionRange"], "alpha", 12)
+        assert alias == canonical
+
+        batch.symbols = NoLinearLookup(batch.symbols)
+        for key, item in ((alias, manager.alpha), (other, manager.bravo)):
+            assert batch.position_params(key) == {
+                "textDocument": {"uri": item["uri"]},
+                "position": {"line": 0, "character": 0},
+            }
+            evidence = batch.evidence(key)
+            assert evidence.document_version == 1
+            assert evidence.document_digest == key.content_digest
+            assert evidence.provider_id == "fixture"
+
+    asyncio.run(probe())

@@ -19,18 +19,43 @@ from tools.filesystem.service import atomic_write
 @pytest.fixture(autouse=True)
 def clear_backend_cache() -> Iterator[None]:
     native_acceleration._load_native.cache_clear()
+    native_acceleration._observed_states.clear()
     yield
     native_acceleration._load_native.cache_clear()
+    native_acceleration._observed_states.clear()
 
 
-def test_default_backend_does_not_import_native(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("MCP_NATIVE_BACKEND", raising=False)
+def test_explicit_python_backend_does_not_import_native(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MCP_NATIVE_BACKEND", "python")
 
     def unexpected(name: str) -> None:
         raise AssertionError(f"Unexpected native import: {name}")
 
     monkeypatch.setattr(native_acceleration, "import_module", unexpected)
     assert native_acceleration.native_kernels() is None
+    assert native_acceleration.native_backend_status() == {"mode": "python", "state": "disabled", "selected": "python"}
+
+
+@pytest.mark.parametrize("setting", [None, "", "auto"])
+def test_default_prefers_compatible_rust_only_on_execution(monkeypatch: pytest.MonkeyPatch, setting: str | None) -> None:
+    if setting is None:
+        monkeypatch.delenv("MCP_NATIVE_BACKEND", raising=False)
+    else:
+        monkeypatch.setenv("MCP_NATIVE_BACKEND", setting)
+    calls: list[str] = []
+    module = SimpleNamespace(API_VERSION=1, changed_bytes=lambda before, after: 1, scan_json_depth_utf8=lambda text, depth: 0)
+
+    def load(name: str) -> SimpleNamespace:
+        calls.append(name)
+        return module
+
+    monkeypatch.setattr(native_acceleration, "import_module", load)
+    assert native_acceleration.native_backend_status() == {"mode": "auto", "state": "not_initialized", "selected": None}
+    assert not calls
+    assert native_acceleration.native_kernels() is module
+    assert native_acceleration.native_kernels() is module
+    assert calls == ["computerpilot_native"]
+    assert native_acceleration.native_backend_status() == {"mode": "auto", "state": "active", "selected": "rust"}
 
 
 @pytest.mark.parametrize("incompatible", [False, True])
@@ -43,10 +68,19 @@ def test_auto_falls_back_but_explicit_rust_rejects_missing_or_incompatible(
         raise ModuleNotFoundError(name)
 
     monkeypatch.setattr(native_acceleration, "import_module", load)
-    monkeypatch.setenv("MCP_NATIVE_BACKEND", "auto")
+    monkeypatch.delenv("MCP_NATIVE_BACKEND", raising=False)
     assert native_acceleration.native_kernels() is None
+    assert native_acceleration.native_backend_status() == {"mode": "auto", "state": "fallback", "selected": "python"}
     monkeypatch.setenv("MCP_NATIVE_BACKEND", "rust")
     with pytest.raises(native_acceleration.NativeBackendUnavailable):
+        native_acceleration.native_kernels()
+    assert native_acceleration.native_backend_status() == {"mode": "rust", "state": "unavailable", "selected": None}
+
+
+def test_native_health_redacts_invalid_setting_without_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MCP_NATIVE_BACKEND", "unexpected-secret-value")
+    assert native_acceleration.native_backend_status() == {"mode": "invalid", "state": "invalid", "selected": None}
+    with pytest.raises(native_acceleration.NativeBackendUnavailable, match="must be python, auto, or rust"):
         native_acceleration.native_kernels()
 
 

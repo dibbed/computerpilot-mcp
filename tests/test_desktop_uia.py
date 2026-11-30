@@ -430,3 +430,42 @@ def test_uia_mutation_audit_omits_locator_contents(
 
     asyncio.run(scenario())
     assert events and private not in json.dumps(events)
+
+
+def test_uia_pagination_retains_only_requested_matches_and_exact_ambiguity() -> None:
+    backend = FakeBackend()
+    backend.window.children = [Node("Same", f"id-{index}") for index in range(250)]
+    service = UIAutomationService(backend)
+    window = WindowLocator(handle=10)
+    locator = ElementLocator(name="Same")
+
+    raw, total = service._find_raw(window, locator, offset=197, limit=2)
+    assert total == 250 and len(raw) == 2
+    assert [values["automation_id"] for _, values in raw] == ["id-197", "id-198"]
+    result = service.find_elements(window, locator, offset=197, limit=2)
+    assert result["total_count"] == 250 and result["count"] == 2 and result["has_more"]
+    assert [row["automation_id"] for row in result["items"]] == ["id-197", "id-198"]
+    end = service.find_elements(window, locator, offset=251, limit=2)
+    assert end["total_count"] == 250 and end["items"] == [] and not end["has_more"]
+    with pytest.raises(ToolError, match="matched 250"):
+        service.invoke(window, locator)
+    assert backend.saved == []
+
+
+def test_uia_broad_tree_rejects_known_queue_overflow_before_expanding_children() -> None:
+    class CountingBackend(FakeBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.window.children = [Node("Same", str(index)) for index in range(100)]
+            self.child_properties = 0
+
+        def properties(self, element: Node) -> dict[str, Any]:
+            if element is not self.window:
+                self.child_properties += 1
+            return super().properties(element)
+
+    backend = CountingBackend()
+    service = UIAutomationService(backend)
+    with pytest.raises(ToolError, match="exceeded 10"):
+        service.find_elements(WindowLocator(handle=10), ElementLocator(name="Same"), max_nodes=10)
+    assert backend.child_properties == 0

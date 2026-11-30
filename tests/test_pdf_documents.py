@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import importlib
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pypdf import PdfReader, PdfWriter
@@ -161,3 +162,30 @@ def test_pdf_tools_are_registered_and_creation_is_recovery_guarded() -> None:
         "pdf_create_from_markdown",
         "pdf_create_from_text",
     } <= MUTATING_TOOL_OPERATIONS
+
+
+def test_pdf_exact_character_budget_does_not_extract_next_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pdf = importlib.import_module("tools.documents.pdf")
+    path = tmp_path / "bounded.pdf"
+    _pdf(path)
+    first = PdfReader(str(path)).pages[0].extract_text()
+    calls: list[int] = []
+    original = pdf._extract_page
+
+    def observed(reader: Any, index: int) -> str:
+        calls.append(index)
+        if index > 0:
+            pytest.fail("Page beyond the exhausted character budget was extracted")
+        return str(original(reader, index))
+
+    monkeypatch.setattr(pdf, "_extract_page", observed)
+    result = pdf.extract_text(path, end_page=2, max_chars=len(first))
+    assert result["text"] == first and result["chars"] == len(first)
+    assert result["pages_processed"] == 1 and result["end_page"] == 1
+    assert result["truncated"] is True
+    assert calls == [0]
+    result = pdf.extract_text(path, end_page=1, max_chars=len(first))
+    assert result["truncated"] is False
+    assert calls == [0, 0]

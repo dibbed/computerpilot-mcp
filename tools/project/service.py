@@ -21,7 +21,7 @@ except ImportError:  # Python 3.10 may have the compatible optional tomli packag
         _toml = None
 
 from core.errors import ToolError
-from tools.project.index import PYTHON_METADATA_CACHE, PythonFileMetadata
+from tools.project.index import PYTHON_METADATA_CACHE, FileVersion, PythonFileMetadata
 
 EXCLUDED_DIRS = {
     ".git",
@@ -128,6 +128,11 @@ def python_metadata(path: Path) -> PythonFileMetadata:
     """Return compact version-aware Python metadata from the bounded cache."""
 
     return PYTHON_METADATA_CACHE.get(path)
+
+
+def python_metadata_versioned(path: Path) -> tuple[PythonFileMetadata, FileVersion]:
+    """Return metadata and its exact verified source version as one result."""
+    return PYTHON_METADATA_CACHE.get_versioned(path)
 
 
 def parse_python(path: Path) -> ast.Module:

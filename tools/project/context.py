@@ -28,6 +28,7 @@ from tools.project.index import (
     PythonFileMetadata,
     _deep_size,
     file_version,
+    read_source_snapshot,
 )
 from tools.project.intelligence_models import SnapshotEvidence, SymbolKey
 from tools.project.project_types import ProjectInventory, detect_project_types
@@ -101,13 +102,28 @@ class _ContextEntry:
     signature: SourceSignature
     index: ContextIndex
     estimated_bytes: int
+    adjacency: tuple[dict[Identity, tuple[_CallEdge, ...]], dict[Identity, tuple[_CallEdge, ...]]] | None = None
+
+
+def _discover_python_sources(root: Path, max_files: int) -> tuple[tuple[Path, ...], bool]:
+    discovered, truncated = service.iter_python_files(root, max_files)
+    return tuple(sorted(discovered, key=canonical_path)), truncated
+
+
+def _same_source_inventory(
+    left: tuple[Path, ...], right: tuple[Path, ...], left_truncated: bool, right_truncated: bool,
+) -> bool:
+    # WindowsPath equality folds case; the reported relative filenames must
+    # still reflect a case-only rename.
+    return left_truncated == right_truncated and tuple(map(str, left)) == tuple(map(str, right))
 
 
 def _file_signature(files: tuple[Path, ...], root: Path) -> tuple[SourceSignature, ProjectInventory]:
     rows: list[tuple[str, int, int, str]] = []
     for path in files:
         version = file_version(path)
-        rows.append((canonical_path(path), version.mtime_ns, version.size, version.content_sha256))
+        # Preserve canonical target identity and display spelling together.
+        rows.append((canonical_path(path) + "\0" + str(path), version.mtime_ns, version.size, version.content_sha256))
     if root.is_file():
         # File-only callers retain their original scope; project markers need a directory scope.
         inventory = ProjectInventory(root.parent, (), hashlib.sha256(canonical_path(root.parent).encode()).hexdigest(),
@@ -195,8 +211,7 @@ def _build_context_index(
                 outside_root.append(relative)
                 continue
         module = service.module_name(root, path) if root.is_dir() else path.stem
-        version = file_version(path)
-        metadata = service.python_metadata(path)
+        metadata, version = service.python_metadata_versioned(path)
         versions.append((relative, version))
         if metadata.parse_error:
             if len(parse_errors) < 20:
@@ -304,22 +319,44 @@ class ContextIndexCache:
             if entry_key not in self._entries and entry_key not in self._active:
                 self._generations.pop(entry_key, None)
 
-    def get(self, root: Path, max_files: int) -> ContextIndex:
-        resolved = root.resolve(strict=False)
-        discovered, truncated = service.iter_python_files(resolved, max_files)
-        files = tuple(sorted(discovered, key=lambda path: canonical_path(path)))
-        try:
-            signature, inventory = _file_signature(files, resolved)
-        except ToolError:
-            raise
-        except OSError as exc:
-            raise ToolError("context_stale", "Project sources changed while the context signature was computed.") from exc
-        entry_key = (canonical_path(resolved), max_files)
+    def _verified_cache_hit(
+        self, root: Path, max_files: int, entry_key: tuple[str, int],
+        signature: SourceSignature, files: tuple[Path, ...], truncated: bool,
+    ) -> tuple[ContextIndex | None, bool]:
+        """Recheck membership after hashing, without holding the cache lock across I/O."""
         with self._lock:
             entry = self._entries.get(entry_key)
-            if inventory.complete and entry is not None and entry.signature == signature:
-                self._entries.move_to_end(entry_key)
-                return entry.index
+            if entry is None or entry.signature != signature or entry.index.scan_truncated != truncated:
+                return None, False
+        observed_files, observed_truncated = _discover_python_sources(root, max_files)
+        if not _same_source_inventory(files, observed_files, truncated, observed_truncated):
+            return None, True
+        with self._lock:
+            if self._entries.get(entry_key) is not entry:
+                return None, False
+            self._entries.move_to_end(entry_key)
+            return entry.index, False
+
+    def get(self, root: Path, max_files: int) -> ContextIndex:
+        resolved = root.resolve(strict=False)
+        entry_key = (canonical_path(resolved), max_files)
+        for _attempt in range(MAX_CONTEXT_BUILD_ATTEMPTS):
+            try:
+                files, truncated = _discover_python_sources(resolved, max_files)
+                signature, inventory = _file_signature(files, resolved)
+                if inventory.complete:
+                    cached, changed = self._verified_cache_hit(
+                        resolved, max_files, entry_key, signature, files, truncated,
+                    )
+                    if cached is not None:
+                        return cached
+                    if changed:
+                        continue
+            except OSError as exc:
+                raise ToolError("context_stale", "Project sources changed while the context signature was computed.") from exc
+            break
+        else:
+            raise ToolError("context_stale", "Project source membership changed during cache validation.")
         self._begin_build(entry_key)
         try:
             flight_key = (*entry_key, signature)
@@ -341,11 +378,36 @@ class ContextIndexCache:
     ) -> ContextIndex:
         current_signature = signature
         last_error: ToolError | None = None
+        refresh_inventory = False
         for _attempt in range(MAX_CONTEXT_BUILD_ATTEMPTS):
+            if refresh_inventory:
+                try:
+                    files, truncated = _discover_python_sources(resolved, max_files)
+                    current_signature, _ = _file_signature(files, resolved)
+                except ToolError as exc:
+                    if exc.code == "project_file_too_large":
+                        raise
+                    last_error = exc
+                    continue
+                except OSError:
+                    last_error = ToolError("context_stale", "Project sources changed during inventory refresh.")
+                    continue
+                refresh_inventory = False
+            try:
+                cached, changed = self._verified_cache_hit(
+                    resolved, max_files, entry_key, current_signature, files, truncated,
+                )
+            except OSError:
+                last_error = ToolError("context_stale", "Project sources changed during cache validation.")
+                refresh_inventory = True
+                continue
+            if cached is not None:
+                return cached
+            if changed:
+                last_error = ToolError("context_stale", "Project source membership changed during cache validation.")
+                refresh_inventory = True
+                continue
             with self._lock:
-                entry = self._entries.get(entry_key)
-                if entry is not None and entry.signature == current_signature:
-                    return entry.index
                 generation = self._generations.get(entry_key, 0)
             deadline = time.monotonic() + CONTEXT_INDEX_DEADLINE_SECONDS
             try:
@@ -354,23 +416,42 @@ class ContextIndexCache:
                 if exc.code == "project_file_too_large":
                     raise
                 last_error = exc
+                refresh_inventory = True
                 continue
             except OSError:
                 last_error = ToolError("context_stale", "Project sources changed while the context index was built.")
+                refresh_inventory = True
                 continue
             if index.deadline_exceeded:
                 return replace(index, freshness="stale")
             try:
                 after, inventory = _file_signature(files, resolved)
+                observed_files, observed_truncated = _discover_python_sources(resolved, max_files)
             except ToolError as exc:
                 if exc.code == "project_file_too_large":
                     raise
                 last_error = exc
+                refresh_inventory = True
                 continue
             except OSError:
                 last_error = ToolError("context_stale", "Project sources changed while the context index was built.")
+                refresh_inventory = True
                 continue
-            if after != current_signature and (inventory.complete or after[:-1] != current_signature[:-1]):
+            if not _same_source_inventory(files, observed_files, truncated, observed_truncated):
+                last_error = ToolError("context_stale", "Project source membership changed during context construction.")
+                refresh_inventory = True
+                continue
+            # The metadata's version must also equal the final signature. A
+            # file may change and revert between the two signature passes.
+            final_versions = {
+                path.relative_to(resolved).as_posix() if path.is_relative_to(resolved) else path.name: row[1:]
+                for path, row in zip(files, after[:-1], strict=True)
+            }
+            versions_match = all(
+                final_versions.get(relative) == (version.mtime_ns, version.size, version.content_sha256)
+                for relative, version in index.versions
+            )
+            if not versions_match or (after != current_signature and (inventory.complete or after[:-1] != current_signature[:-1])):
                 current_signature = after
                 last_error = None
                 continue
@@ -395,6 +476,37 @@ class ContextIndexCache:
                     self._evict_locked()
             return index
         raise last_error or ToolError("context_stale", "Context index could not be verified against a stable source snapshot.")
+
+    def call_adjacency(
+        self, index: ContextIndex, max_files: int, deadline: float
+    ) -> tuple[dict[Identity, tuple[_CallEdge, ...]], dict[Identity, tuple[_CallEdge, ...]], _TraversalBudget]:
+        """Reuse complete graphs only for the exact retained, verified index."""
+        key = (canonical_path(index.root), max_files)
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None or entry.index is not index or index.freshness != "current":
+                entry = None
+            elif entry.adjacency is not None and time.monotonic() <= deadline:
+                incoming, outgoing = entry.adjacency
+                return incoming, outgoing, _TraversalBudget(deadline)
+
+        incoming, outgoing, budget = _build_call_adjacency(index, deadline)
+        if entry is None or budget.truncated or time.monotonic() > deadline:
+            return incoming, outgoing, budget
+        graph = (incoming, outgoing)
+        # Conservative accounting includes objects also held by the index.
+        extra = _deep_size(graph)
+        with self._lock:
+            if (
+                self._entries.get(key) is entry
+                and entry.adjacency is None
+                and self._bytes + extra <= self.max_bytes
+                and time.monotonic() <= deadline
+            ):
+                entry.adjacency = graph
+                entry.estimated_bytes += extra
+                self._bytes += extra
+        return incoming, outgoing, budget
 
     def _evict_locked(self) -> None:
         while self._entries and (len(self._entries) > self.max_entries or self._bytes > self.max_bytes):
@@ -735,6 +847,8 @@ def lookup_code_context(
 ) -> dict[str, Any]:
     if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth not in (0, 1, 2):
         raise ValueError("max_depth must be an integer between 0 and 2")
+    if offset < 0 or max_relationships < 0:
+        raise ValueError("Relationship offset and limit must be non-negative")
     index = build_context_index(root, max_files)
     query = symbol.casefold()
     exact_filter = file_filter.casefold().replace("\\", "/") if file_filter and file_filter_exact else None
@@ -770,7 +884,7 @@ def lookup_code_context(
 
     if max_depth >= 1 and (include_callers or include_callees or include_tests):
         deadline = time.monotonic() + TRAVERSAL_SECONDS
-        incoming, outgoing, budget = _build_call_adjacency(index, deadline)
+        incoming, outgoing, budget = CONTEXT_CACHE.call_adjacency(index, max_files, deadline)
         traversal_truncated = budget.truncated
         traversal_reason = budget.reason
         if include_callers or include_tests:
@@ -822,12 +936,20 @@ def lookup_code_context(
         traversal_truncated = traversal_truncated or budget.truncated
         traversal_reason = budget.reason or traversal_reason
 
+    # Count every matching relationship, but only allocate reference/import
+    # rows inside the requested global window. Caller/callee/test lists are
+    # already bounded by traversal limits.
+    caller_count, callee_count = len(callers), len(callees)
+    total_relationships = caller_count + callee_count
+    page_end = offset + max_relationships
     if max_depth >= 1:
         reference_name = symbol.rsplit(".", 1)[-1].casefold()
-        for file in index.files:
-            if include_references:
+        if include_references:
+            for file in index.files:
                 for reference in file.metadata.references:
-                    if reference.context == "load" and reference.name.casefold() == reference_name:
+                    if reference.context != "load" or reference.name.casefold() != reference_name:
+                        continue
+                    if offset <= total_relationships < page_end:
                         references.append(
                             {
                                 "file": file.relative,
@@ -841,45 +963,68 @@ def lookup_code_context(
                                 "via_qualified_name": None,
                             }
                         )
-            if include_imports and any(item.module == file.module for item in selected):
-                imports.extend(
-                    {
-                        "file": file.relative,
-                        "local": local,
-                        "target": target,
-                        "evidence": "import_bound",
-                        "confidence": _confidence("import_bound"),
-                        "source_kind": SOURCE_KIND,
-                        "depth": 1,
-                        "via_qualified_name": None,
-                    }
-                    for local, target in file.imports
-                )
+                    total_relationships += 1
+        if include_imports:
+            selected_modules = {item.module for item in selected}
+            for file in index.files:
+                if file.module not in selected_modules:
+                    continue
+                start = max(0, offset - total_relationships)
+                stop = max(0, page_end - total_relationships)
+                if start < stop:
+                    imports.extend(
+                        {
+                            "file": file.relative,
+                            "local": local,
+                            "target": target,
+                            "evidence": "import_bound",
+                            "confidence": _confidence("import_bound"),
+                            "source_kind": SOURCE_KIND,
+                            "depth": 1,
+                            "via_qualified_name": None,
+                        }
+                        for local, target in file.imports[start:stop]
+                    )
+                total_relationships += len(file.imports)
 
+    def window(rows: list[dict[str, Any]], start: int) -> list[dict[str, Any]]:
+        return rows[max(0, offset - start):max(0, page_end - start)]
+
+    callers = window(callers, 0)
+    callees = window(callees, caller_count)
+    test_count = len(tests)
+    tests = window(tests, total_relationships)
+    total_relationships += test_count
+
+    indexed_files = {file.relative: file for file in index.files}
     source_remaining = source_max_chars
     if include_source:
+        # One query-local file snapshot is sufficient for consecutive definitions.
+        # Do not retain source text in the shared metadata/graph cache.
+        source_file: IndexedFile | None = None
+        lines: list[str] = []
         for row, item in zip(definition_rows, selected, strict=True):
             if source_remaining <= 0:
                 row["source_truncated"] = True
                 continue
-            indexed = next(file for file in index.files if file.relative == item.file)
-            if file_version(indexed.path) != indexed.version:
-                raise ToolError("context_stale", "Python source changed after the context index snapshot.")
-            lines = indexed.path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+            indexed = indexed_files[item.file]
+            if source_file is not indexed:
+                snapshot = read_source_snapshot(indexed.path)
+                if snapshot.version != indexed.version:
+                    raise ToolError("context_stale", "Python source changed after the context index snapshot.")
+                # Display the exact bytes that were hashed, not a second unverified
+                # read. Preserve the existing UTF-8 replacement and newline semantics.
+                source = snapshot.data.decode("utf-8", errors="replace")
+                lines = source.replace("\r\n", "\n").replace("\r", "\n").splitlines(keepends=True)
+                source_file = indexed
+                del source, snapshot
             excerpt = "".join(lines[item.line - 1 : item.end_line])
             row["source"] = excerpt[:source_remaining]
             row["source_truncated"] = len(excerpt) > source_remaining
             source_remaining -= len(row["source"])
 
-    categories = ("callers", "callees", "references", "imports", "tests")
-    groups = (callers, callees, references, imports, tests)
-    tagged = [(category, row) for category, rows in zip(categories, groups, strict=True) for row in rows]
-    page = tagged[offset : offset + max_relationships]
-    paged: dict[str, list[dict[str, Any]]] = {category: [] for category in categories}
-    for category, row in page:
-        paged[category].append(row)
-    callers, callees, references, imports, tests = (paged[category] for category in categories)
-    relationships_truncated = offset + len(page) < len(tagged)
+    page = [*callers, *callees, *references, *imports, *tests]
+    relationships_truncated = offset + len(page) < total_relationships
     incomplete_reasons: list[str] = []
     if index.scan_truncated:
         incomplete_reasons.append("scan_truncated")
@@ -900,18 +1045,19 @@ def lookup_code_context(
     if index.freshness != "current":
         incomplete_reasons.append("context_stale")
     confidence_summary: dict[str, int] = {}
-    for _category, row in page:
+    for row in page:
         confidence = str(row.get("confidence", "inferred"))
         confidence_summary[confidence] = confidence_summary.get(confidence, 0) + 1
     missing_inputs = list(index.inventory.missing_inputs) if index.inventory is not None else []
-    indexed_files = {file.relative: file for file in index.files}
-    root_digest = hashlib.sha256(canonical_path(index.root).encode("utf-8")).hexdigest()
+    canonical_root = canonical_path(index.root)
+    canonical_workspace = canonical_path(index.inventory.root) if index.inventory else canonical_root
+    root_digest = hashlib.sha256(canonical_root.encode("utf-8")).hexdigest()
     for row, definition in zip(definition_rows, selected, strict=True):
         indexed = indexed_files[definition.file]
         try:
             relative_uri = indexed.path.relative_to(index.inventory.root).as_posix() if index.inventory else definition.file
             row["symbol_key"] = asdict(SymbolKey(
-                canonical_workspace=canonical_path(index.inventory.root if index.inventory else index.root), language_id="python",
+                canonical_workspace=canonical_workspace, language_id="python",
                 relative_uri=quote(relative_uri, safe="/"),
                 qualified_name=definition.qualified_name,
                 kind=definition.kind, start_line=definition.line, start_character=None,
@@ -970,5 +1116,5 @@ def lookup_code_context(
         "count": len(page),
         "offset": offset,
         "limit": max_relationships,
-        "total": len(tagged),
+        "total": total_relationships,
     }

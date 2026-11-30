@@ -61,6 +61,7 @@ class _Batch:
         self.reply: SessionReply | None = None
         self.files: dict[str, tuple[str, int | None, int]] = {}
         self.symbols: dict[tuple[str, int, int, str, str], SymbolKey] = {}
+        self._symbol_uris: dict[SymbolKey, str] = {}
         self.ranges: dict[SymbolKey, Range] = {}
         self.edges: dict[tuple[SymbolKey, SymbolKey, RelationKind, str], EvidenceEdge] = {}
         self.missing: set[str] = set()
@@ -176,13 +177,16 @@ class _Batch:
             start_line=selected.start.line, start_character=selected.start.character, content_digest=digest,
         )
         self.symbols[identity] = key
+        self._symbol_uris[key] = identity[0]
         self.ranges[key] = selected
         return key
 
     def evidence(self, key: SymbolKey) -> SnapshotEvidence:
         if self.reply is None:
             raise _error()
-        uri = next(identity[0] for identity, value in self.symbols.items() if value == key)
+        uri = self._symbol_uris.get(key)
+        if uri is None:
+            raise _error()
         return SnapshotEvidence(
             source_sha=None, worktree_id=hashlib.sha256(
                 (canonical_path(self.root) + "\0" + self.reply.key.worktree_marker_digest).encode("utf-8")
@@ -192,7 +196,9 @@ class _Batch:
         )
 
     def position_params(self, key: SymbolKey) -> dict[str, object]:
-        uri = next(identity[0] for identity, value in self.symbols.items() if value == key)
+        uri = self._symbol_uris.get(key)
+        if uri is None:
+            raise _error()
         return {"textDocument": {"uri": uri}, "position": {"line": key.start_line, "character": key.start_character}}
 
     def add_edge(
@@ -224,9 +230,11 @@ class _Batch:
             ):
                 raise _error("lsp_symbol_mismatch")
             canonical = await self.key(item.uri, item.selectionRange.model_dump(), selected.qualified_name, item.kind)
-            for identity, candidate in tuple(self.symbols.items()):
-                if candidate == key:
-                    self.symbols[identity] = canonical
+            if key != canonical:
+                for identity, candidate in tuple(self.symbols.items()):
+                    if candidate == key:
+                        self.symbols[identity] = canonical
+                self._symbol_uris.pop(key)
             key = canonical
         return cast(dict[str, object], validated["item"]), key
 

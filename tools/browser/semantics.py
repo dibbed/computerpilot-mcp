@@ -312,10 +312,15 @@ def query_nodes(
 
     matches: list[dict[str, Any]] = []
     total_matches = 0
+    limit = max(1, max_results)
+    criteria = tuple(active.items())
     for node in nodes:
-        if all(str(node.get(key) or "").casefold() == expected for key, expected in active.items()):
+        for key, expected in criteria:
+            if str(node.get(key) or "").casefold() != expected:
+                break
+        else:
             total_matches += 1
-            if len(matches) < max(1, max_results):
+            if len(matches) < limit:
                 matches.append(node)
 
     return {

@@ -1,7 +1,7 @@
-"""Explicitly selected, optional pure native computation kernels.
+"""Rust-preferred optional pure computation kernels.
 
-Do not import or activate the extension during module import, discovery, or
-health checks. The default remains the authoritative Python implementation.
+The default selects a compatible installed native wheel on first execution.
+Python remains the authoritative fallback. Discovery and health never load it.
 """
 
 from __future__ import annotations
@@ -29,6 +29,25 @@ class NativeBackendUnavailable(RuntimeError):
 
 
 _MANAGED_IMPORT_LOCK = threading.RLock()
+
+# Observations are process-local; health never imports or verifies a wheel.
+_observed_states: dict[str, str] = {}
+
+
+def _backend_mode() -> str:
+    return os.getenv("MCP_NATIVE_BACKEND", "auto").strip().casefold() or "auto"
+
+
+def native_backend_status() -> dict[str, str | None]:
+    """Report configured mode and observed selection without importing a wheel."""
+    mode = _backend_mode()
+    if mode == "python":
+        return {"mode": mode, "state": "disabled", "selected": "python"}
+    if mode not in {"auto", "rust"}:
+        return {"mode": "invalid", "state": "invalid", "selected": None}
+    state = _observed_states.get(mode, "not_initialized")
+    selected = "rust" if state == "active" else "python" if state == "fallback" else None
+    return {"mode": mode, "state": state, "selected": selected}
 
 
 class _NoBytecodeLoader(SourceFileLoader):
@@ -103,14 +122,16 @@ def _load_native(mode: str) -> NativeKernels | None:
             raise ImportError("Incompatible native kernel API.")
     except (ImportError, OSError):
         if mode == "auto":
+            _observed_states[mode] = "fallback"
             return None
+        _observed_states[mode] = "unavailable"
         raise NativeBackendUnavailable(
-            "The experimental ComputerPilot native backend is unavailable or incompatible."
+            "The ComputerPilot native backend is unavailable or incompatible."
         ) from None
+    _observed_states[mode] = "active"
     return cast(NativeKernels, module)
 
 
 def native_kernels() -> NativeKernels | None:
-    """Load only on an explicitly opted-in execution path; cache until restart."""
-    mode = os.getenv("MCP_NATIVE_BACKEND", "python").strip().casefold() or "python"
-    return _load_native(mode)
+    """Load only on an eligible execution path; cache until restart."""
+    return _load_native(_backend_mode())

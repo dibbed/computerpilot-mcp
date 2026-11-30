@@ -11,6 +11,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from core.errors import ToolError
 from core.resource_claims import ResourceClaim
 from core.workflow_store import WorkflowStore
 
@@ -327,3 +328,139 @@ def test_inaccessible_native_dispatch_identity_remains_fenced(tmp_path: Path, mo
     assert result["admitted"] is False and result["reason"] == "resource_quarantined"
     row = store.resource_request("inaccessible-child")
     assert row["state"] == "quarantined" and row["reason"] == "stale_native_owner_command_alive"
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_unknown_native_owner_does_not_release_or_authorize_new_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: bool,
+) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999998-123.000000-inaccessible"
+    if pending:
+        _reserve(store, "blocker", "test-owner")
+        result = store.reserve_resource_claims(
+            request_id="unknown-owner", owner_token=owner, claims=CLAIMS, category="native.command",
+        )
+        assert result["admitted"] is False
+        assert store.release_resource_request("blocker", owner_token="test-owner")
+    else:
+        _reserve(store, "unknown-owner", owner)
+        # Even a known-dead command does not prove that the owner has exited.
+        assert store.record_resource_dispatch(
+            "unknown-owner", owner_token=owner, process_pid=999997, process_created=123.0,
+        )
+
+    original = psutil.Process
+
+    def inaccessible(pid: int | None = None) -> psutil.Process:
+        if pid == 999998:
+            raise psutil.AccessDenied(pid)
+        return original(pid)
+
+    monkeypatch.setattr(psutil, "Process", inaccessible)
+    with pytest.raises(ToolError) as caught:
+        store.resource_request("unknown-owner", expected_owner_token=owner)
+    assert caught.value.code == "resource_capability_invalid"
+    with pytest.raises(ToolError) as capacity:
+        store.reserve_capacity(
+            admission_id="unknown-child", category="analyzer", owner_token="child",
+            weight=1, limit=1, resource_request_id="unknown-owner", resource_owner_token=owner,
+        )
+    assert capacity.value.code == "resource_capability_invalid"
+
+    store.recover_interrupted()
+    expected = "pending" if pending else "active"
+    assert store.resource_request("unknown-owner")["state"] == expected
+    result = store.reserve_resource_claims(
+        request_id="contender", owner_token="other-owner", claims=CLAIMS, category="native.command",
+    )
+    assert result["admitted"] is False
+    assert store.resource_request("unknown-owner")["state"] == expected
+    assert store.last_native_recovery == {"released": 0, "quarantined": 0}
+
+
+def test_startup_recovery_preserves_quarantine_reason_changed_during_owner_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import workflow_store
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999998-123.000000-race"
+    _reserve(store, "startup-race", owner)
+    assert store.record_resource_dispatch(
+        "startup-race", owner_token=owner, process_pid=999997, process_created=123.0,
+    )
+
+    def owner_probe(token: str) -> bool:
+        assert token == owner
+        store.quarantine_resource_request(
+            "startup-race", owner_token=owner, reason="managed_effect_or_cleanup_unresolved",
+        )
+        return False
+
+    monkeypatch.setattr(workflow_store, "native_resource_owner_alive", owner_probe)
+    store.recover_interrupted()
+    row = store.resource_request("startup-race")
+    assert row["state"] == "quarantined" and row["reason"] == "managed_effect_or_cleanup_unresolved"
+    assert store.last_native_recovery == {"released": 0, "quarantined": 0}
+
+
+def test_startup_recovery_uses_dispatch_marker_written_during_owner_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import workflow_store
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999998-123.000000-dispatch"
+    _reserve(store, "late-marker", owner)
+
+    def owner_probe(token: str) -> bool:
+        assert token == owner
+        assert store.record_resource_dispatch(
+            "late-marker", owner_token=owner, process_pid=999997, process_created=123.0,
+        )
+        return False
+
+    monkeypatch.setattr(workflow_store, "native_resource_owner_alive", owner_probe)
+    monkeypatch.setattr(WorkflowStore, "_process_identity_alive", staticmethod(lambda pid, created: True))
+    store.recover_interrupted()
+    row = store.resource_request("late-marker")
+    assert row["state"] == "quarantined" and row["reason"] == "stale_native_owner_command_alive"
+
+
+@pytest.mark.parametrize("malformed_first", [False, True])
+def test_startup_owner_cache_never_reuses_death_proof_for_empty_nonce(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, malformed_first: bool,
+) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    valid = "native-owner-999998-123.000000-valid"
+    malformed = "native-owner-999998-123.000000-"
+    _reserve(store, "blocker", "test-owner")
+    owners = [("valid", valid), ("malformed", malformed)]
+    if malformed_first:
+        owners.reverse()
+    # Prevent incidental runtime reconciliation from affecting setup on slow CI.
+    from core import workflow_store
+
+    with monkeypatch.context() as setup:
+        setup.setattr(workflow_store, "native_resource_owner_alive", lambda token: None)
+        for request_id, owner in owners:
+            result = store.reserve_resource_claims(
+                request_id=request_id, owner_token=owner, claims=CLAIMS, category="native.command",
+            )
+            assert result["admitted"] is False
+            assert store.resource_request(request_id)["state"] == "pending"
+    assert store.release_resource_request("blocker", owner_token="test-owner")
+
+    original = psutil.Process
+
+    def dead(pid: int | None = None) -> psutil.Process:
+        if pid == 999998:
+            raise psutil.NoSuchProcess(pid)
+        return original(pid)
+
+    monkeypatch.setattr(psutil, "Process", dead)
+    store.recover_interrupted()
+    assert store.resource_request("valid")["state"] == "released"
+    assert store.resource_request("malformed")["state"] == "pending"
+    assert store.last_native_recovery == {"released": 1, "quarantined": 0}

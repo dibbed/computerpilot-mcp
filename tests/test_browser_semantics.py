@@ -1,5 +1,6 @@
 import asyncio
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -91,3 +92,31 @@ def test_navigation_increments_generation_and_clears_refs() -> None:
         assert exc_info.value.code == "browser_stale_ref"
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("limit", [0, 1, 2, 10])
+def test_query_nodes_preserves_casefold_order_and_total_count(limit: int) -> None:
+    nodes: list[dict[str, Any]] = [
+        {"ref": "n1", "role": "BUTTON", "name": "Straße", "label": None},
+        {"ref": "n2", "role": "button", "name": "STRASSE", "label": ""},
+        {"ref": "n3", "role": "button", "name": "سلام", "label": ""},
+        {"ref": "n4", "role": "button", "name": "straße"},
+        {"ref": "n5", "role": "link", "name": "Straße", "label": ""},
+    ]
+    expected = [nodes[0], nodes[1], nodes[3]]
+    result = query_nodes(nodes, role="button", name="strasse", label="", max_results=limit)
+    returned = expected[:max(1, limit)]
+    assert result == {
+        "matches": returned, "count": 3, "returned": len(returned),
+        "unique": False, "truncated": len(returned) < 3,
+    }
+    assert all(actual is original for actual, original in zip(result["matches"], returned, strict=True))
+    assert query_nodes(nodes, name="سلام")["matches"] == [nodes[2]]
+    assert query_nodes(nodes, role="missing") == {
+        "matches": [], "count": 0, "returned": 0, "unique": False, "truncated": False,
+    }
+
+
+def test_query_nodes_requires_filter_even_for_empty_input() -> None:
+    with pytest.raises(ValueError, match="At least one semantic query field"):
+        query_nodes([])

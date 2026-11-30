@@ -269,15 +269,15 @@ def test_native_owner_reuse_or_inspection_denial_preserves_the_fence(
     if unavailable == "denied":
         monkeypatch.setattr(psutil, "Process", denied)
     elif unavailable == "zombie":
-        from core import jobs
-
-        monkeypatch.setattr(jobs, "same_process", lambda *args: True)
-        monkeypatch.setattr(psutil, "Process", lambda *args: SimpleNamespace(status=lambda: psutil.STATUS_ZOMBIE))
+        monkeypatch.setattr(psutil, "Process", lambda *args: SimpleNamespace(
+            create_time=lambda: created, is_running=lambda: True, status=lambda: psutil.STATUS_ZOMBIE,
+        ))
     with pytest.raises(ToolError) as raised:
         validate_resource_capability(make_resource_capability("native", owner, store.path), (), store)
     assert raised.value.code == "resource_capability_invalid"
     store.recover_interrupted()
-    assert store.resource_request("native")["state"] == "quarantined"
+    # Access denial is not death evidence; retain the active fence unchanged.
+    assert store.resource_request("native")["state"] == ("active" if unavailable == "denied" else "quarantined")
     assert store.reserve_resource_claims(
         request_id="other", owner_token="other", category="test", claims=(claim,),
     )["admitted"] is False

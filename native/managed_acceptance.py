@@ -81,6 +81,25 @@ def verify(wheel: Path) -> None:
             "assert sys.path == before and not list(target.rglob('__pycache__'))\n"
             "print('PASS real managed wheel stage, lazy load, stale-wheel exclusion and kernel parity')\n"
         )], cwd=root, env=env, check=True, timeout=90)
+        # Fresh process: do not reuse the cached auto fallback from staging.
+        default_env = dict(env, MCP_NATIVE_MANAGED_SHA=payload.sha256)
+        subprocess.run([str(python), "-B", "-c", (
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            "from core.native_acceleration import native_backend_status, native_kernels\n"
+            "assert native_backend_status() == {'mode': 'auto', 'state': 'not_initialized', 'selected': None}\n"
+            "assert 'computerpilot_native' not in sys.modules\n"
+            "before = list(sys.path)\n"
+            "kernel = native_kernels()\n"
+            "assert kernel is not None and kernel.changed_bytes(b'abc', b'abXc') == 1\n"
+            "assert native_backend_status() == {'mode': 'auto', 'state': 'active', 'selected': 'rust'}\n"
+            "target = Path.cwd().resolve(strict=True) / '.venv' / 'managed-native' / os.environ['MCP_NATIVE_MANAGED_SHA']\n"
+            "loaded = Path(sys.modules['computerpilot_native'].__file__).resolve(strict=True)\n"
+            "expected = target / 'computerpilot_native' / '__init__.py'\n"
+            "assert loaded == expected, (str(loaded), str(expected))\n"
+            "assert sys.path == before and not list(target.rglob('__pycache__'))\n"
+            "print('PASS fresh managed runtime default selection')\n"
+        )], cwd=root, env=default_env, check=True, timeout=60)
 
 
 if __name__ == "__main__":

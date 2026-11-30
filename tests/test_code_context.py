@@ -620,3 +620,135 @@ def test_dense_call_graph_preserves_enclosing_owners(tmp_path: Path) -> None:
     assert len(edges) == 100
     for edge in edges:
         assert edge.source_definition == _enclosing_definition(index.files[0], edge.line)
+
+
+def test_call_graph_cache_reuses_exact_index_and_fresh_traversal_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import context
+
+    _write_project(tmp_path)
+    cache = context.ContextIndexCache()
+    index = cache.get(tmp_path, 5000)
+    before = cache.stats()["bytes"]
+    original = context._build_call_adjacency
+    expected_incoming, expected_outgoing, _ = original(index, time.monotonic() + 10)
+    calls = 0
+
+    def counted(index: ContextIndex, deadline: float) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(index, deadline)
+
+    monkeypatch.setattr(context, "_build_call_adjacency", counted)
+    first_in, first_out, budget = cache.call_adjacency(index, 5000, time.monotonic() + 10)
+    assert first_in == expected_incoming and first_out == expected_outgoing
+    assert budget.add_vertex()
+    second_in, second_out, fresh = cache.call_adjacency(cache.get(tmp_path, 5000), 5000, time.monotonic() + 10)
+    assert second_in == first_in and second_out == first_out
+    assert calls == 1 and fresh.vertices == 0 and not fresh.truncated
+    assert before < cache.stats()["bytes"] <= cache.stats()["max_bytes"]
+    (tmp_path / "consumer.py").write_text("def execute():\n    pass\n", encoding="utf-8")
+    updated = cache.get(tmp_path, 5000)
+    assert updated is not index
+    new_in, _, _ = cache.call_adjacency(updated, 5000, time.monotonic() + 10)
+    assert new_in != first_in and calls == 2
+    cache.clear()
+    assert cache.stats()["bytes"] == 0
+
+
+def test_call_graph_cache_never_retains_partial_or_over_budget_graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import context
+
+    _write_project(tmp_path)
+    cache = context.ContextIndexCache()
+    index = cache.get(tmp_path, 5000)
+    before = cache.stats()["bytes"]
+    original = context._build_call_adjacency
+    calls = 0
+
+    def counted(index: ContextIndex, deadline: float) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(index, deadline)
+
+    monkeypatch.setattr(context, "_build_call_adjacency", counted)
+    _, _, expired = cache.call_adjacency(index, 5000, time.monotonic() - 1)
+    assert expired.truncated and cache.stats()["bytes"] == before
+    cache.max_bytes = before
+    cache.call_adjacency(index, 5000, time.monotonic() + 10)
+    cache.call_adjacency(index, 5000, time.monotonic() + 10)
+    assert calls == 3 and cache.stats()["bytes"] == before
+
+
+def test_call_graph_cache_cannot_publish_after_invalidation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import context
+
+    _write_project(tmp_path)
+    cache = context.ContextIndexCache()
+    index = cache.get(tmp_path, 5000)
+    original = context._build_call_adjacency
+
+    def invalidating(index: ContextIndex, deadline: float) -> Any:
+        graph = original(index, deadline)
+        cache.invalidate(tmp_path)
+        return graph
+
+    monkeypatch.setattr(context, "_build_call_adjacency", invalidating)
+    cache.call_adjacency(index, 5000, time.monotonic() + 10)
+    assert cache.stats()["entries"] == cache.stats()["bytes"] == 0
+
+
+def test_context_reuses_one_verified_source_read_for_consecutive_definitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tools.project import context
+
+    for filename, first, second in (("a.py", 1, 2), ("b.py", 3, 4)):
+        (tmp_path / filename).write_bytes(
+            f"def alpha():\r\n    return {first}\r\n\r\ndef beta():\r\n    return {second}\r\n".encode()
+        )
+    index = context.build_context_index(tmp_path)
+    monkeypatch.setattr(context, "build_context_index", lambda *args: index)
+    original = context.read_source_snapshot
+    visited: list[str] = []
+
+    def counted(path: Path) -> Any:
+        visited.append(path.name)
+        return original(path)
+
+    monkeypatch.setattr(context, "read_source_snapshot", counted)
+    result = context.lookup_code_context(tmp_path, "", match="contains", max_depth=0)
+    assert visited == ["a.py", "b.py"]
+    assert [row["source"] for row in result["definitions"]] == [
+        "def alpha():\n    return 1\n", "def beta():\n    return 2\n",
+        "def alpha():\n    return 3\n", "def beta():\n    return 4\n",
+    ]
+    assert len({row["symbol_key"]["canonical_workspace"] for row in result["definitions"]}) == 1
+
+
+def test_context_reference_projection_is_bounded_by_global_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import context
+
+    (tmp_path / "a.py").write_text(
+        "def alpha():\n    pass\n" + "value = alpha\n" * 1_000, encoding="utf-8",
+    )
+    index = context.build_context_index(tmp_path)
+    monkeypatch.setattr(context, "build_context_index", lambda *args: index)
+    original = context._confidence
+    projections = 0
+
+    def observed(evidence: context.Evidence) -> context.Confidence:
+        nonlocal projections
+        projections += 1
+        return original(evidence)
+
+    monkeypatch.setattr(context, "_confidence", observed)
+    result = context.lookup_code_context(
+        tmp_path, "alpha", max_depth=1, max_relationships=2, offset=997,
+        include_callers=False, include_callees=False, include_tests=False,
+        include_imports=False, include_source=False,
+    )
+    assert result["total"] == 1_000 and result["count"] == 2
+    assert [row["line"] for row in result["references"]] == [1_000, 1_001]
+    assert result["relationships_truncated"] is True
+    assert result["confidence_summary"] == {"inferred": 2}
+    assert projections == 3  # One definition and only two projected references.

@@ -16,8 +16,10 @@ def isolate_native(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         if name == "computerpilot_native" or name.startswith("computerpilot_native."):
             monkeypatch.delitem(sys.modules, name)
     native_acceleration._load_native.cache_clear()
+    native_acceleration._observed_states.clear()
     yield
     native_acceleration._load_native.cache_clear()
+    native_acceleration._observed_states.clear()
     for name in tuple(sys.modules):
         if name == "computerpilot_native" or name.startswith("computerpilot_native."):
             sys.modules.pop(name, None)
@@ -69,9 +71,12 @@ def test_managed_load_is_lazy_and_does_not_modify_sys_path_or_write_bytecode(tmp
     monkeypatch.setenv("MCP_NATIVE_BACKEND", "python")
     assert native_acceleration.native_kernels() is None
     assert not calls
-    monkeypatch.setenv("MCP_NATIVE_BACKEND", "auto")
+    monkeypatch.delenv("MCP_NATIVE_BACKEND", raising=False)
+    assert native_acceleration.native_backend_status()["state"] == "not_initialized"
+    assert not calls
     before = list(sys.path)
     kernels = native_acceleration.native_kernels()
+    assert native_acceleration.native_backend_status()["selected"] == "rust"
     assert kernels is not None and kernels.changed_bytes(b"a", b"b") == 7
     assert native_acceleration.native_kernels() is kernels
     assert calls == ["a" * 64] and sys.path == before

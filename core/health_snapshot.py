@@ -17,6 +17,7 @@ from mcp.server import MCPServer
 from core.config import SETTINGS, Settings
 from core.extensions.manager import empty_extension_health
 from core.extensions.models import LIMITS
+from core.native_acceleration import native_backend_status
 from core.platform import available_domains, detect_capabilities
 from core.recovery import OPERATION_RECOVERY
 from core.resource_health import collect_resource_metrics
@@ -64,7 +65,7 @@ def bound_runtime_health(payload: dict[str, Any]) -> dict[str, Any]:
         "snapshot_schema_version", "runtime_generation", "collected_at", "collected_monotonic", "extensions",
         "workflow_total", "workflow_operation_total", "workflow_event_total", "workflow_db_bytes", "active_workflow_leases",
         "queued_workflows", "running_workflows", "uncertain_workflows", "unresolved_workflow_operations", "resource_pressure",
-        "resource_admission",
+        "resource_admission", "native_backend",
     }
     summary = {key: value for key, value in result.items() if key in keep}
     for key in ("operation_recovery", "workflow_health", "execution_router", "lsp"):
@@ -230,6 +231,7 @@ async def collect_server_health(
         "lsp": lsp_snapshot,
         "operation_recovery": operation_recovery,
         "extensions": extensions,
+        "native_backend": native_backend_status(),
         "snapshot_schema_version": 1,
         "runtime_generation": os.environ.get("MCP_RUNTIME_GENERATION_ID", ""),
         "collected_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),

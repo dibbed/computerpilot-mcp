@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import threading
 import time
@@ -169,22 +170,33 @@ def current_resource_capability() -> str | None:
 
 
 def native_resource_owner_alive(owner_token: str) -> bool | None:
-    """Unknown/dead native identities deny new work; other owner protocols have their own fences."""
+    """True for verified live owners, False for proven death, None for unknown/non-native.
+
+    Admission requires True for native tokens; recovery requires False. Inaccessible
+    process metadata and malformed identities must never be treated as death proof.
+    """
 
     if not owner_token.startswith("native-owner-"):
         return None
     parts = owner_token.split("-")
     if len(parts) != 5:
-        return False
+        return None
     try:
         pid, created = int(parts[2]), float(parts[3])
+        if pid <= 0 or not math.isfinite(created) or created <= 0 or not parts[4]:
+            return None
         if pid == os.getpid():
             return abs(psutil.Process().create_time() - created) < 0.01
-        from core.jobs import same_process
-
-        return same_process(pid, created) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
-    except (ValueError, psutil.Error, OSError):
+        process = psutil.Process(pid)
+        return (
+            abs(process.create_time() - created) < 0.01
+            and process.is_running()
+            and process.status() != psutil.STATUS_ZOMBIE
+        )
+    except psutil.NoSuchProcess:
         return False
+    except (ValueError, psutil.Error, OSError):
+        return None
 
 
 @contextmanager
