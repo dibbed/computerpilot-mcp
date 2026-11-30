@@ -25,6 +25,12 @@ on:
       - '.github/workflows/native-backend-acceptance.yml'
   workflow_dispatch:
 
+# Cancel superseded first-attempt PR validation, not independent main pushes,
+# manual acceptance, or explicitly requested reruns of historical commits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
+
 permissions:
   contents: read
 
