@@ -12,7 +12,7 @@ Read the [agent and contributor contract](AGENTS.md), [native tool authoring gui
 
 - Python 3.10 or newer.
 - Git.
-- Windows, Linux, or macOS.
+- Windows or Linux. macOS is unsupported experimental source compatibility.
 - `sh` on Linux/macOS.
 - PowerShell is required only for Windows launcher/bootstrap paths and PowerShell-specific functionality.
 - Playwright is optional unless you are changing browser behavior.
@@ -109,7 +109,7 @@ python -m scripts.doctor --mode local-http --browser
 
 ## Platform rules
 
-Portable domains must continue to import and register on supported Windows, Linux, and macOS hosts.
+Portable domains must continue to import and register on supported Windows and Linux hosts; retain existing macOS compatibility paths where practical.
 
 Platform-specific behavior must remain capability-gated:
 
@@ -174,7 +174,7 @@ Use the repository pull request template and keep the scope reviewable.
 
 ## Release preparation
 
-See [release process](docs/release-process.md). Version bumps must agree in `pyproject.toml` and `core/config.py`; include migration/rollback notes and exact-SHA validation. Preserve historical evidence. The guarded workflow creates tags/releases after the ten release-main checks; never replace it with an ad-hoc tag or release command.
+See [release process](docs/release-process.md). Version bumps must agree in `pyproject.toml` and `core/config.py`; include migration/rollback notes and exact-SHA validation. Preserve historical evidence. The guarded workflow creates tags/releases after all applicable same-SHA release-main checks; never replace it with an ad-hoc tag or release command.
 
 ## Documentation
 

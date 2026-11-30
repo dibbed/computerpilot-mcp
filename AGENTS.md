@@ -8,7 +8,7 @@ The published stable boundary is v0.9.0 (Coding Intelligence and Bounded Paralle
 
 The v0.9.0 release collects the intervening merged changes; its [release notes](docs/V0.9.0-RELEASE-NOTES.md) and [validation](docs/V0.9.0-VALIDATION.md) own the scope and exact-SHA evidence. The immutable tag targets `21b659939430edf93af4a8d71b38190766cf3971` after all ten PR and release-main checks passed and guarded publication completed. Historical v0.8 handoff evidence below remains intact; broader coding-roadmap gates are not silently closed by this release.
 
-Portable Core must import and operate on Windows, Linux, and macOS. Windows desktop/UIA stays capability-gated. External stdio support must preserve both existing inbound stdio and streamable-http transports.
+Portable Core must import and operate on supported Windows and Linux hosts. macOS is experimental source compatibility only; preserve its existing capability-gated adapters without claiming ongoing validation or official packages. Windows desktop/UIA stays capability-gated. External stdio support must preserve both existing inbound stdio and streamable-http transports.
 
 ## Sources of truth
 
@@ -62,7 +62,7 @@ Sanitize before every log/audit/health/panel/error/artifact boundary. Do not pas
 - Workflow/recovery: persistence/migration, restart, uncertainty/no-replay, concurrency/CAS, and full relevant suite.
 - Extensions: deterministic local fake MCP, real subprocess/session, schema/namespace/profile/direct-call guards, bounded wire/output, env redaction, crash/timeout/cleanup, zero-extension regression.
 - Security-sensitive: denied paths must prove no dispatch; secret canaries across all sinks; fail-closed storage/ownership; meaningful independent review.
-- Release: full pytest, Ruff, mypy, compileall, startup/catalog, health smoke, Full Doctor, platform validation, deterministic five-target packaging, independent checksums/manifests, and all hosted same-SHA gates.
+- Release: full pytest, Ruff, mypy, compileall, startup/catalog, health smoke, Full Doctor, platform validation, deterministic three-target packaging (Windows amd64, Linux amd64/arm64), independent checksums/manifests, and all hosted same-SHA gates.
 
 Use existing test patterns (asyncio.run and installed SDK/AnyIO). Core CI must not depend on public third-party MCP servers. Tests isolate configuration, local state, credentials, and processes. Never claim an unexecuted or skipped check passed.
 

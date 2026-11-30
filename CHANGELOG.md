@@ -6,6 +6,9 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+### Platform support
+- 2026-11-30: Limit official CI, native acceptance and future release packaging to Windows amd64 and Linux amd64/arm64. Retain macOS adapters and legacy wheel validation as unsupported experimental source compatibility. Published release history is unchanged.
+
 ### Fixed
 - 2026-11-16: Harden cross-language class/ID evidence against false JS regex references, dynamic classList arguments, HTML template bindings and JSX spreads. Add source-located executable inline HTML script evidence, Windows junction exclusion, bounded JS call scanning and linear CSS rule scanning. Verify pathological inputs and real multi-language provider behavior with adversarial regressions.
 - 2026-11-16: Add bounded static cross-language class/ID references for HTML/CSS/JavaScript/TypeScript and JSX/TSX, with explicit incompleteness for dynamic selectors. Enable reviewed pinned HTML/CSS LSP providers (including CSS-family suffix routing), recover real Push Diagnostics from servers that reject their advertised pull method, and increase the LSP memory ceiling to 768 MiB per session and 3 GiB aggregate while retaining cleanup and resource protections.

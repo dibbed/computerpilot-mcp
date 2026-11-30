@@ -17,17 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
+from scripts.native_wheel_artifact import RELEASE_TARGETS as SUPPORTED_TARGETS
 from scripts.native_wheel_artifact import WORKFLOW_PATH, VerifiedReleaseWheel, validate_wheel_payload, verify_wheel_licenses
 from scripts.native_wheel_fetch import GitHubArtifactAPI, collect_release_wheels
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-SUPPORTED_TARGETS = (
-    "windows-amd64",
-    "linux-amd64",
-    "linux-arm64",
-    "macos-amd64",
-    "macos-arm64",
-)
 _FORBIDDEN_UPSTREAM_ROOT_FILES = frozenset({
     "cloudflared",
     "cloudflared.exe",

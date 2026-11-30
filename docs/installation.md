@@ -5,7 +5,7 @@ ComputerPilot MCP can be run from a Git checkout or a published release archive.
 ## Requirements
 
 - Python 3.10 or newer.
-- Windows, Linux, or macOS.
+- Windows or Linux. macOS source execution is experimental and unsupported; no new official macOS packages are produced.
 - Git when using a source checkout.
 - `sh` on Linux/macOS.
 - Internet access on the first Secure Tunnel startup unless a verified managed runtime cache already exists.
@@ -90,13 +90,11 @@ The launcher resolves a verified upstream runtime into `.agent_state/tunnel-runt
 
 For 0.9.0, read the [upgrade and rollback procedure](V0.9.0-RELEASE-NOTES.md#upgrade-and-rollback) before reusing 0.8.0 state. Workflow/job schemas migrate from 6/3 to 11/4. Drain owners, make consistent SQLite backups and upgrade sharing processes together. An older binary needs matching pre-upgrade state; disabling features does not reverse migrations.
 
-Published releases provide:
+Future official releases provide (existing versioned releases, including 0.9.0, retain their original assets):
 
 - Windows amd64 ZIP
 - Linux amd64 tar.gz
 - Linux arm64 tar.gz
-- macOS amd64 tar.gz
-- macOS arm64 tar.gz
 - `SHA256SUMS.txt`
 
 Download them from the [GitHub Releases](https://github.com/dibbed/computerpilot-mcp/releases) page and verify the checksum manifest before use.
