@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -243,5 +246,185 @@ def test_supervisor_marks_failed_terminal_delivery_uncertain_without_restart(
         assert result["continuation"]["state"] == "TRANSPORT_RESPONSE_UNCERTAIN"
         assert result["restart_recommended"] is False
         assert result["restart_confirmed"] is False
+    finally:
+        _close(supervisor)
+
+
+def test_sustained_outage_requires_confirmations_and_success_resets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = Supervisor([], readiness_url="http://127.0.0.1:8080/readyz", state_dir=tmp_path)
+    tunnel = _payload(poll_age=0)
+    components = tunnel["components"]
+    assert isinstance(components, dict)
+    control = components["control-plane"]
+    details = control["details"]
+    details.update(last_success=time.time() - 240, consecutive_failures=4)
+    control.update(status="degraded", state="backoff")
+    monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+    try:
+        assert supervisor.transport_snapshot(True)["restart_confirmed"] is False
+        assert supervisor.transport_snapshot(True)["restart_confirmed"] is False
+        result = supervisor.transport_snapshot(True)
+        assert result["diagnosis"] == "POLL_OUTAGE"
+        assert result["restart_confirmed"] is True
+        history = (tmp_path / "transport-health.jsonl").read_text(encoding="utf-8")
+        assert any(json.loads(line)["restart_confirmed"] for line in history.splitlines())
+        details.update(last_success=time.time(), consecutive_failures=0)
+        control.update(status="ok", state="idle")
+        result = supervisor.transport_snapshot(True)
+        assert result["diagnosis"] == "HEALTHY"
+        assert result["stall_observations"] == 0
+        assert result["restart_confirmed"] is False
+    finally:
+        _close(supervisor)
+
+
+def test_initial_failure_timer_is_monotonic_and_scoped_to_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = Supervisor([], readiness_url="http://127.0.0.1:8080/readyz", state_dir=tmp_path)
+    tunnel = _payload(poll_age=0)
+    components = tunnel["components"]
+    runtime = tunnel["runtime"]
+    assert isinstance(components, dict) and isinstance(runtime, dict)
+    runtime["uptime_seconds"] = 7200
+    control = components["control-plane"]
+    details = control["details"]
+    details.pop("last_success")
+    details["consecutive_failures"] = 4
+    control.update(status="degraded", state="backoff")
+    clock = [100.0]
+    monkeypatch.setattr("scripts.supervisor.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+    try:
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is False
+        clock[0] += 200
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is True
+        # A different runtime cannot inherit the previous failure duration.
+        runtime["instance_id"] = "runtime-new"
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is False
+        clock[0] += 200
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is True
+        # Missing evidence resets the timer; recovery must be reconfirmed.
+        monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: None)
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is False
+        monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+        assert supervisor.transport_snapshot(True)["restart_recommended"] is False
+    finally:
+        _close(supervisor)
+
+
+def test_supervisor_restarts_sustained_poll_outage_with_healthy_local_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise real supervisor, child heartbeat and HTTP readiness boundaries."""
+    monkeypatch.setattr("scripts.supervisor.restart_delay", lambda failures: 0)
+    monkeypatch.setattr("scripts.supervisor.audit_action", lambda *args, **kwargs: None)
+    counter = tmp_path / "attempts"
+    outage = threading.Event()
+    code = f"""
+import os
+import time
+from pathlib import Path
+
+p = Path({str(counter)!r})
+n = int(p.read_text()) + 1 if p.exists() else 1
+p.write_text(str(n))
+heartbeat = Path(os.environ["MCP_HEARTBEAT_FILE"])
+while True:
+    heartbeat.write_text(str(os.getpid()))
+    time.sleep(0.05)
+"""
+
+    class HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b"ready"
+            if self.path.startswith("/health"):
+                tunnel = _payload(poll_age=0)
+                components = tunnel["components"]
+                assert isinstance(components, dict)
+                if outage.is_set() and counter.is_file() and counter.read_text() == "1":
+                    control = components["control-plane"]
+                    control.update(status="degraded", state="backoff")
+                    control["details"].update(last_success=time.time() - 240, consecutive_failures=4)
+                body = json.dumps(tunnel).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), HealthHandler)
+    http_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    supervisor = Supervisor(
+        [sys.executable, "-c", code],
+        readiness_url=f"http://127.0.0.1:{httpd.server_port}/readyz",
+        state_dir=tmp_path, grace=2.0, interval=0.05,
+    )
+    thread = threading.Thread(target=supervisor.run)
+    http_thread.start()
+    thread.start()
+    try:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            snapshot = supervisor.state_snapshot()
+            if snapshot["state"] == "running" and snapshot["restart_count"] == 0:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(supervisor.state_snapshot())
+        assert snapshot["mcp_healthy"] is True
+        assert snapshot["tunnel_healthy"] is True
+        outage.set()
+
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            snapshot = supervisor.state_snapshot()
+            if snapshot["state"] == "running" and snapshot["restart_count"] == 1:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(supervisor.state_snapshot())
+        assert counter.read_text() == "2"
+        assert snapshot["last_exit_reason"] == "watchdog_poll_outage"
+        assert snapshot["mcp_healthy"] is True
+        assert snapshot["tunnel_healthy"] is True
+        history = (tmp_path / "transport-health.jsonl").read_text(encoding="utf-8")
+        assert any(
+            item["diagnosis"] == "POLL_OUTAGE" and item["restart_confirmed"] and item["ready"]
+            for item in (json.loads(line) for line in history.splitlines())
+        )
+    finally:
+        supervisor.stop.set()
+        thread.join(timeout=10)
+        httpd.shutdown()
+        httpd.server_close()
+        http_thread.join(timeout=5)
+        _close(supervisor)
+    assert not thread.is_alive()
+
+
+def test_repeated_control_plane_rejection_is_visible_without_watchdog_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = Supervisor([], readiness_url="http://127.0.0.1:8080/readyz", state_dir=tmp_path)
+    tunnel = _payload(poll_age=0)
+    components = tunnel["components"]
+    assert isinstance(components, dict)
+    control = components["control-plane"]
+    control.update(status="degraded", state="backoff")
+    control["details"].update(last_success=time.time() - 2520, consecutive_failures=253, http_status=403)
+    response = components["response-delivery"]
+    response.update(status="degraded", state="failed")
+    response["details"].update(http_status=403, disposition="failed")
+    monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+    try:
+        for _ in range(6):
+            result = supervisor.transport_snapshot(True)
+            assert result["diagnosis"] == "CONTROL_PLANE_REJECTED"
+            assert result["restart_recommended"] is False
+            assert result["restart_confirmed"] is False
+            assert result["stall_observations"] == 0
+        assert supervisor.state_snapshot()["transport_diagnosis"] == "CONTROL_PLANE_REJECTED"
     finally:
         _close(supervisor)

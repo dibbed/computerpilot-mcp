@@ -38,7 +38,7 @@ from core.jobs import JobStore
 from core.lifecycle import lifecycle_control_request
 from core.singleflight import SingleFlight
 from core.stall_diagnostics import classify_continuation_state
-from core.transport_health import classify_transport_health
+from core.transport_health import classify_transport_health, initial_poll_failure_instance
 from core.workflow_store import workflow_store
 from scripts.panel_data import (
     build_identity,
@@ -234,6 +234,8 @@ class Supervisor:
         self.current_tool_activity_path: Path | None = None
         self.current_runtime_health_path: Path | None = None
         self._transport_stall_observations = 0
+        self._initial_poll_failure: tuple[str, float] | None = None
+        self._last_transport_restart_confirmed: bool | None = None
         self._last_transport_history_at = 0.0
         self._last_transport_diagnosis: str | None = None
 
@@ -505,7 +507,12 @@ class Supervisor:
             now - self._last_transport_history_at
             >= SETTINGS.transport_history_interval_sec
         )
-        if diagnosis == self._last_transport_diagnosis and not interval_elapsed:
+        confirmed = summary.get("restart_confirmed") is True
+        if (
+            diagnosis == self._last_transport_diagnosis
+            and confirmed == self._last_transport_restart_confirmed
+            and not interval_elapsed
+        ):
             return
         record = {
             "time": now,
@@ -530,6 +537,7 @@ class Supervisor:
         )
         self._last_transport_history_at = now
         self._last_transport_diagnosis = diagnosis
+        self._last_transport_restart_confirmed = confirmed
 
     def transport_snapshot(self, ready: bool | None) -> dict[str, Any]:
         activity = self._read_bounded_json(
@@ -539,6 +547,19 @@ class Supervisor:
             self._fetch_tunnel_health() if self.health_details_url is not None else None
         )
         now = time.time()
+        initial_instance = initial_poll_failure_instance(detailed) if ready is True else None
+        initial_failure_age = None
+        if initial_instance is None:
+            self._initial_poll_failure = None
+        else:
+            monotonic_now = time.monotonic()
+            previous = self._initial_poll_failure
+            if previous is None or previous[0] != initial_instance:
+                self._initial_poll_failure = (initial_instance, monotonic_now)
+                self._transport_stall_observations = 0
+                initial_failure_age = 0.0
+            else:
+                initial_failure_age = max(0.0, monotonic_now - previous[1])
         summary = classify_transport_health(
             detailed,
             tool_activity=activity,
@@ -546,6 +567,8 @@ class Supervisor:
             tunnel_mode=self.health_details_url is not None,
             now=now,
             poll_stall_grace_sec=SETTINGS.tunnel_poll_stall_grace_sec,
+            poll_outage_sec=SETTINGS.tunnel_poll_outage_sec,
+            initial_failure_age_sec=initial_failure_age,
             upstream_idle_sec=SETTINGS.transport_upstream_idle_sec,
             mcp_tool_stall_sec=SETTINGS.mcp_tool_stall_sec,
         )
@@ -556,7 +579,7 @@ class Supervisor:
             now=now,
             idle_threshold_sec=SETTINGS.transport_upstream_idle_sec,
         )
-        if summary["diagnosis"] == "POLL_STALLED" and summary["restart_recommended"]:
+        if summary["diagnosis"] in {"POLL_STALLED", "POLL_OUTAGE"} and summary["restart_recommended"]:
             self._transport_stall_observations += 1
         else:
             self._transport_stall_observations = 0
@@ -954,6 +977,8 @@ class Supervisor:
                 )
                 self.event(f"Runtime starting restart_count={attempts}")
                 self._transport_stall_observations = 0
+                self._initial_poll_failure = None
+                self._last_transport_restart_confirmed = None
                 self._last_transport_history_at = 0.0
                 self._last_transport_diagnosis = None
                 started = time.monotonic()
@@ -1042,7 +1067,11 @@ class Supervisor:
                                 if missed >= 3:
                                     state = self.state_snapshot()
                                     if bool(state.get("transport_restart_confirmed")):
-                                        reason = "watchdog_poll_stalled"
+                                        reason = (
+                                            "watchdog_poll_outage"
+                                            if state.get("transport_diagnosis") == "POLL_OUTAGE"
+                                            else "watchdog_poll_stalled"
+                                        )
                                         self.set_state(
                                             last_transport_recovery_at=time.time()
                                         )
@@ -1051,7 +1080,7 @@ class Supervisor:
                                                 {
                                                     "level": "WARN",
                                                     "component": "transport",
-                                                    "msg": "confirmed control-plane poll stall; restarting runtime",
+                                                    "msg": "confirmed control-plane polling failure; restarting runtime",
                                                 }
                                             )
                                         )

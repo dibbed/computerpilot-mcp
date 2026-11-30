@@ -95,12 +95,13 @@ DAG execution remains off by default; planning, persistence, inspection and dry 
 | --- | --- | --- |
 | `MCP_TRANSPORT_UPSTREAM_IDLE_SEC` | classify a healthy but command-idle upstream period | `300` seconds |
 | `MCP_TUNNEL_POLL_STALL_GRACE_SEC` | grace beyond the runtime-reported poll deadline | `15` seconds |
+| `MCP_TUNNEL_POLL_OUTAGE_SEC` | minimum time without a successful control-plane poll before sustained-outage recovery eligibility (also at least twice the derived poll deadline plus grace) | `180` seconds |
 | `MCP_TUNNEL_POLL_STALL_CONFIRMATIONS` | consecutive confirmed stall observations before recovery eligibility | `3` |
 | `MCP_TUNNEL_POLL_WATCHDOG` | allow conservative restart after confirmed poll stall | enabled |
 | `MCP_TOOL_STALL_SEC` | diagnostic threshold for a long-running local MCP tool | `3600` seconds |
 | `MCP_TRANSPORT_HISTORY_INTERVAL_SEC` | minimum persisted transport-history interval | `60` seconds |
 
-These controls distinguish healthy upstream idleness from a confirmed control-plane poll stall. Upstream idle alone never triggers automatic restart.
+These controls distinguish healthy upstream idleness, a stuck individual poll and a sustained loss of successful polls. Successful empty polls count as connectivity evidence. If there has never been a successful poll, the supervisor measures continuous observed failures for the same runtime on a monotonic clock, rather than treating startup uptime as outage duration. The sustained-outage watchdog requires repeated failures, an explicitly stopped poller or a poller stuck between successful polls, explicit idle queue/dispatcher/delivery evidence, and consecutive observations. Client HTTP errors (except 408), long retry windows, incomplete health evidence and uncertain response delivery do not authorize sustained-outage recovery. Explicit poll HTTP rejections are classified as `CONTROL_PLANE_REJECTED` (or `CONTROL_PLANE_THROTTLED` for 429), even when a prior response failed. The local panel shows the status and retry window; the upstream error code, such as an access-policy rejection, must be checked in the existing local logs, because the health schema reports only the HTTP category and status. Do not use restarts to circumvent upstream restrictions. Upstream idle alone never triggers automatic restart. Recovery uses the existing bounded drain and never replays a tool call. The panel distinguishes incomplete transport evidence from healthy local readiness and shows sustained outages separately from single-poll stalls. A locally successful poll does not prove remote client registration; consult transport history and the control plane for that case.
 
 ## Search and project caches
 

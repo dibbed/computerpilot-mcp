@@ -251,3 +251,12 @@ def test_latest_job_observation_invalid_schema_fails_closed(tmp_path: Path) -> N
     path = tmp_path / "jobs.sqlite3"
     path.write_text("not a sqlite database", encoding="utf-8")
     assert panel_data.latest_job_observation(path) is None
+
+
+def test_transport_history_keeps_outages_separate_from_single_poll_stalls(tmp_path: Path) -> None:
+    path = tmp_path / "transport-health.jsonl"
+    path.write_text(json.dumps({"diagnosis": "POLL_OUTAGE", "restart_confirmed": True}) + "\n", encoding="utf-8")
+    result = summarize_transport_history(path)
+    assert result["poll_stall_count"] == 0
+    assert result["poll_outage_count"] == 1
+    assert result["watchdog_recovery_count"] == 1

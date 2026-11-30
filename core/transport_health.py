@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,22 +16,21 @@ def _mapping(value: Any) -> dict[str, Any]:
 def _number(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
     try:
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
+        number = float(value) if value is not None else None
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if number is not None and math.isfinite(number) else None
 
 
 def _integer(value: Any) -> int | None:
     number = _number(value)
-    return int(number) if number is not None else None
+    return int(number) if number is not None and number.is_integer() else None
 
 
 def _epoch(value: Any) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
+        return _number(value)
     if not isinstance(value, str) or not value:
         return None
     text = value.strip()
@@ -38,11 +38,11 @@ def _epoch(value: Any) -> float | None:
         text = text[:-1] + "+00:00"
     try:
         parsed = datetime.fromisoformat(text)
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.timestamp()
 
 
 def _component(payload: dict[str, Any], name: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -56,6 +56,26 @@ def _age(now: float, value: Any) -> float | None:
     return max(now - timestamp, 0.0) if timestamp is not None else None
 
 
+def initial_poll_failure_instance(payload: dict[str, Any] | None) -> str | None:
+    """Identify a runtime with observed failures but no successful poll yet."""
+    if payload is None:
+        return None
+    runtime = _mapping(payload.get("runtime"))
+    instance = runtime.get("instance_id")
+    control, details = _component(payload, "control-plane")
+    state = str(control.get("state") or "")
+    failures = _integer(details.get("consecutive_failures")) or 0
+    if (
+        isinstance(instance, str) and instance
+        and runtime.get("lifecycle") == "running"
+        and details.get("last_success") is None
+        and _epoch(details.get("last_attempt")) is not None
+        and (state == "stopped" or (state in {"polling", "backoff"} and failures >= 2))
+    ):
+        return instance
+    return None
+
+
 def classify_transport_health(
     payload: dict[str, Any] | None,
     *,
@@ -66,12 +86,14 @@ def classify_transport_health(
     poll_stall_grace_sec: float,
     upstream_idle_sec: float,
     mcp_tool_stall_sec: float,
+    poll_outage_sec: float = 180,
+    initial_failure_age_sec: float | None = None,
 ) -> dict[str, Any]:
     """Return a compact diagnosis without inventing transport state.
 
-    Only a confirmed stale control-plane poll is marked restart-recommended.
-    Queue pressure, dispatcher issues, response delivery failures, and upstream
-    idleness remain distinct so a local watchdog cannot hide the real fault.
+    Distinguish a stuck individual poll from sustained loss of successful polls.
+    Queue pressure, active calls, uncertain delivery and upstream retry limits
+    must not turn a connectivity diagnosis into an unsafe recovery request.
     """
 
     activity = _mapping(tool_activity)
@@ -125,15 +147,24 @@ def classify_transport_health(
     dispatcher_status = str(dispatcher.get("status") or "")
     dispatcher_state = str(dispatcher.get("state") or "")
     accepting = dispatcher_details.get("accepting")
+    # In the upstream contract, degraded can mean the previous operation
+    # failed, even when the dispatcher is accepting and has no active work.
+    dispatcher_historical_failure = (
+        dispatcher_status == "degraded" and dispatcher_state == "accepting"
+        and accepting is True and _number(dispatcher_details.get("active")) == 0
+    )
     dispatcher_bad = (
-        dispatcher_status not in {"", "ok"}
+        (dispatcher_status not in {"", "ok"} and not dispatcher_historical_failure)
         or dispatcher_state not in {"", "accepting"}
         or accepting is False
     )
 
     response_status = str(response.get("status") or "")
     response_state = str(response.get("state") or "")
-    response_bad = response_status not in {"", "ok"} or response_state in {
+    # v0.0.21 reports unknown/not_observed before the first response. This
+    # is normal, not a delivery failure that should mask control-plane evidence.
+    response_unobserved = response_status == "unknown" and response_state == "not_observed"
+    response_bad = (response_status not in {"", "ok"} and not response_unobserved) or response_state in {
         "failed",
         "stalled",
         "rejected",
@@ -146,7 +177,40 @@ def classify_transport_health(
     control_backoff = (
         consecutive_failures > 0
         or control_status not in {"", "ok"}
-        or control_state not in {"", "polling"}
+        or control_state not in {"", "polling", "idle"}
+    )
+    success_age = _age(now, control_details.get("last_success"))
+    retry_at = _epoch(control_details.get("next_retry"))
+    last_error_at = _epoch(control_details.get("last_error"))
+    http_status = _integer(control_details.get("http_status"))
+    # A new attempt resets current_poll_age_seconds; backoff and stopped report
+    # zero. Use the last successful poll (including empty polls) independently.
+    outage_threshold = max(poll_outage_sec, 2 * poll_stall_threshold)
+    # Process uptime is not failure duration: startup gates may delay the
+    # first poll. With no prior success, use continuous supervisor observations
+    # of the same failing runtime, measured on the monotonic clock.
+    initial_age = _number(initial_failure_age_sec)
+    outage_age = (
+        max(0.0, initial_age)
+        if initial_age is not None and initial_poll_failure_instance(payload) is not None
+        else success_age
+    )
+    outage_observed = (
+        outage_age is not None
+        and outage_age >= outage_threshold
+        and (consecutive_failures >= 2 or control_state == "stopped"
+             or (control_state == "idle" and success_age is not None))
+        and control_state in {"polling", "backoff", "idle", "stopped"}
+    )
+    # Explicit client errors and long server-directed retry windows cannot be
+    # repaired by restarting a local process. Honor them rather than looping.
+    client_rejection = http_status is not None and 400 <= http_status < 500 and http_status != 408
+    retry_blocked = (
+        client_rejection
+        or (
+            retry_at is not None and retry_at > now
+            and (last_error_at is None or retry_at - last_error_at > 10.0)
+        )
     )
 
     active_calls = _integer(activity.get("active_calls")) or 0
@@ -159,6 +223,18 @@ def classify_transport_health(
     upstream_idle_age = min(idle_candidates) if idle_candidates else None
     dispatcher_active = _integer(dispatcher_details.get("active")) or 0
     response_in_progress = _integer(response_details.get("in_progress")) or 0
+    idle_for_recovery = (
+        queue_status == "ok" and queue_state == "available"
+        and _number(queue_details.get("depth")) == 0
+        and (dispatcher_status == "ok" or dispatcher_historical_failure)
+        and dispatcher_state == "accepting" and accepting is True
+        and _number(dispatcher_details.get("active")) == 0
+        and ((response_status == "ok" and response_state == "accepted") or response_unobserved)
+        and _number(response_details.get("in_progress")) == 0
+        and (not activity or _number(activity.get("active_calls")) == 0)
+        and runtime.get("lifecycle") == "running"
+        and isinstance(runtime.get("instance_id"), str) and bool(runtime["instance_id"])
+    )
     upstream_idle = (
         upstream_idle_age is not None
         and upstream_idle_age >= upstream_idle_sec
@@ -177,6 +253,20 @@ def classify_transport_health(
         diagnosis = "TUNNEL_UNAVAILABLE"
         severity = "bad"
         reason = "The Secure Tunnel readiness endpoint is not healthy."
+    elif client_rejection and consecutive_failures > 0:
+        # The poller's last observed HTTP failure is stronger connectivity
+        # evidence than historical dispatcher/delivery status. Preserve that
+        # evidence below, but do not restart to overcome upstream rejection.
+        diagnosis = "CONTROL_PLANE_THROTTLED" if http_status == 429 else "CONTROL_PLANE_REJECTED"
+        severity = "warn" if http_status == 429 else "bad"
+        reason = (
+            f"The control plane rejected polling (HTTP {http_status}). "
+            "Automatic restart is not a remedy; respect the upstream retry and access policy."
+        )
+    elif not all((control_state, control_status, control_details, queue_status, dispatcher_status, response_status)):
+        diagnosis = "UNKNOWN"
+        severity = "warn"
+        reason = "Detailed Secure Tunnel component evidence is incomplete; connectivity is unverified."
     elif queue_pressured:
         diagnosis = "QUEUE_BACKPRESSURE"
         severity = "warn"
@@ -197,6 +287,18 @@ def classify_transport_health(
             f"{poll_stall_threshold:.1f}s stall threshold."
         )
         restart_recommended = True
+    elif outage_observed and outage_age is not None:
+        diagnosis = "POLL_OUTAGE"
+        severity = "bad"
+        reason = (
+            f"No successful control-plane poll for {outage_age:.1f}s "
+            f"(threshold {outage_threshold:.1f}s; state {control_state})."
+        )
+        restart_recommended = idle_for_recovery and not retry_blocked
+        if retry_blocked:
+            reason += " Respecting control-plane HTTP error or retry window."
+        elif not idle_for_recovery:
+            reason += " Waiting for explicit idle transport evidence."
     elif control_backoff:
         diagnosis = "CONTROL_PLANE_BACKOFF"
         severity = "warn"
@@ -234,6 +336,12 @@ def classify_transport_health(
             "effective_wait_seconds": effective_wait,
             "deadline_seconds": deadline,
             "stall_threshold_seconds": poll_stall_threshold,
+            "last_success_age_seconds": success_age,
+            "outage_age_seconds": outage_age,
+            "outage_threshold_seconds": outage_threshold,
+            "next_retry": control_details.get("next_retry"),
+            "http_status": http_status,
+            "failure_category": control_details.get("failure_category"),
         },
         "queue": {
             "status": queue_status or None,

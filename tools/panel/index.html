@@ -526,6 +526,7 @@ pre{max-height:360px;margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:a
 <div class="meta-grid" style="margin-bottom:10px">
 <div class="meta"><span>Incidents</span><strong id="transportIncidents" class="mono">0</strong></div>
 <div class="meta"><span>Poll Stalls</span><strong id="transportStalls" class="mono">0</strong></div>
+<div class="meta"><span>Poll Outages</span><strong id="transportOutages" class="mono">0</strong></div>
 <div class="meta"><span>Watchdog Recoveries</span><strong id="transportRecoveries" class="mono">0</strong></div>
 <div class="meta"><span>Response Deadline Drops</span><strong id="transportDrops" class="mono">0</strong></div>
 <div class="meta"><span>Longest Poll Age</span><strong id="transportLongestPoll">—</strong></div>
@@ -611,7 +612,10 @@ const transportMeaning={
   HEALTHY:'Polling and response delivery are operating normally.',
   UPSTREAM_IDLE:'The control plane is healthy and currently has no command to deliver.',
   POLL_STALLED:'Control-plane polling exceeded its expected deadline.',
+  POLL_OUTAGE:'No successful control-plane poll has been observed within the recovery window.',
   CONTROL_PLANE_BACKOFF:'The tunnel is backing off after a control-plane failure.',
+  CONTROL_PLANE_REJECTED:'The control plane rejected polling. Check its HTTP status and the server error code in the local logs; restart does not resolve an access-policy rejection.',
+  CONTROL_PLANE_THROTTLED:'The control plane is rate-limiting polling. Respect the server retry window.',
   QUEUE_BACKPRESSURE:'Local command intake is constrained by queue pressure.',
   DISPATCH_STALLED:'A queued command is not progressing through dispatch.',
   RESPONSE_DELIVERY_STALLED:'A completed command response is not being delivered upstream.',
@@ -645,13 +649,14 @@ function renderSummary(data){
   lastSummary=data;
   const s=String(data.state||'unknown'),st=tone(s),th=data.transport_health||{},diag=String(th.diagnosis||data.transport_diagnosis||'UNKNOWN');
   const mcpTone=data.mcp_healthy===true?'ok':data.mcp_healthy===false?'bad':'warn';
-  const tunnelTone=data.tunnel_healthy===false?'bad':data.tunnel_healthy===true?'ok':'';
+  const tunnelVerified=['HEALTHY','UPSTREAM_IDLE'].includes(diag);
+  const tunnelTone=data.tunnel_healthy===false||th.severity==='bad'?'bad':data.tunnel_healthy===true?(tunnelVerified?'ok':'warn'):'';
   const pressure=String(data.resource_pressure||'unknown'),pressureTone=tone(pressure);
   const jobProblems=Number(data.jobs?.problem_count||0),jobActive=Number(data.jobs?.active_count||0);
 
   $('state').textContent=labels[s]||s;$('stateSub').textContent='PID '+safe(data.pid)+' · generation '+fmtNum(data.runtime_generation);$('state').className='card-value '+st;setSignalTone('runtimeSignal',st);
   $('mcp').textContent=data.mcp_healthy===true?'Healthy':data.mcp_healthy===false?'Unhealthy':'Waiting';$('mcp').className='card-value '+mcpTone;$('mcpSub').textContent=data.mcp_healthy===true?'Fresh runtime heartbeat':data.mcp_healthy===false?'Heartbeat or health probe failed':'Health snapshot pending';setSignalTone('mcpSignal',mcpTone);
-  $('tunnelHealth').textContent=data.tunnel_healthy===null?'Local mode':data.tunnel_healthy?'Healthy':'Unhealthy';$('tunnelHealth').className='card-value '+tunnelTone;$('tunnelSub').textContent=diag.replaceAll('_',' ');setSignalTone('tunnelSignal',tunnelTone);
+  $('tunnelHealth').textContent=data.tunnel_healthy===null?'Local mode':data.tunnel_healthy?(tunnelVerified?'Healthy':diag==='UNKNOWN'?'Unverified':'Degraded'):'Unhealthy';$('tunnelHealth').className='card-value '+tunnelTone;$('tunnelSub').textContent=diag.replaceAll('_',' ');setSignalTone('tunnelSignal',tunnelTone);
   $('pressure').textContent=pressure==='unknown'?'Waiting':pressure[0].toUpperCase()+pressure.slice(1);$('pressure').className='card-value '+pressureTone;$('pressureSub').textContent=data.runtime_health_status?'Runtime health: '+data.runtime_health_status:'Runtime health snapshot pending';setSignalTone('resourceSignal',pressureTone);
   $('supervisorUptime').textContent=duration(data.supervisor_uptime_seconds);$('runtimeUptime').textContent='Runtime: '+duration(data.runtime_uptime_seconds);
   $('jobTotal').textContent=fmtNum(data.jobs?.total_count);$('jobSub').textContent='Active '+fmtNum(jobActive)+' · Historical problems '+fmtNum(jobProblems);setSignalTone('jobSignal',jobActive?'warn':'');
@@ -667,6 +672,7 @@ function renderSummary(data){
   const transportProblem=!['HEALTHY','UPSTREAM_IDLE','UNKNOWN'].includes(diag);
   if(st==='bad')setIncident('Runtime requires attention','Runtime state is '+(labels[s]||s)+'. Inspect lifecycle and recent errors.','#runtime');
   else if(data.mcp_healthy===false)setIncident('MCP health check failed','The supervised MCP runtime is not reporting healthy.','#runtime');
+  else if(data.tunnel_healthy===true&&diag==='UNKNOWN')setIncident('Transport unverified',th.reason||'Local readiness does not establish control-plane connectivity.','#transport');
   else if(data.tunnel_healthy===false||transportProblem)setIncident('Transport degraded',(transportMeaning[diag]||th.reason||'Secure Tunnel transport requires investigation.'),'#transport');
   else if(String(data.runtime_health_status||'').toLowerCase()==='degraded')setIncident('Runtime health is degraded','The runtime health snapshot reports one or more degraded conditions.','#runtime');
   else if(pressureTone==='warn'||pressureTone==='bad')setIncident('Resource pressure detected','Runtime resource budgets are reporting '+pressure+'.','#resources');
@@ -695,6 +701,9 @@ function renderTransport(data){
   if(t.restart_confirmed)notes.push('Watchdog recovery confirmed');
   else if(Number(t.stall_observations||0)>0)notes.push('Stall observations '+fmtNum(t.stall_observations)+' / '+fmtNum(t.required_confirmations));
   if(c.last_success)notes.push('Last successful poll '+iso(c.last_success));
+  if(c.outage_age_seconds!=null)notes.push('Poll success gap '+duration(c.outage_age_seconds)+' / '+duration(c.outage_threshold_seconds));
+  if(c.http_status)notes.push('Poll HTTP '+fmtNum(c.http_status));
+  if(c.next_retry)notes.push('Next retry '+iso(c.next_retry));
   $('transportReason').textContent=notes.join(' · ')||transportMeaning[d]||'Waiting for transport health.';
 }
 function renderToolActivity(a){
@@ -1014,7 +1023,7 @@ function renderRecovery(d){
   pill($('recoveryPill'),Number(d.total_count||0)||Number(d.pending_count||0)?fmtNum(d.total_count)+' uncertain · '+fmtNum(d.pending_count)+' pending':'Clear',Number(d.total_count||0)||Number(d.pending_count||0)?'warn':'ok');
 }
 function renderTransportHistory(d){
-  $('transportIncidents').textContent=fmtNum(d.incident_count);$('transportStalls').textContent=fmtNum(d.poll_stall_count);$('transportRecoveries').textContent=fmtNum(d.watchdog_recovery_count);$('transportDrops').textContent=fmtNum(d.response_deadline_drop_count);$('transportLongestPoll').textContent=duration(d.longest_poll_age_seconds);
+  $('transportIncidents').textContent=fmtNum(d.incident_count);$('transportStalls').textContent=fmtNum(d.poll_stall_count);$('transportOutages').textContent=fmtNum(d.poll_outage_count);$('transportRecoveries').textContent=fmtNum(d.watchdog_recovery_count);$('transportDrops').textContent=fmtNum(d.response_deadline_drop_count);$('transportLongestPoll').textContent=duration(d.longest_poll_age_seconds);
   const latest=d.latest_incident||{};$('transportLatestIncident').textContent=latest.diagnosis?String(latest.diagnosis).replaceAll('_',' ')+' · '+epoch(latest.time):'None';
   const body=$('transportHistoryRows');body.replaceChildren();for(const x of d.items||[]){const tr=document.createElement('tr');cell(tr,epoch(x.time));cell(tr,String(x.diagnosis||'').replaceAll('_',' '));cell(tr,x.severity);cell(tr,x.reason||'—');body.append(tr)}
   if(!(d.items||[]).length)emptyRow(body,4,'No transport history yet.');

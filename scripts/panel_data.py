@@ -300,6 +300,7 @@ def summarize_transport_history(
     counts: dict[str, int] = {}
     incident_count = 0
     poll_stall_count = 0
+    poll_outage_count = 0
     watchdog_recovery_count = 0
     restart_recommended_count = 0
     longest_poll_age_seconds = 0.0
@@ -315,6 +316,8 @@ def summarize_transport_history(
                 latest_incident = item
         if diagnosis == "POLL_STALLED":
             poll_stall_count += 1
+        elif diagnosis == "POLL_OUTAGE":
+            poll_outage_count += 1
         if item.get("restart_confirmed") is True:
             watchdog_recovery_count += 1
         if item.get("restart_recommended") is True:
@@ -339,6 +342,7 @@ def summarize_transport_history(
         "diagnosis_counts": counts,
         "incident_count": incident_count,
         "poll_stall_count": poll_stall_count,
+        "poll_outage_count": poll_outage_count,
         "watchdog_recovery_count": watchdog_recovery_count,
         "restart_recommended_count": restart_recommended_count,
         "response_deadline_drop_count": response_deadline_drop_count,
@@ -552,6 +556,7 @@ def config_snapshot() -> dict[str, Any]:
         "supervisor_watchdog_drain_sec",
         "transport_upstream_idle_sec",
         "tunnel_poll_stall_grace_sec",
+        "tunnel_poll_outage_sec",
         "tunnel_poll_stall_confirmations",
         "tunnel_poll_watchdog_enabled",
         "mcp_tool_stall_sec",
