@@ -10,11 +10,11 @@ on:
       - '.github/workflows/native-kernel-experiment.yml'
   workflow_dispatch:
 
-# A new PR head supersedes only older validation runs of the same PR.
-# Main pushes and manual acceptance runs retain independent provenance.
+# Cancel superseded first-attempt PR validation, not independent main pushes,
+# manual acceptance, or explicitly requested reruns of historical commits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 permissions:
   contents: read
@@ -40,11 +40,12 @@ jobs:
         run: python -m pip install -r requirements-dev.txt "maturin==1.16.0"
       - name: Prepare Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
-      - name: Rust format and tests
-        run: |
-          cargo +1.100.1 fmt --manifest-path native/Cargo.toml -- --check
-          cargo +1.100.1 test --locked --manifest-path native/Cargo.toml
-          cargo +1.100.1 clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+      - name: Rust format check
+        run: cargo +1.100.1 fmt --manifest-path native/Cargo.toml -- --check
+      - name: Rust tests
+        run: cargo +1.100.1 test --locked --manifest-path native/Cargo.toml
+      - name: Rust clippy
+        run: cargo +1.100.1 clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
       - name: Build and install local wheel
         shell: python
         run: |
