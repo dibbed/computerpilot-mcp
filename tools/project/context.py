@@ -971,18 +971,25 @@ def lookup_code_context(
     indexed_files = {file.relative: file for file in index.files}
     source_remaining = source_max_chars
     if include_source:
+        # One query-local file snapshot is sufficient for consecutive definitions.
+        # Do not retain source text in the shared metadata/graph cache.
+        source_file: IndexedFile | None = None
+        lines: list[str] = []
         for row, item in zip(definition_rows, selected, strict=True):
             if source_remaining <= 0:
                 row["source_truncated"] = True
                 continue
             indexed = indexed_files[item.file]
-            snapshot = read_source_snapshot(indexed.path)
-            if snapshot.version != indexed.version:
-                raise ToolError("context_stale", "Python source changed after the context index snapshot.")
-            # Display the exact bytes that were hashed, not a second unverified
-            # read. Preserve the existing UTF-8 replacement and newline semantics.
-            source = snapshot.data.decode("utf-8", errors="replace")
-            lines = source.replace("\r\n", "\n").replace("\r", "\n").splitlines(keepends=True)
+            if source_file is not indexed:
+                snapshot = read_source_snapshot(indexed.path)
+                if snapshot.version != indexed.version:
+                    raise ToolError("context_stale", "Python source changed after the context index snapshot.")
+                # Display the exact bytes that were hashed, not a second unverified
+                # read. Preserve the existing UTF-8 replacement and newline semantics.
+                source = snapshot.data.decode("utf-8", errors="replace")
+                lines = source.replace("\r\n", "\n").replace("\r", "\n").splitlines(keepends=True)
+                source_file = indexed
+                del source, snapshot
             excerpt = "".join(lines[item.line - 1 : item.end_line])
             row["source"] = excerpt[:source_remaining]
             row["source_truncated"] = len(excerpt) > source_remaining
@@ -1021,13 +1028,15 @@ def lookup_code_context(
         confidence = str(row.get("confidence", "inferred"))
         confidence_summary[confidence] = confidence_summary.get(confidence, 0) + 1
     missing_inputs = list(index.inventory.missing_inputs) if index.inventory is not None else []
-    root_digest = hashlib.sha256(canonical_path(index.root).encode("utf-8")).hexdigest()
+    canonical_root = canonical_path(index.root)
+    canonical_workspace = canonical_path(index.inventory.root) if index.inventory else canonical_root
+    root_digest = hashlib.sha256(canonical_root.encode("utf-8")).hexdigest()
     for row, definition in zip(definition_rows, selected, strict=True):
         indexed = indexed_files[definition.file]
         try:
             relative_uri = indexed.path.relative_to(index.inventory.root).as_posix() if index.inventory else definition.file
             row["symbol_key"] = asdict(SymbolKey(
-                canonical_workspace=canonical_path(index.inventory.root if index.inventory else index.root), language_id="python",
+                canonical_workspace=canonical_workspace, language_id="python",
                 relative_uri=quote(relative_uri, safe="/"),
                 qualified_name=definition.qualified_name,
                 kind=definition.kind, start_line=definition.line, start_character=None,

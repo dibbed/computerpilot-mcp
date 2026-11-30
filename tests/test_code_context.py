@@ -695,3 +695,31 @@ def test_call_graph_cache_cannot_publish_after_invalidation(tmp_path: Path, monk
     monkeypatch.setattr(context, "_build_call_adjacency", invalidating)
     cache.call_adjacency(index, 5000, time.monotonic() + 10)
     assert cache.stats()["entries"] == cache.stats()["bytes"] == 0
+
+
+def test_context_reuses_one_verified_source_read_for_consecutive_definitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tools.project import context
+
+    for filename, first, second in (("a.py", 1, 2), ("b.py", 3, 4)):
+        (tmp_path / filename).write_bytes(
+            f"def alpha():\r\n    return {first}\r\n\r\ndef beta():\r\n    return {second}\r\n".encode()
+        )
+    index = context.build_context_index(tmp_path)
+    monkeypatch.setattr(context, "build_context_index", lambda *args: index)
+    original = context.read_source_snapshot
+    visited: list[str] = []
+
+    def counted(path: Path) -> Any:
+        visited.append(path.name)
+        return original(path)
+
+    monkeypatch.setattr(context, "read_source_snapshot", counted)
+    result = context.lookup_code_context(tmp_path, "", match="contains", max_depth=0)
+    assert visited == ["a.py", "b.py"]
+    assert [row["source"] for row in result["definitions"]] == [
+        "def alpha():\n    return 1\n", "def beta():\n    return 2\n",
+        "def alpha():\n    return 3\n", "def beta():\n    return 4\n",
+    ]
+    assert len({row["symbol_key"]["canonical_workspace"] for row in result["definitions"]}) == 1
