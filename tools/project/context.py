@@ -102,6 +102,7 @@ class _ContextEntry:
     signature: SourceSignature
     index: ContextIndex
     estimated_bytes: int
+    adjacency: tuple[dict[Identity, tuple[_CallEdge, ...]], dict[Identity, tuple[_CallEdge, ...]]] | None = None
 
 
 def _discover_python_sources(root: Path, max_files: int) -> tuple[tuple[Path, ...], bool]:
@@ -475,6 +476,37 @@ class ContextIndexCache:
                     self._evict_locked()
             return index
         raise last_error or ToolError("context_stale", "Context index could not be verified against a stable source snapshot.")
+
+    def call_adjacency(
+        self, index: ContextIndex, max_files: int, deadline: float
+    ) -> tuple[dict[Identity, tuple[_CallEdge, ...]], dict[Identity, tuple[_CallEdge, ...]], _TraversalBudget]:
+        """Reuse complete graphs only for the exact retained, verified index."""
+        key = (canonical_path(index.root), max_files)
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None or entry.index is not index or index.freshness != "current":
+                entry = None
+            elif entry.adjacency is not None and time.monotonic() <= deadline:
+                incoming, outgoing = entry.adjacency
+                return incoming, outgoing, _TraversalBudget(deadline)
+
+        incoming, outgoing, budget = _build_call_adjacency(index, deadline)
+        if entry is None or budget.truncated or time.monotonic() > deadline:
+            return incoming, outgoing, budget
+        graph = (incoming, outgoing)
+        # Conservative accounting includes objects also held by the index.
+        extra = _deep_size(graph)
+        with self._lock:
+            if (
+                self._entries.get(key) is entry
+                and entry.adjacency is None
+                and self._bytes + extra <= self.max_bytes
+                and time.monotonic() <= deadline
+            ):
+                entry.adjacency = graph
+                entry.estimated_bytes += extra
+                self._bytes += extra
+        return incoming, outgoing, budget
 
     def _evict_locked(self) -> None:
         while self._entries and (len(self._entries) > self.max_entries or self._bytes > self.max_bytes):
@@ -850,7 +882,7 @@ def lookup_code_context(
 
     if max_depth >= 1 and (include_callers or include_callees or include_tests):
         deadline = time.monotonic() + TRAVERSAL_SECONDS
-        incoming, outgoing, budget = _build_call_adjacency(index, deadline)
+        incoming, outgoing, budget = CONTEXT_CACHE.call_adjacency(index, max_files, deadline)
         traversal_truncated = budget.truncated
         traversal_reason = budget.reason
         if include_callers or include_tests:

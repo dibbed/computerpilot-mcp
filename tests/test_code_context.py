@@ -620,3 +620,78 @@ def test_dense_call_graph_preserves_enclosing_owners(tmp_path: Path) -> None:
     assert len(edges) == 100
     for edge in edges:
         assert edge.source_definition == _enclosing_definition(index.files[0], edge.line)
+
+
+def test_call_graph_cache_reuses_exact_index_and_fresh_traversal_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import context
+
+    _write_project(tmp_path)
+    cache = context.ContextIndexCache()
+    index = cache.get(tmp_path, 5000)
+    before = cache.stats()["bytes"]
+    original = context._build_call_adjacency
+    expected_incoming, expected_outgoing, _ = original(index, time.monotonic() + 10)
+    calls = 0
+
+    def counted(index: ContextIndex, deadline: float) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(index, deadline)
+
+    monkeypatch.setattr(context, "_build_call_adjacency", counted)
+    first_in, first_out, budget = cache.call_adjacency(index, 5000, time.monotonic() + 10)
+    assert first_in == expected_incoming and first_out == expected_outgoing
+    assert budget.add_vertex()
+    second_in, second_out, fresh = cache.call_adjacency(cache.get(tmp_path, 5000), 5000, time.monotonic() + 10)
+    assert second_in == first_in and second_out == first_out
+    assert calls == 1 and fresh.vertices == 0 and not fresh.truncated
+    assert before < cache.stats()["bytes"] <= cache.stats()["max_bytes"]
+    (tmp_path / "consumer.py").write_text("def execute():\n    pass\n", encoding="utf-8")
+    updated = cache.get(tmp_path, 5000)
+    assert updated is not index
+    new_in, _, _ = cache.call_adjacency(updated, 5000, time.monotonic() + 10)
+    assert new_in != first_in and calls == 2
+    cache.clear()
+    assert cache.stats()["bytes"] == 0
+
+
+def test_call_graph_cache_never_retains_partial_or_over_budget_graph(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import context
+
+    _write_project(tmp_path)
+    cache = context.ContextIndexCache()
+    index = cache.get(tmp_path, 5000)
+    before = cache.stats()["bytes"]
+    original = context._build_call_adjacency
+    calls = 0
+
+    def counted(index: ContextIndex, deadline: float) -> Any:
+        nonlocal calls
+        calls += 1
+        return original(index, deadline)
+
+    monkeypatch.setattr(context, "_build_call_adjacency", counted)
+    _, _, expired = cache.call_adjacency(index, 5000, time.monotonic() - 1)
+    assert expired.truncated and cache.stats()["bytes"] == before
+    cache.max_bytes = before
+    cache.call_adjacency(index, 5000, time.monotonic() + 10)
+    cache.call_adjacency(index, 5000, time.monotonic() + 10)
+    assert calls == 3 and cache.stats()["bytes"] == before
+
+
+def test_call_graph_cache_cannot_publish_after_invalidation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import context
+
+    _write_project(tmp_path)
+    cache = context.ContextIndexCache()
+    index = cache.get(tmp_path, 5000)
+    original = context._build_call_adjacency
+
+    def invalidating(index: ContextIndex, deadline: float) -> Any:
+        graph = original(index, deadline)
+        cache.invalidate(tmp_path)
+        return graph
+
+    monkeypatch.setattr(context, "_build_call_adjacency", invalidating)
+    cache.call_adjacency(index, 5000, time.monotonic() + 10)
+    assert cache.stats()["entries"] == cache.stats()["bytes"] == 0
