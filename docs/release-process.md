@@ -2,7 +2,7 @@
 
 ComputerPilot MCP uses guarded, same-SHA release publication.
 
-Contributors follow the [agent contract](../AGENTS.md) and [testing standards](development/TESTING-STANDARDS.md). Master plans remain local to the operator and outside release checkouts; extension acceptance and independent review requirements do not waive the existing release gates below.
+Contributors follow the [contributor contract](development/contributor-contract.md) and [testing standards](development/TESTING-STANDARDS.md). Master plans remain local to the operator and outside release checkouts; extension acceptance and independent review requirements do not waive the existing release gates below.
 
 ## Normal change flow
 

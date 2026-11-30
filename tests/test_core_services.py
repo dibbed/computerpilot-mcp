@@ -6,6 +6,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -80,6 +81,13 @@ def test_limited_capture_both_mode_includes_marker_inside_limit() -> None:
     assert result["bytes"] == 40
     assert len(result["text"]) == 40
     assert len(bounded_text("x" * 200, 40, "both")["text"]) == 40
+
+
+@pytest.mark.parametrize("mode", ["head", "tail", "both"])
+def test_bounded_text_zero_limit(mode: Literal["head", "tail", "both"]) -> None:
+    assert bounded_text("example", 0, mode) == {
+        "text": "", "chars": 0, "total_chars": 7, "truncated": True,
+    }
 
 
 def test_unlimited_capture_spools_to_disk_and_returns_every_byte() -> None:

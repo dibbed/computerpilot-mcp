@@ -5,6 +5,8 @@ This directory contains the public technical documentation and release evidence 
 ## Start here
 
 - [Installation](installation.md) — source/release setup, local HTTP, Secure Tunnel, browser prerequisites.
+- [Engineering decisions](engineering-decisions.md) — design trade-offs and verification.
+- [Detailed historical reference](reference-guide.md) — previous README, retained for compatibility details and historical evidence.
 - [Architecture](architecture.md) — runtime components, state ownership, durability, and recovery boundaries.
 - [Platform support](platform-support.md) — operating-system and architecture capabilities.
 - [Tooling and workflows](tooling.md) — tool domains, profiles, and practical agent workflows.
@@ -18,7 +20,7 @@ This directory contains the public technical documentation and release evidence 
 
 ## Development contracts
 
-- [Agent and contributor contract](../AGENTS.md) — scope, authority, safety and execution evidence.
+- [Agent and contributor contract](development/contributor-contract.md) — scope, authority, safety and execution evidence.
 - [Native tool authoring](development/MCP-TOOL-AUTHORING.md) — current registration, input/result, lifecycle and recovery conventions.
 - [Extension authoring](development/MCP-EXTENSION-AUTHORING.md) — verified v0.8 extensibility contracts, transport, lifecycle, and safety boundaries.
 - [Testing standards](development/TESTING-STANDARDS.md) — isolation, behavior checks, platform and release evidence.
@@ -53,4 +55,4 @@ Versioned files such as `V0.8.0-RELEASE-NOTES.md` and `V0.8.0-VALIDATION.md` are
 
 Dated acceptance reports preserve their measured source, configuration and limits: [Batch plugin/Tunnel](development/NATIVE-READ-BATCH-LIVE-ACCEPTANCE-2026-10-28.md), [real LSP providers](development/REAL-LSP-PROVIDER-ACCEPTANCE-2026-10-26.md), [persistent LSP efficiency](development/FREE-PERSISTENT-LSP-EFFICIENCY-2026-10-26.md) and [profile evaluation](development/PROFILE-MODEL-EVALUATION-2026-10-26.md). The versioned validation record owns current release status. Older tracked roadmap snapshots are historical material, not current activation authority.
 
-Local planning directories such as `docs/roadmap/` and `docs/superpowers/` remain ignored by default. The v0.8 master plan is kept only in the operator's Windows Downloads directory, outside all checkouts and release packages. The [agent contract](../AGENTS.md) contains a brief resumable handoff; do not recreate a repository copy of the master plan.
+Local planning directories such as `docs/roadmap/` and `docs/superpowers/` remain ignored by default. The v0.8 master plan is kept only in a local directory outside the checkout, outside all checkouts and release packages. The [contributor contract](development/contributor-contract.md) contains a brief resumable handoff; do not recreate a repository copy of the master plan.

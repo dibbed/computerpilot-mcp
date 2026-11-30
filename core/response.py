@@ -35,7 +35,9 @@ def bounded_text(text: str, limit: int | None, mode: Literal["head", "tail", "bo
     original = len(text)
     if limit is None or original <= limit:
         return {"text": text, "chars": original, "total_chars": original, "truncated": False}
-    if mode == "head":
+    if limit <= 0:
+        value = ""
+    elif mode == "head":
         value = text[:limit]
     elif mode == "tail":
         value = text[-limit:]

@@ -1,0 +1,2 @@
+ComputerPilot MCP
+Typed operations, bounded outputs.
