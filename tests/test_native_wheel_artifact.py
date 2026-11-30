@@ -242,8 +242,6 @@ _MATRIX_TAGS = {
     "windows-amd64": "win_amd64",
     "linux-amd64": "manylinux_2_34_x86_64",
     "linux-arm64": "manylinux_2_34_aarch64",
-    "macos-amd64": "macosx_10_12_x86_64",
-    "macos-arm64": "macosx_11_0_arm64",
 }
 
 
@@ -295,23 +293,25 @@ def _collect(api: _MatrixAPI) -> Any:
                                   run_id=11, source_commit=SHA, native_version=VERSION)
 
 
-def test_collect_requires_all_five_same_attempt_wheels() -> None:
+def test_collect_requires_all_three_same_attempt_wheels() -> None:
     api = _MatrixAPI()
     api.artifacts.append({**api.artifacts[0], "id": 100, "name": "native-acceptance-windows-amd64-attempt-1"})
     wheels = _collect(api)
     assert set(wheels) == set(_MATRIX_TAGS)
     assert all(wheel.run_attempt == 2 and wheel.source_commit == SHA for wheel in wheels.values())
-    assert api.downloads == list(range(20, 25))
+    assert api.downloads == list(range(20, 23))
     assert api.run_reads == 2
 
 
-@pytest.mark.parametrize("case", ["missing_job", "failed_job", "wrong_job_attempt", "wrong_job_sha",
+@pytest.mark.parametrize("case", ["missing_job", "unexpected_macos_job", "failed_job", "wrong_job_attempt", "wrong_job_sha",
                                   "missing_artifact", "duplicate_artifact", "duplicate_id", "wrong_origin",
                                   "oversize", "missing_digest", "expired", "incomplete_inventory", "wrong_run"])
 def test_collect_rejects_invalid_matrix_before_downloading(case: str) -> None:
     api = _MatrixAPI()
     if case == "missing_job":
         api.jobs.pop()
+    elif case == "unexpected_macos_job":
+        api.jobs.append({**api.jobs[0], "name": "Native acceptance (macos-arm64)"})
     elif case == "failed_job":
         api.jobs[-1]["conclusion"] = "failure"
     elif case == "wrong_job_attempt":
@@ -341,12 +341,22 @@ def test_collect_rejects_invalid_matrix_before_downloading(case: str) -> None:
     assert api.downloads == []
 
 
+@pytest.mark.parametrize(("target", "platform"), [
+    ("macos-amd64", "macosx_10_12_x86_64"),
+    ("macos-arm64", "macosx_11_0_arm64"),
+])
+def test_legacy_macos_wheel_validation_remains_available(target: str, platform: str) -> None:
+    tag = f"cp310-abi3-{platform}"
+    filename = f"computerpilot_native-{VERSION}-{tag}.whl"
+    assert _inspect(_zip(_members(tag, filename=filename)), target=target).filename == filename
+
+
 def test_collect_refuses_attempt_change_during_download() -> None:
     api = _MatrixAPI()
     api.rerun = True
     with pytest.raises(ValueError, match="attempt changed"):
         _collect(api)
-    assert len(api.downloads) == 5
+    assert len(api.downloads) == 3
 
 
 def test_download_does_not_forward_token_to_signed_url(monkeypatch: pytest.MonkeyPatch) -> None:

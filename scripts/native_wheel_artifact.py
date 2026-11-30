@@ -24,6 +24,8 @@ MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
 MAX_MEMBERS = 128
 WORKFLOW_PATH = ".github/workflows/native-backend-acceptance.yml"
+# Official release targets are narrower than legacy wheel compatibility.
+RELEASE_TARGETS = ("windows-amd64", "linux-amd64", "linux-arm64")
 PLATFORM_PATTERNS = {
     "windows-amd64": r"win_amd64",
     "linux-amd64": r"manylinux_[0-9]+_[0-9]+_x86_64",

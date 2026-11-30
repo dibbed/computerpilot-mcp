@@ -14,7 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from scripts.native_wheel_artifact import (
     MAX_ARCHIVE_BYTES,
-    PLATFORM_PATTERNS,
+    RELEASE_TARGETS,
     WORKFLOW_PATH,
     VerifiedReleaseWheel,
     verify_release_artifact,
@@ -134,7 +134,7 @@ def _require_run(run: Mapping[str, Any], *, run_id: int, repository_id: int,
 def collect_release_wheels(api: ArtifactAPI, *, repository: str, repository_id: int,
                            workflow_id: int, run_id: int, source_commit: str,
                            native_version: str) -> dict[str, VerifiedReleaseWheel]:
-    """Return all five verified wheels or fail without staging a partial matrix."""
+    """Return all supported verified wheels or fail without staging a partial matrix."""
     if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
             or any(part in {".", ".."} for part in repository.split("/"))
             or not re.fullmatch(r"[0-9a-f]{40}", source_commit)
@@ -151,7 +151,7 @@ def collect_release_wheels(api: ArtifactAPI, *, repository: str, repository_id: 
     run = api.metadata(run_path)
     attempt = check_run(run)
     jobs = _complete_rows(api.metadata(f"{run_path}/attempts/{attempt}/jobs?per_page=100"), "jobs")
-    expected = {f"Native acceptance ({target})" for target in PLATFORM_PATTERNS}
+    expected = {f"Native acceptance ({target})" for target in RELEASE_TARGETS}
     if (len(jobs) != len(expected) or any(not isinstance(j.get("name"), str) for j in jobs)
             or {j.get("name") for j in jobs} != expected or any(
                 j.get("status") != "completed" or j.get("conclusion") != "success" or j.get("head_sha") != source_commit
@@ -161,7 +161,7 @@ def collect_release_wheels(api: ArtifactAPI, *, repository: str, repository_id: 
     artifacts = _complete_rows(api.metadata(f"{run_path}/artifacts?per_page=100"), "artifacts")
     selected: dict[str, dict[str, Any]] = {}
     ids: set[int] = set()
-    for target in PLATFORM_PATTERNS:
+    for target in RELEASE_TARGETS:
         name = f"native-acceptance-{target}-attempt-{attempt}"
         candidates = [row for row in artifacts if row.get("name") == name]
         if len(candidates) != 1:
