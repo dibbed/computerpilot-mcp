@@ -347,10 +347,15 @@ def test_fallback_search_preserves_encoding_and_universal_newlines(
     target.write_bytes("سلام\r\nStraße\rnext".encode(encoding))
     (tmp_path / "binary.txt").write_bytes(b"\x00needle")
     monkeypatch.setattr(service.shutil, "which", lambda _: None)
-    common = dict(case_sensitive=False, glob="*.txt", include_hidden=False, timeout_sec=10, exclude_common=True)
-    found, truncated = service.search_by_content(tmp_path, "STRASSE", regex=False, **common)
+    found, truncated = service.search_by_content(
+        tmp_path, "STRASSE", regex=False, case_sensitive=False, glob="*.txt",
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
     assert found == [target] and not truncated
-    found, truncated = service.search_by_content(tmp_path, r"سلام\nStraße\nnext", regex=True, **common)
+    found, truncated = service.search_by_content(
+        tmp_path, r"سلام\nStraße\nnext", regex=True, case_sensitive=False, glob="*.txt",
+        include_hidden=False, timeout_sec=10, exclude_common=True,
+    )
     assert found == [target] and not truncated
 
 
@@ -385,4 +390,3 @@ def test_fallback_search_consumes_paths_incrementally(
     )
     assert found == [first] and truncated
     assert reads == [first, second]
-
