@@ -377,3 +377,52 @@ def test_unknown_native_owner_does_not_release_or_authorize_new_work(
     assert result["admitted"] is False
     assert store.resource_request("unknown-owner")["state"] == expected
     assert store.last_native_recovery == {"released": 0, "quarantined": 0}
+
+
+def test_startup_recovery_preserves_quarantine_reason_changed_during_owner_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import workflow_store
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999998-123.000000-race"
+    _reserve(store, "startup-race", owner)
+    assert store.record_resource_dispatch(
+        "startup-race", owner_token=owner, process_pid=999997, process_created=123.0,
+    )
+
+    def owner_probe(token: str) -> bool:
+        assert token == owner
+        store.quarantine_resource_request(
+            "startup-race", owner_token=owner, reason="managed_effect_or_cleanup_unresolved",
+        )
+        return False
+
+    monkeypatch.setattr(workflow_store, "native_resource_owner_alive", owner_probe)
+    store.recover_interrupted()
+    row = store.resource_request("startup-race")
+    assert row["state"] == "quarantined" and row["reason"] == "managed_effect_or_cleanup_unresolved"
+    assert store.last_native_recovery == {"released": 0, "quarantined": 0}
+
+
+def test_startup_recovery_uses_dispatch_marker_written_during_owner_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import workflow_store
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999998-123.000000-dispatch"
+    _reserve(store, "late-marker", owner)
+
+    def owner_probe(token: str) -> bool:
+        assert token == owner
+        assert store.record_resource_dispatch(
+            "late-marker", owner_token=owner, process_pid=999997, process_created=123.0,
+        )
+        return False
+
+    monkeypatch.setattr(workflow_store, "native_resource_owner_alive", owner_probe)
+    monkeypatch.setattr(WorkflowStore, "_process_identity_alive", staticmethod(lambda pid, created: True))
+    store.recover_interrupted()
+    row = store.resource_request("late-marker")
+    assert row["state"] == "quarantined" and row["reason"] == "stale_native_owner_command_alive"
