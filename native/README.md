@@ -28,11 +28,11 @@ python -m pip install <built-wheel>
 python -m native.verify --output native-benchmark.json
 ```
 
-The CI experiment builds and tests locally installable wheels on Linux,
-Windows and macOS, using the committed Cargo.lock. It exercises real opted-in
+The CI experiment builds and tests locally installable wheels on Linux
+and Windows, using the committed Cargo.lock. It exercises real opted-in
 frame and atomic-write paths, compares pure kernel output against Python,
 and measures kernel latency including UTF-8 encoding at the scanner boundary.
-It does not publish wheels or claim five-target release support.
+It does not publish wheels. macOS remains experimental source compatibility only, without official CI or release wheels.
 
 Before default activation or release: audit dependency licenses and
 provenance; measure MCP workload p95, peak process-tree RSS, cancellation
@@ -42,8 +42,8 @@ not sufficient.
 
 ## Native backend acceptance (experimental)
 
-The separate Native Backend Acceptance workflow exercises the five supported
-native host architectures rather than treating source archive generation as
+The separate Native Backend Acceptance workflow exercises the three supported
+native host architectures (Windows amd64 and Linux amd64/arm64) rather than treating source archive generation as
 native execution. It records the resolved Rust dependency license/source
 inventory, toolchain versions, actual built wheel, independent clean rebuild
 hashes, and installation/parity on Python 3.10 and 3.12. The full Python 3.12
@@ -59,3 +59,27 @@ percentiles, CPU samples, sampled process-tree RSS and available I/O counters,
 startup/catalog/health and first-use latency. This is not a live Tunnel
 measurement; p99 is exploratory at the default sample count. No default
 backend change or production wheel publication is implied by this workflow.
+
+
+## Managed release wheel staging
+
+A schema-2 release manifest binds a platform wheel to its source SHA, digest
+and acceptance provenance. Bootstrap validates the bundle and actual Python
+compatibility tags, stages the wheel with offline pip into
+`.venv/managed-native/<wheel-sha256>`, and verifies installed files against
+the original wheel. The release archive must be authenticated independently
+by the operator; its manifest is not a cryptographic signature. No native
+code is loaded during staging, discovery or health checks.
+
+For extracted releases, a missing/incompatible selection cannot reuse a
+stale site-packages wheel. Source checkouts retain explicit installed-wheel
+experimentation. Managed native loading is lazy, rechecks the selected
+bundle and does not mutate sys.path or generate bytecode in the staged
+directory. Python remains the default in this packaging change; the
+Rust-preferred default is a separate acceptance-gated change.
+
+The native wheel must include the exact tracked LICENSE and NOTICE.txt.
+The notice records the complete license texts from the SHA-256-verified
+locked crate archives. license-inventory.json binds these files and Cargo.lock
+to the reviewed RustSec database revision. Any lock or notice change requires
+a refreshed review; the historical audit is not a current release clearance.
