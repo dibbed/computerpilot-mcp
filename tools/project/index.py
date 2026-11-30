@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import os
 import sys
 import threading
@@ -32,6 +33,12 @@ class FileVersion:
     mtime_ns: int
     size: int
     content_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSnapshot:
+    version: FileVersion
+    data: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,34 +127,76 @@ def _dotted_name(node: ast.AST, *, max_parts: int = 32) -> str | None:
     return ".".join(reversed(parts))
 
 
-def file_version(path: Path) -> FileVersion:
-    """Return a stat+content version, bounded to the safe analysis size."""
+def _stat_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    # CPython 3.12+ Windows path stat preserves creation time in st_ctime,
+    # while fstat exposes the real change time. Use the common birthtime
+    # for cross-source identity; POSIX keeps the change-time check.
+    stamp = getattr(info, "st_birthtime_ns", info.st_ctime_ns) if os.name == "nt" else info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, stamp
 
+
+def _read_version(path: Path, *, retain_source: bool) -> tuple[FileVersion, bytes | None]:
     before = path.stat()
     if before.st_size > MAX_SOURCE_BYTES:
         raise ToolError("project_file_too_large", PROJECT_FILE_TOO_LARGE_MESSAGE)
+    identity = _stat_identity(before)
     digest = hashlib.sha256()
     read = 0
+    source: bytes | None = None
     with path.open("rb") as handle:
-        while True:
-            chunk = handle.read(SOURCE_READ_CHUNK_BYTES)
-            if not chunk:
-                break
-            read += len(chunk)
+        # On modern Windows, compare handle change time to itself rather
+        # than to path stat's creation time. Catch in-place edits too.
+        opened = os.fstat(handle.fileno()) if os.name == "nt" and hasattr(before, "st_birthtime_ns") else None
+        if opened is not None and _stat_identity(opened) != identity:
+            raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
+        if retain_source:
+            source = handle.read(MAX_SOURCE_BYTES + 1)
+            read = len(source)
             if read > MAX_SOURCE_BYTES:
                 raise ToolError("project_file_too_large", PROJECT_FILE_TOO_LARGE_MESSAGE)
-            digest.update(chunk)
-    after = path.stat()
-    if read != before.st_size or after.st_size != before.st_size or after.st_mtime_ns != before.st_mtime_ns:
+            digest.update(source)
+        else:
+            while True:
+                chunk = handle.read(SOURCE_READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                read += len(chunk)
+                if read > MAX_SOURCE_BYTES:
+                    raise ToolError("project_file_too_large", PROJECT_FILE_TOO_LARGE_MESSAGE)
+                digest.update(chunk)
+        finished = os.fstat(handle.fileno())
+        if _stat_identity(finished) != identity or (opened is not None and opened.st_ctime_ns != finished.st_ctime_ns):
+            raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
+    if read != before.st_size or _stat_identity(path.stat()) != identity:
         raise ToolError("project_file_changed_during_parse", PROJECT_FILE_CHANGED_MESSAGE)
-    return FileVersion(mtime_ns=before.st_mtime_ns, size=before.st_size, content_sha256=digest.hexdigest())
+    version = FileVersion(mtime_ns=before.st_mtime_ns, size=before.st_size, content_sha256=digest.hexdigest())
+    return version, source
 
 
-def build_python_metadata(path: Path) -> PythonFileMetadata:
+def file_version(path: Path) -> FileVersion:
+    """Return a bounded stat+content version without retaining source bytes."""
+    return _read_version(path, retain_source=False)[0]
+
+
+def read_source_snapshot(path: Path) -> SourceSnapshot:
+    """Bind exactly the bytes to be parsed to their measured content version."""
+    version, data = _read_version(path, retain_source=True)
+    assert data is not None
+    return SourceSnapshot(version, data)
+
+
+class _SourceBuffer(io.BytesIO):
+    def __init__(self, data: bytes, path: Path) -> None:
+        super().__init__(data)
+        # Match tokenize.open's encoding diagnostics, including the filename.
+        self.name = str(path)
+
+
+def build_python_metadata(path: Path, *, source_bytes: bytes | None = None) -> PythonFileMetadata:
     """Parse one Python file into compact metadata instead of retaining its AST."""
 
     try:
-        if path.stat().st_size > MAX_SOURCE_BYTES:
+        if (path.stat().st_size if source_bytes is None else len(source_bytes)) > MAX_SOURCE_BYTES:
             return PythonFileMetadata(
                 path=str(path),
                 functions=(),
@@ -157,8 +206,15 @@ def build_python_metadata(path: Path) -> PythonFileMetadata:
                 calls=(),
                 parse_error=f"Cannot parse {path}: {PROJECT_FILE_TOO_LARGE_MESSAGE}",
             )
-        with tokenize.open(path) as handle:
-            source = handle.read(MAX_SOURCE_BYTES + 1)
+        if source_bytes is None:
+            with tokenize.open(path) as handle:
+                source = handle.read(MAX_SOURCE_BYTES + 1)
+        else:
+            with _SourceBuffer(source_bytes, path) as buffer:
+                encoding, _ = tokenize.detect_encoding(buffer.readline)
+                buffer.seek(0)
+                with io.TextIOWrapper(buffer, encoding=encoding, line_buffering=True) as handle:
+                    source = handle.read(MAX_SOURCE_BYTES + 1)
         if len(source) > MAX_SOURCE_BYTES:
             return PythonFileMetadata(
                 path=str(path),
@@ -295,7 +351,7 @@ def _deep_size(value: Any, seen: set[int] | None = None) -> int:
 class PythonMetadataCache:
     """Bounded LRU metadata cache with per-file-version single-flight parsing.
 
-    Cache hits are validated by canonical path, mtime_ns, and size. Concurrent
+    Cache hits are validated by canonical path, mtime_ns, size, and SHA256. Concurrent
     callers requesting the same unchanged file version share one parse, while
     unrelated files stay concurrent. Explicit MCP mutations can invalidate one
     file or a whole directory subtree immediately; external edits still fall
@@ -307,7 +363,7 @@ class PythonMetadataCache:
         *,
         max_files: int | None = None,
         max_bytes: int | None = None,
-        loader: Callable[[Path], PythonFileMetadata] = build_python_metadata,
+        loader: Callable[[Path], PythonFileMetadata] | None = None,
     ) -> None:
         self.max_files = SETTINGS.ast_cache_max_files if max_files is None else max_files
         self.max_bytes = SETTINGS.ast_cache_max_bytes if max_bytes is None else max_bytes
@@ -320,7 +376,7 @@ class PythonMetadataCache:
         self._bytes = 0
         self._path_generations: dict[str, int] = {}
         self._active_loads: dict[str, int] = {}
-        self._flights: SingleFlight[str, PythonFileMetadata] = SingleFlight()
+        self._flights: SingleFlight[str, tuple[PythonFileMetadata, FileVersion]] = SingleFlight()
 
     @staticmethod
     def _version(path: Path) -> FileVersion:
@@ -331,6 +387,16 @@ class PythonMetadataCache:
                 if exc.code != "project_file_changed_during_parse":
                     raise
         return file_version(path)
+
+    @staticmethod
+    def _snapshot(path: Path) -> SourceSnapshot:
+        for _attempt in range(MAX_PARSE_VERSION_RETRIES - 1):
+            try:
+                return read_source_snapshot(path)
+            except ToolError as exc:
+                if exc.code != "project_file_changed_during_parse":
+                    raise
+        return read_source_snapshot(path)
 
     def _cached_locked(self, key: str, version: FileVersion) -> PythonFileMetadata | None:
         cached = self._entries.get(key)
@@ -344,22 +410,37 @@ class PythonMetadataCache:
         return cached.metadata
 
     def get(self, path: Path) -> PythonFileMetadata:
+        return self.get_versioned(path)[0]
+
+    def get_versioned(self, path: Path) -> tuple[PythonFileMetadata, FileVersion]:
         target = path.resolve(strict=False)
         key = canonical_path(target)
         return self._flights.run(key, lambda: self._load_stable(target, key))
 
-    def _load_stable(self, target: Path, key: str) -> PythonFileMetadata:
+    def _load_stable(self, target: Path, key: str) -> tuple[PythonFileMetadata, FileVersion]:
         for _attempt in range(MAX_PARSE_VERSION_RETRIES):
-            version = self._version(target)
+            with self._lock:
+                has_cached_entry = key in self._entries
+            # Cold default loads hash and capture the source in one read. Warm
+            # hits still stream the hash without allocating the whole file.
+            snapshot = self._snapshot(target) if self._loader is None and not has_cached_entry else None
+            version = snapshot.version if snapshot is not None else self._version(target)
             with self._lock:
                 cached = self._cached_locked(key, version)
                 if cached is not None:
-                    return cached
+                    return cached, version
                 generation = self._path_generations.get(key, 0)
                 self._active_loads[key] = self._active_loads.get(key, 0) + 1
 
             try:
-                metadata = self._loader(target)
+                if self._loader is None:
+                    if snapshot is None:
+                        snapshot = self._snapshot(target)
+                        if snapshot.version != version:
+                            continue
+                    metadata = build_python_metadata(target, source_bytes=snapshot.data)
+                else:
+                    metadata = self._loader(target)
                 after = self._version(target)
                 with self._lock:
                     invalidated = self._path_generations.get(key, 0) != generation
@@ -377,7 +458,7 @@ class PythonMetadataCache:
                         self._entries[key] = _CacheEntry(version=version, metadata=metadata, estimated_bytes=estimated)
                         self._bytes += estimated
                         self._evict_locked()
-                return metadata
+                return metadata, version
             finally:
                 with self._lock:
                     remaining = self._active_loads.get(key, 1) - 1

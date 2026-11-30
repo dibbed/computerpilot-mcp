@@ -207,12 +207,16 @@ class UIAutomationService:
         *,
         max_depth: int = 12,
         max_nodes: int = 5_000,
-    ) -> list[tuple[Any, dict[str, Any]]]:
+        offset: int = 0,
+        limit: int | None = None,
+    ) -> tuple[list[tuple[Any, dict[str, Any]]], int]:
+        """Count every match but retain only the requested bounded result window."""
         root = self._resolve_window(window)
         window_values = self.backend.properties(root)
         queue: deque[tuple[Any, int]] = deque([(root, 0)])
         matches: list[tuple[Any, dict[str, Any]]] = []
         visited = 0
+        total = 0
         while queue:
             element, depth = queue.popleft()
             visited += 1
@@ -225,9 +229,11 @@ class UIAutomationService:
                     raise
                 continue
             if depth > 0 and self._matches(values, locator):
-                matches.append((element, {
-                    **values, "_window_pid": window_values.get("pid"), "_window_handle": window_values.get("handle"),
-                }))
+                if total >= offset and (limit is None or total - offset < limit):
+                    matches.append((element, {
+                        **values, "_window_pid": window_values.get("pid"), "_window_handle": window_values.get("handle"),
+                    }))
+                total += 1
             if depth < max_depth:
                 try:
                     children = self.backend.children(element)
@@ -235,8 +241,12 @@ class UIAutomationService:
                     if depth == 0 or not _transient_uia_error(exc):
                         raise
                     continue
+                # Every queued node consumes the budget even when stale.
+                # Reject a known overflow before allocating all queue tuples.
+                if len(children) > max_nodes - visited - len(queue):
+                    raise ToolError("uia_traversal_limit", f"UI traversal exceeded {max_nodes} nodes.")
                 queue.extend((child, depth + 1) for child in children)
-        return matches
+        return matches, total
 
     @_uia_thread
     def find_elements(
@@ -249,14 +259,15 @@ class UIAutomationService:
         max_depth: int = 12,
         max_nodes: int = 5_000,
     ) -> dict[str, Any]:
-        matches = self._find_raw(window, locator, max_depth=max_depth, max_nodes=max_nodes)
-        page = matches[offset:offset + limit]
+        page, total = self._find_raw(
+            window, locator, max_depth=max_depth, max_nodes=max_nodes, offset=offset, limit=limit,
+        )
         return {
             "items": [self._snapshot(values) for _, values in page],
             "count": len(page),
-            "total_count": len(matches),
+            "total_count": total,
             "offset": offset,
-            "has_more": offset + len(page) < len(matches),
+            "has_more": offset + len(page) < total,
         }
 
     @_uia_thread
@@ -266,11 +277,11 @@ class UIAutomationService:
         return self._snapshot(values)
 
     def _resolve_element(self, window: WindowLocator, locator: ElementLocator) -> tuple[Any, dict[str, Any]]:
-        matches = self._find_raw(window, locator)
-        if not matches:
+        matches, total = self._find_raw(window, locator, limit=1)
+        if not total:
             raise ToolError("uia_element_not_found", "No element matched the locator.")
-        if len(matches) != 1:
-            raise ToolError("uia_element_ambiguous", f"Element locator matched {len(matches)} elements; refine it.")
+        if total != 1:
+            raise ToolError("uia_element_ambiguous", f"Element locator matched {total} elements; refine it.")
         return matches[0]
 
     @_uia_thread
@@ -323,11 +334,11 @@ class UIAutomationService:
     ) -> dict[str, Any]:
         deadline = time.monotonic() + timeout_sec
         while True:
-            matches = self._find_raw(window, locator)
-            if len(matches) == 1:
+            matches, total = self._find_raw(window, locator, limit=1)
+            if total == 1:
                 return self._snapshot(matches[0][1])
-            if len(matches) > 1:
-                raise ToolError("uia_element_ambiguous", f"Element locator matched {len(matches)} elements; refine it.")
+            if total > 1:
+                raise ToolError("uia_element_ambiguous", f"Element locator matched {total} elements; refine it.")
             if time.monotonic() >= deadline:
                 raise ToolError("uia_wait_timeout", f"Element did not appear within {timeout_sec:g} seconds.")
             time.sleep(interval_sec)

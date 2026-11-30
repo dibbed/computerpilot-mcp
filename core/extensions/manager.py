@@ -604,7 +604,7 @@ async def connect_and_discover_tools(
                 owner.register_session(session, session_id)
                 descriptors: tuple[ExtensionToolDescriptor, ...] = ()
 
-                async def discover() -> tuple[ExtensionToolDescriptor, ...]:
+                async def discover() -> tuple[ExtensionToolDescriptor, ...] | None:
                     generation = registry.next_catalog_generation(owner.extension_id, owner.generation) if registry else owner.generation
                     with anyio.fail_after(discovery_timeout):
                         discovered: list[types.Tool] = []
@@ -636,6 +636,12 @@ async def connect_and_discover_tools(
                             description=tool.description or "", input_schema=tool.input_schema, output_schema=tool.output_schema,
                             policy=definition.tools.get(tool.name), catalog_generation=generation,
                         ) for tool in discovered)
+                        # A notification received after this discovery began invalidates
+                        # its candidate, even if all pages returned successfully. Do not
+                        # freeze a stale schema fingerprint or reopen dispatch admission.
+                        # The event remains set for the next bounded refresh.
+                        if refresh_requested.is_set():
+                            return None
                         if registry is not None:
                             registry.publish_extension_catalog(owner.extension_id, generation, candidate)
                         if owner.state_machine.can_transition(ExtensionState.HEALTHY):
@@ -649,7 +655,9 @@ async def connect_and_discover_tools(
                         await _wait_for_catalog_quiet(lambda: last_refresh_notification, discovery_timeout)
                         refresh_requested = anyio.Event()
                         try:
-                            descriptors = await discover()
+                            candidate = await discover()
+                            if candidate is not None:
+                                descriptors = candidate
                         except Exception:
                             if registry is not None:
                                 registry.retire_extension_catalog(owner.extension_id)
@@ -669,7 +677,18 @@ async def connect_and_discover_tools(
                     with anyio.fail_after(max(0.0, startup_deadline - time.monotonic())):
                         with anyio.fail_after(handshake_timeout):
                             await session.initialize()
-                        descriptors = await discover()
+                        # Notifications before the first request are covered by
+                        # that request. Notifications during it require a retry.
+                        # The enclosing startup deadline bounds even a provider
+                        # that changes continuously before its first catalog.
+                        while True:
+                            if refresh_requested.is_set():
+                                await _wait_for_catalog_quiet(lambda: last_refresh_notification, discovery_timeout)
+                            refresh_requested = anyio.Event()
+                            candidate = await discover()
+                            if candidate is not None:
+                                descriptors = candidate
+                                break
                     if gate_held and startup_gate is not None:
                         startup_gate.release()
                         gate_held = False

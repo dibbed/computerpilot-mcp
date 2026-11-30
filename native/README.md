@@ -1,16 +1,20 @@
 # Experimental native kernels
 
 The optional PyO3/Maturin subproject accelerates pure changed-byte-span and
-JSON structural-depth computation. Python remains the default, and root
-requirements, release packages and MCP startup do not require a native wheel.
+JSON structural-depth computation. Python remains the authoritative fallback.
+Root requirements and MCP startup do not require a native wheel.
+Managed releases may bundle a wheel; no wheel is downloaded or built at runtime.
 
-`MCP_NATIVE_BACKEND=python` (default) never imports the native module.
-`MCP_NATIVE_BACKEND=auto` opts in when a compatible wheel is installed and
+`MCP_NATIVE_BACKEND=auto` (default, including an unset or blank setting) prefers
+Rust on the eligible execution paths when a compatible wheel is installed and
 falls back to Python if import or API compatibility fails.
+`MCP_NATIVE_BACKEND=python` explicitly disables native loading.
 `MCP_NATIVE_BACKEND=rust` opts in strictly and reports unavailable/incompatible
 kernels instead of silently substituting Python. Restart after changing
 configuration or installing wheels. Kernel execution failures are not retried
 with Python. These modes are experimental, not a released compatibility promise.
+`server_health.native_backend` reports the configured mode and observed selection
+without loading or probing native code. Before first use the selection is unknown.
 
 Python retains filesystem mutation, frame size and UTF-8 validation, full
 JSON-RPC validation, cancellation, authorization, error types and durable
@@ -34,11 +38,11 @@ frame and atomic-write paths, compares pure kernel output against Python,
 and measures kernel latency including UTF-8 encoding at the scanner boundary.
 It does not publish wheels. macOS remains experimental source compatibility only, without official CI or release wheels.
 
-Before default activation or release: audit dependency licenses and
-provenance; measure MCP workload p95, peak process-tree RSS, cancellation
-and event-loop behavior; verify Python and native full integration suites,
-cross-architecture wheel builds, and packaging. A microbenchmark alone is
-not sufficient.
+Before merging this default-selection candidate or publishing wheels: audit
+dependency licenses and provenance; validate MCP workload p95, peak process-tree
+RSS, cancellation and event-loop behavior; verify Python and native full
+integration suites, cross-architecture wheel builds, and packaging.
+A microbenchmark alone is not sufficient.
 
 ## Native backend acceptance (experimental)
 
@@ -47,19 +51,19 @@ native host architectures (Windows amd64 and Linux amd64/arm64) rather than trea
 native execution. It records the resolved Rust dependency license/source
 inventory, toolchain versions, actual built wheel, independent clean rebuild
 hashes, and installation/parity on Python 3.10 and 3.12. The full Python 3.12
-suite runs with explicit Rust selection; Python 3.10 exercises focused guarded
+suite runs with the default selection and an installed wheel; Python 3.10 exercises focused guarded
 runtime and ABI checks. The dependency inventory is evidence for review, not a
 completed license or vulnerability audit.
 
 `python -m native.acceptance --output native-acceptance.json --runs 30`
-compares fresh Python and Rust processes using committed source exports,
+compares fresh Python, explicit Rust and unset-default processes using committed source exports,
 including actual in-memory MCP SDK file writes and extension frame decoding
 plus SDK JSON-RPC validation. Output digests must agree. It reports latency
 percentiles, CPU samples, sampled process-tree RSS and available I/O counters,
 startup/catalog/health and first-use latency. This is not a live Tunnel
-measurement; p99 is exploratory at the default sample count. No default
-backend change or production wheel publication is implied by this workflow.
-
+measurement; p99 is exploratory at the default sample count. The acceptance
+workflow verifies that the default selects Rust when a compatible wheel exists,
+but does not publish production wheels.
 
 ## Managed release wheel staging
 
@@ -75,8 +79,8 @@ For extracted releases, a missing/incompatible selection cannot reuse a
 stale site-packages wheel. Source checkouts retain explicit installed-wheel
 experimentation. Managed native loading is lazy, rechecks the selected
 bundle and does not mutate sys.path or generate bytecode in the staged
-directory. Python remains the default in this packaging change; the
-Rust-preferred default is a separate acceptance-gated change.
+directory. The default selects only a compatible verified managed wheel;
+otherwise it falls back to Python. Explicit strict Rust mode fails closed.
 
 The native wheel must include the exact tracked LICENSE and NOTICE.txt.
 The notice records the complete license texts from the SHA-256-verified

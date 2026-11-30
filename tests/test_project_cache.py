@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 from collections import Counter
@@ -530,8 +531,9 @@ def test_concurrent_metadata_waiters_share_version_reads_during_mutation(
         assert second.result(timeout=5) is result
 
 
+@pytest.mark.parametrize("custom_loader", [False, True])
 def test_metadata_cache_bounds_retries_for_continuous_content_race(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, custom_loader: bool,
 ) -> None:
     from tools.project import index
 
@@ -544,8 +546,9 @@ def test_metadata_cache_bounds_retries_for_continuous_content_race(
         reads += 1
         raise ToolError("project_file_changed_during_parse", "Python source changed while being read")
 
-    monkeypatch.setattr(index, "file_version", changing)
-    cache = PythonMetadataCache(max_files=2, max_bytes=1024 * 1024)
+    monkeypatch.setattr(index, "file_version" if custom_loader else "read_source_snapshot", changing)
+    cache = PythonMetadataCache(max_files=2, max_bytes=1024 * 1024,
+                                loader=build_python_metadata if custom_loader else None)
     with pytest.raises(ToolError) as failure:
         cache.get(target)
     assert failure.value.code == "project_file_changed_during_parse"
@@ -781,3 +784,304 @@ def test_project_discovery_sorts_before_cap(tmp_path: Path) -> None:
 
     assert [path.name for path in files] == ["a.py", "b.py"]
     assert truncated is True
+
+
+def test_default_metadata_parse_uses_exact_hashed_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import index
+
+    target = tmp_path / "race.py"
+    original = b"def old():\n    return 1\n"
+    target.write_bytes(original)
+    stat_before = target.stat()
+    actual_open = index.tokenize.open
+
+    def aba_open(path: Path) -> Any:
+        # Simulate A -> B -> A between version checks while an independently
+        # opened parser sees B. The default cache must never use this second open.
+        target.write_bytes(b"def new():\n    return 2\n")
+        try:
+            import io
+
+            with actual_open(path) as handle:
+                return io.StringIO(handle.read())
+        finally:
+            target.write_bytes(original)
+            os.utime(target, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+
+    monkeypatch.setattr(index.tokenize, "open", aba_open)
+    cache = PythonMetadataCache(max_files=4, max_bytes=1024 * 1024)
+    metadata, version = cache.get_versioned(target)
+    assert metadata.functions[0].qualified_name == "old"
+    assert version.content_sha256 == hashlib.sha256(original).hexdigest()
+    assert cache.get(target) is metadata
+
+
+@pytest.mark.parametrize("source", [
+    b"# coding: latin-1\r\ndef caf\xe9():\r\n    return 'caf\xe9'\r\n",
+    b"\xef\xbb\xbfdef hello():\n    return '\xd8\xb3\xd9\x84\xd8\xa7\xd9\x85'\n",
+    b"def broken(:\n", b"# coding: not-a-codec\n", b"\xffinvalid\n",
+])
+def test_snapshot_metadata_matches_tokenize_open(tmp_path: Path, source: bytes) -> None:
+    target = tmp_path / "encoded.py"
+    target.write_bytes(source)
+    expected = build_python_metadata(target)
+    metadata, version = PythonMetadataCache().get_versioned(target)
+    assert metadata == expected
+    assert version.content_sha256 == hashlib.sha256(source).hexdigest()
+
+
+def test_default_cold_load_reads_source_twice_not_three_times(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import index
+
+    target = tmp_path / "app.py"
+    target.write_bytes(b"def old():\n    return 1\n")
+    reads: list[str] = []
+    snapshot, version = index.read_source_snapshot, index.file_version
+
+    def read_snapshot(path: Path) -> index.SourceSnapshot:
+        reads.append("snapshot")
+        return snapshot(path)
+
+    def read_version(path: Path) -> index.FileVersion:
+        reads.append("version")
+        return version(path)
+
+    monkeypatch.setattr(index, "read_source_snapshot", read_snapshot)
+    monkeypatch.setattr(index, "file_version", read_version)
+    cache = PythonMetadataCache()
+    first = cache.get(target)
+    assert reads == ["snapshot", "version"]
+    assert cache.get(target) is first
+    assert reads == ["snapshot", "version", "version"]
+
+
+def test_context_rejects_metadata_from_transient_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "app.py"
+    original = b"def foo():\n    return 1\n"
+    target.write_bytes(original)
+    stat_before = target.stat()
+    calls = 0
+    original_metadata = service.python_metadata_versioned
+
+    def transient(path: Path) -> tuple[PythonFileMetadata, Any]:
+        nonlocal calls
+        calls += 1
+        if calls != 1:
+            return original_metadata(path)
+        target.write_bytes(b"def bar():\n    return 2\n")
+        try:
+            return original_metadata(path)
+        finally:
+            target.write_bytes(original)
+            os.utime(target, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+
+    monkeypatch.setattr(service, "python_metadata_versioned", transient)
+    cache = project_context.ContextIndexCache(max_entries=4, max_bytes=4 * 1024 * 1024)
+    result = cache.get(tmp_path, 5000)
+    assert result.freshness == "current"
+    assert [item.qualified_name for item in result.definitions] == ["app.foo"]
+    assert calls == 2
+
+
+@pytest.mark.parametrize("retain", [False, True])
+@pytest.mark.parametrize("change", ["none", "handle_ctime", "inode", "mtime"])
+def test_windows_stat_and_fstat_have_different_ctime_meanings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retain: bool, change: str,
+) -> None:
+    from types import SimpleNamespace
+
+    from tools.project import index
+
+    target = tmp_path / "win.py"
+    source = b"def ready():\n    return 1\n"
+    target.write_bytes(source)
+    info = target.stat()
+    # Python 3.12 Windows stat maps ctime to birthtime; fstat retains
+    # actual ChangeTime. The file identity and mtime are otherwise equal.
+    values = dict(st_dev=info.st_dev, st_ino=info.st_ino, st_size=info.st_size,
+                  st_mtime_ns=info.st_mtime_ns, st_birthtime_ns=100)
+    path_info = SimpleNamespace(**values, st_ctime_ns=100)
+    handle_info = SimpleNamespace(**values, st_ctime_ns=200)
+    final = dict(vars(handle_info))
+    if change == "handle_ctime":
+        final["st_ctime_ns"] += 1
+    elif change == "inode":
+        final["st_ino"] += 1
+    elif change == "mtime":
+        final["st_mtime_ns"] += 1
+    stats = iter((handle_info, SimpleNamespace(**final)))
+
+    class FixturePath:
+        def stat(self) -> Any:
+            return path_info
+
+        def open(self, mode: str) -> Any:
+            return target.open(mode)
+
+    monkeypatch.setattr(index, "os", SimpleNamespace(name="nt", fstat=lambda _: next(stats)))
+    fixture = cast(Path, FixturePath())
+    if change != "none":
+        with pytest.raises(ToolError) as error:
+            index._read_version(fixture, retain_source=retain)
+        assert error.value.code == "project_file_changed_during_parse"
+    else:
+        version, data = index._read_version(fixture, retain_source=retain)
+        assert version.content_sha256 == hashlib.sha256(source).hexdigest()
+        assert data == (source if retain else None)
+
+
+@pytest.mark.parametrize("change", ["add", "delete", "rename"])
+def test_context_rechecks_source_membership_during_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str,
+) -> None:
+    target = tmp_path / "app.py"
+    target.write_text("def old():\n    return 1\n", encoding="utf-8")
+    added = tmp_path / "new.py"
+    cache = project_context.ContextIndexCache(max_entries=4, max_bytes=4 * 1024 * 1024)
+    original = project_context._build_context_index
+    attempts = 0
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        attempts += 1
+        result = original(*args, **kwargs)
+        if attempts == 1:
+            if change == "add":
+                added.write_text("def fresh():\n    return 2\n", encoding="utf-8")
+            elif change == "delete":
+                target.unlink()
+            else:
+                target.rename(added)
+        return result
+
+    monkeypatch.setattr(project_context, "_build_context_index", observed)
+    index = cache.get(tmp_path, 5_000)
+    expected = {"app.old", "new.fresh"} if change == "add" else {"new.old"} if change == "rename" else set()
+    assert {item.qualified_name for item in index.definitions} == expected
+    assert index.freshness == "current" and attempts == 2
+    assert cache.get(tmp_path, 5_000) is index
+
+
+def test_context_does_not_publish_continuously_changing_membership(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache = project_context.ContextIndexCache()
+    (tmp_path / "app.py").write_text("def old():\n    return 1\n", encoding="utf-8")
+    original = project_context._build_context_index
+    attempts = 0
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        attempts += 1
+        result = original(*args, **kwargs)
+        (tmp_path / f"new_{attempts}.py").write_text("def fresh():\n    return 2\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(project_context, "_build_context_index", observed)
+    with pytest.raises(ToolError) as failure:
+        cache.get(tmp_path, 5_000)
+    assert failure.value.code == "context_stale"
+    assert attempts == project_context.MAX_CONTEXT_BUILD_ATTEMPTS
+    assert cache.stats()["entries"] == 0
+
+@pytest.mark.parametrize("change", ["add", "delete", "rename", "cap"])
+def test_warm_context_cache_rechecks_membership_after_signature(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str,
+) -> None:
+    target = tmp_path / "b.py"
+    target.write_text("def old():\n    return 1\n", encoding="utf-8")
+    cache = project_context.ContextIndexCache()
+    limit = 1 if change == "cap" else 5_000
+    first = cache.get(tmp_path, limit)
+    assert cache.get(tmp_path, limit) is first
+    original = project_context._file_signature
+    changed = False
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal changed
+        signature = original(*args, **kwargs)
+        if not changed:
+            changed = True
+            if change == "delete":
+                target.unlink()
+            elif change == "rename":
+                target.rename(tmp_path / "a.py")
+            else:
+                (tmp_path / "a.py").write_text("def fresh():\n    return 2\n", encoding="utf-8")
+        return signature
+
+    monkeypatch.setattr(project_context, "_file_signature", observed)
+    result = cache.get(tmp_path, limit)
+    expected = {
+        "add": {"b.old", "a.fresh"},
+        "delete": set(),
+        "rename": {"a.old"},
+        "cap": {"a.fresh"},
+    }[change]
+    assert {item.qualified_name for item in result.definitions} == expected
+    assert result.freshness == "current"
+    assert result.scan_truncated is (change == "cap")
+    assert result is not first
+    assert cache.get(tmp_path, limit) is result
+
+
+def test_warm_context_cache_does_not_return_entry_invalidated_during_recheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "app.py"
+    target.write_text("def old():\n    return 1\n", encoding="utf-8")
+    cache = project_context.ContextIndexCache()
+    first = cache.get(tmp_path, 5_000)
+    original = project_context._discover_python_sources
+    calls = 0
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        result = original(*args, **kwargs)
+        if calls == 2:
+            cache.invalidate(target)
+        return result
+
+    monkeypatch.setattr(project_context, "_discover_python_sources", observed)
+    result = cache.get(tmp_path, 5_000)
+    assert result is not first
+    assert result.freshness == "current"
+
+
+def test_context_source_excerpt_is_bound_to_verified_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "app.py"
+    original = b"def foo():\r\n    return 1\r\n"
+    target.write_bytes(original)
+    stat_before = target.stat()
+    index = project_context.ContextIndexCache().get(tmp_path, 5_000)
+    monkeypatch.setattr(project_context, "build_context_index", lambda *args: index)
+    read_text = Path.read_text
+
+    def transient(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path != target:
+            return read_text(path, *args, **kwargs)
+        target.write_bytes(b"def foo():\r\n    return 2\r\n")
+        try:
+            return read_text(path, *args, **kwargs)
+        finally:
+            target.write_bytes(original)
+            os.utime(target, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+
+    monkeypatch.setattr(Path, "read_text", transient)
+    result = lookup_code_context(tmp_path, "foo", max_depth=0)
+    row = result["definitions"][0]
+    assert row["source"] == "def foo():\n    return 1\n"
+    assert row["snapshot"]["document_digest"] == hashlib.sha256(original).hexdigest()
+
+
+def test_context_source_excerpt_rejects_changed_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "app.py"
+    target.write_bytes(b"def foo():\n    return 1\n")
+    index = project_context.ContextIndexCache().get(tmp_path, 5_000)
+    target.write_bytes(b"def foo():\n    return 2\n")
+    monkeypatch.setattr(project_context, "build_context_index", lambda *args: index)
+
+    with pytest.raises(ToolError) as caught:
+        lookup_code_context(tmp_path, "foo", max_depth=0)
+    assert caught.value.code == "context_stale"

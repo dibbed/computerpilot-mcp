@@ -3,21 +3,46 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+const SPAN_BLOCK_BYTES: usize = 4096;
+
 fn changed_span(before: &[u8], after: &[u8]) -> usize {
     if before == after {
         return 0;
     }
     let common = before.len().min(after.len());
-    let prefix = before
+    let mut prefix = 0;
+    // Equal slices use the optimized byte comparison rather than scanning
+    // every matching byte. Only the first mismatching block needs refinement.
+    while common - prefix >= SPAN_BLOCK_BYTES
+        && before[prefix..prefix + SPAN_BLOCK_BYTES] == after[prefix..prefix + SPAN_BLOCK_BYTES]
+    {
+        prefix += SPAN_BLOCK_BYTES;
+    }
+    prefix += before[prefix..common]
         .iter()
-        .zip(after.iter())
+        .zip(after[prefix..common].iter())
         .take_while(|(left, right)| left == right)
         .count();
-    let suffix = before
+
+    let mut suffix = 0;
+    let remaining = common - prefix;
+    // Bound suffix comparisons by the remaining common span; repetitive
+    // inputs must not count a byte in both the prefix and suffix.
+    while remaining - suffix >= SPAN_BLOCK_BYTES {
+        let before_end = before.len() - suffix;
+        let after_end = after.len() - suffix;
+        if before[before_end - SPAN_BLOCK_BYTES..before_end]
+            != after[after_end - SPAN_BLOCK_BYTES..after_end]
+        {
+            break;
+        }
+        suffix += SPAN_BLOCK_BYTES;
+    }
+    suffix += before[..before.len() - suffix]
         .iter()
         .rev()
-        .zip(after.iter().rev())
-        .take(common - prefix)
+        .zip(after[..after.len() - suffix].iter().rev())
+        .take(remaining - suffix)
         .take_while(|(left, right)| left == right)
         .count();
     before.len().max(after.len()) - prefix - suffix
@@ -90,7 +115,7 @@ fn computerpilot_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{changed_span, structural_depth};
+    use super::{changed_span, structural_depth, SPAN_BLOCK_BYTES};
 
     #[test]
     fn byte_span_not_mismatch_count() {
@@ -99,6 +124,48 @@ mod tests {
         assert_eq!(changed_span(b"abc", b"abc"), 0);
         assert_eq!(changed_span(b"", b"abc"), 3);
         assert_eq!(changed_span(b"aaaa", b"aaaaa"), 1);
+    }
+
+    fn scalar_span(before: &[u8], after: &[u8]) -> usize {
+        let common = before.len().min(after.len());
+        let prefix = before
+            .iter()
+            .zip(after.iter())
+            .take_while(|(left, right)| left == right)
+            .count();
+        let suffix = before
+            .iter()
+            .rev()
+            .zip(after.iter().rev())
+            .take(common - prefix)
+            .take_while(|(left, right)| left == right)
+            .count();
+        before.len().max(after.len()) - prefix - suffix
+    }
+
+    #[test]
+    fn byte_span_matches_scalar_at_block_boundaries() {
+        let block = SPAN_BLOCK_BYTES;
+        for size in [0, 1, block - 1, block, block + 1, 2 * block, 4 * block + 7] {
+            for repeated in [false, true] {
+                let before: Vec<u8> = (0..size)
+                    .map(|i| if repeated { b'a' } else { (i % 251) as u8 })
+                    .collect();
+                assert_eq!(changed_span(&before, &before), 0);
+                for position in [0, 1, block - 1, block, block + 1, size / 2, size] {
+                    let start = position.min(size);
+                    for removed in [0, 1, 3, block] {
+                        let end = (start + removed).min(size);
+                        for inserted in [b"".as_slice(), b"X".as_slice(), b"aaa".as_slice()] {
+                            let after = [&before[..start], inserted, &before[end..]].concat();
+                            let expected = scalar_span(&before, &after);
+                            assert_eq!(changed_span(&before, &after), expected);
+                            assert_eq!(changed_span(&after, &before), expected);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

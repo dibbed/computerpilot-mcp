@@ -154,12 +154,18 @@ def test_action_context_propagates_cooperative_cancellation(
         initial_state=WorkflowState.QUEUED,
     )
     entered = threading.Event()
+    observed = threading.Event()
+    release = threading.Event()
 
     def cooperative(arguments: dict[str, object], timeout: float, context: ActionContext) -> dict[str, object]:
         del arguments, timeout
         entered.set()
         while not context.is_cancel_requested():
             threading.Event().wait(0.01)
+        observed.set()
+        # Keep the action in flight until the caller has inspected the
+        # cancelling state. request_cancel returns a fresh read after commit.
+        assert release.wait(timeout=5)
         raise ActionCancelled("cancel observed")
 
     monkeypatch.setitem(ACTION_HANDLERS, "run_durable_job", cooperative)
@@ -169,7 +175,11 @@ def test_action_context_propagates_cooperative_cancellation(
         future = pool.submit(WorkflowExecutor(store, route_planner=NATIVE_ONLY_ROUTING).execute, workflow_id, owner_id="worker-a")
         assert entered.wait(timeout=5)
         current = store.get(workflow_id)
-        assert store.request_cancel(workflow_id, current["version"])["state"] == "cancelling"
+        try:
+            assert store.request_cancel(workflow_id, current["version"])["state"] == "cancelling"
+            assert observed.wait(timeout=5)
+        finally:
+            release.set()
         result = future.result(timeout=10)
 
     assert result["state"] == "cancelled"

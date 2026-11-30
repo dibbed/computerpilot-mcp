@@ -215,11 +215,11 @@ def extract_text(
     truncated = bounded_end < requested_end or (end_page is not None and end_page > count)
 
     for page_index in range(start_page - 1, bounded_end):
-        raw = _extract_page(reader, page_index)
         remaining = max_chars - chars
         if remaining <= 0:
             truncated = True
             break
+        raw = _extract_page(reader, page_index)
         if len(raw) > remaining:
             pieces.append(raw[:remaining])
             chars += remaining

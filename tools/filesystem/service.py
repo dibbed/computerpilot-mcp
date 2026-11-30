@@ -48,6 +48,11 @@ COMMON_EXCLUDES = {
     "dist",
 }
 
+# Bound internal path capture before decoding or allocating Path objects.
+_RG_PATH_CAPTURE_BYTES = 32 * 1024 * 1024
+_RG_ERROR_CAPTURE_BYTES = 64 * 1024
+_RG_MAX_PATHS = 500_000
+
 _WINDOWS_REPLACE_RETRIES = 8
 _WINDOWS_TRANSIENT_REPLACE_ERRORS = frozenset({5, 32, 33})
 
@@ -993,6 +998,131 @@ def search_by_name_streaming(
     )
 
 
+def _rg_path_records(output: str) -> tuple[list[Path], bool]:
+    """Parse reversible Latin-1 transport into complete UTF-8 paths.
+
+    Invalid UTF-8 filenames cannot be represented safely in the current
+    Unicode wire contract. Omit them and mark the inventory incomplete;
+    never publish a replacement-character alias for another file.
+    """
+    records = output.split("\0", _RG_MAX_PATHS + 1)
+    truncated = bool(records[-1]) or len(records) > _RG_MAX_PATHS + 1
+    matches: list[Path] = []
+    for record in records[:min(len(records) - 1, _RG_MAX_PATHS)]:
+        if not record:
+            continue
+        try:
+            decoded = record.encode("latin-1").decode("utf-8")
+        except UnicodeDecodeError:
+            truncated = True
+            continue
+        matches.append(Path(decoded))
+    return matches, truncated
+
+
+_FALLBACK_FILE_BYTES = 5_000_000
+_FALLBACK_CHUNK_BYTES = 65_536
+
+
+def _fallback_content_match(
+    path: Path, compiled: re.Pattern[str] | None, needle: str, case_sensitive: bool, deadline: float,
+) -> bool | None:
+    """Match a bounded file; None means the cooperative scan deadline elapsed."""
+    if path.stat().st_size > _FALLBACK_FILE_BYTES:
+        return False
+    with path.open("rb") as handle:
+        sample = bytearray()
+        eof = False
+        while len(sample) < _FALLBACK_CHUNK_BYTES:
+            if time.monotonic() >= deadline:
+                return None
+            chunk = handle.read(_FALLBACK_CHUNK_BYTES - len(sample))
+            if not chunk:
+                eof = True
+                break
+            sample.extend(chunk)
+        encoding_sample = bytes(sample)
+        # A full sample can end inside a valid UTF-8 code point. Complete
+        # just that code point, without losing the original bytes or changing
+        # the fallback heuristic for genuinely invalid legacy input.
+        if not eof and not encoding_sample.startswith((
+            codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE,
+            codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE,
+        )) and b"\x00" not in encoding_sample:
+            try:
+                encoding_sample.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                if exc.reason == "unexpected end of data" and exc.end == len(encoding_sample):
+                    lead = encoding_sample[exc.start]
+                    width = 2 if lead < 0xE0 else 3 if lead < 0xF0 else 4
+                    missing = width - (len(encoding_sample) - exc.start)
+                    while missing > 0:
+                        if time.monotonic() >= deadline:
+                            return None
+                        chunk = handle.read(missing)
+                        if not chunk:
+                            eof = True
+                            break
+                        sample.extend(chunk)
+                        missing -= len(chunk)
+                    if not missing:
+                        completed = bytes(sample)
+                        try:
+                            completed.decode("utf-8")
+                        except UnicodeDecodeError:
+                            pass
+                        else:
+                            encoding_sample = completed
+        encoding = _sample_encoding(encoding_sample, path)
+        size = len(sample)
+        if compiled is None:
+            decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder(encoding)(errors="replace"), True)
+            overlap = max(0, len(needle) - 1)
+            carry = ""
+            matched = False
+
+            def consume(raw: bytes, *, final: bool = False) -> None:
+                nonlocal carry, matched
+                text = decoder.decode(raw, final=final)
+                if matched:
+                    return
+                combined = carry + (text if case_sensitive else text.casefold())
+                matched = needle in combined
+                carry = combined[-overlap:] if overlap else ""
+
+            consume(bytes(sample))
+            while not eof:
+                if time.monotonic() >= deadline:
+                    return None
+                chunk = handle.read(min(_FALLBACK_CHUNK_BYTES, _FALLBACK_FILE_BYTES + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > _FALLBACK_FILE_BYTES:
+                    # Even an earlier match must not publish a file that grew beyond the cap.
+                    return False
+                consume(chunk)
+            consume(b"", final=True)
+        else:
+            # Preserve arbitrary regex semantics, including cross-line matches.
+            data = sample
+            while not eof:
+                if time.monotonic() >= deadline:
+                    return None
+                chunk = handle.read(min(_FALLBACK_CHUNK_BYTES, _FALLBACK_FILE_BYTES + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > _FALLBACK_FILE_BYTES:
+                    return False
+                data.extend(chunk)
+            if time.monotonic() >= deadline:
+                return None
+            text = data.decode(encoding, errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+            matched = bool(compiled.search(text))
+    return None if time.monotonic() >= deadline else matched
+
+
 def search_by_content(
     root: Path,
     query: str,
@@ -1006,7 +1136,7 @@ def search_by_content(
 ) -> tuple[list[Path], bool]:
     executable = shutil.which("rg")
     if executable:
-        command = [executable, "--files-with-matches", "--no-messages", "--color", "never"]
+        command = [executable, "--files-with-matches", "--null", "--no-messages", "--color", "never"]
         if not regex:
             command.append("--fixed-strings")
         if not case_sensitive:
@@ -1025,31 +1155,39 @@ def search_by_content(
             command,
             cwd=root,
             timeout_sec=timeout_sec,
-            stdout_limit=None,
-            stderr_limit=None,
+            stdout_limit=_RG_PATH_CAPTURE_BYTES,
+            stderr_limit=_RG_ERROR_CAPTURE_BYTES,
             output_mode="head",
-            encoding="utf-8",
+            # Preserve every output byte; the executor's UTF-8 replacement
+            # decoder would otherwise silently alter invalid POSIX names.
+            encoding="latin-1",
         )
         if result["exit_code"] not in (0, 1):
-            raise ToolError("search_failed", result["stderr"]["text"] or "ripgrep failed.")
-        rg_matches = [Path(line) for line in result["stdout"]["text"].splitlines() if line]
-        return rg_matches, bool(result["stdout"]["truncated"] or result["timed_out"])
-    files, scan_truncated = _walk_files(root, include_hidden, 50_000, exclude_common)
+            message = result["stderr"]["text"].encode("latin-1").decode("utf-8", errors="replace")
+            raise ToolError("search_failed", message or "ripgrep failed.")
+        rg_matches, records_truncated = _rg_path_records(result["stdout"]["text"])
+        return rg_matches, bool(
+            result["stdout"]["truncated"] or result["timed_out"]
+            or not result.get("capture_complete", True) or records_truncated
+        )
+    progress = _WalkProgress()
     flags = 0 if case_sensitive else re.IGNORECASE
     compiled = re.compile(query, flags) if regex else None
     needle = query if case_sensitive else query.casefold()
     fallback_matches: list[Path] = []
-    for path in files:
+    deadline = time.monotonic() + timeout_sec
+    for path in _iter_files(root, include_hidden, 50_000, exclude_common, progress):
+        if time.monotonic() >= deadline:
+            return fallback_matches, True
         relative = str(path.relative_to(root))
         if glob and not fnmatch.fnmatch(relative, glob):
             continue
         try:
-            if path.stat().st_size > 5_000_000:
-                continue
-            text = path.read_text(encoding=detect_encoding(path), errors="replace")
+            matched = _fallback_content_match(path, compiled, needle, case_sensitive, deadline)
         except (OSError, ToolError):
             continue
-        candidate = text if case_sensitive else text.casefold()
-        if compiled.search(text) if compiled else needle in candidate:
+        if matched is None:
+            return fallback_matches, True
+        if matched:
             fallback_matches.append(path)
-    return fallback_matches, scan_truncated
+    return fallback_matches, progress.truncated or time.monotonic() >= deadline

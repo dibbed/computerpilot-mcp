@@ -160,22 +160,35 @@ def test_incompatible_bundle_does_not_install(tmp_path: Path, monkeypatch: pytes
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="fixture wheel has Windows ABI tag")
-def test_real_offline_pip_staging_does_not_import_native(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_real_offline_pip_staging_does_not_import_native(tmp_path: Path) -> None:
     _, payload = _fixture(tmp_path)
     venv = tmp_path / ".venv"
     venv.mkdir()
     (venv / "pyvenv.cfg").touch()
-    # Exercise the actual pip target install with the real running interpreter.
-    # The fixture is deliberately not executable, so importing it would fail.
-    monkeypatch.setattr(sys, "prefix", str(venv))
-    before = list(sys.path)
-
-    def run(command: list[str]) -> int:
-        return subprocess.run(command, check=False, timeout=30, capture_output=True).returncode
-
-    path = bootstrap.stage_bundled_wheel(tmp_path, project_version="0.9.0", run=run)
-    assert path == venv / "managed-native" / payload.sha256
-    assert sys.path == before and "computerpilot_native" not in sys.modules
+    # Default-native full-suite runs may already have imported a source wheel.
+    # Use a fresh process to prove the real offline staging itself never imports
+    # the deliberately non-executable fixture or modifies the import path.
+    script = (
+        "import subprocess, sys\n"
+        "from pathlib import Path\n"
+        "assert 'computerpilot_native' not in sys.modules\n"
+        "from scripts import native_wheel_bootstrap as bootstrap\n"
+        "root = Path(sys.argv[1]).resolve(strict=True)\n"
+        "venv = root / '.venv'\n"
+        "sys.prefix = str(venv)\n"
+        "before = list(sys.path)\n"
+        "assert 'computerpilot_native' not in sys.modules\n"
+        "path = bootstrap.stage_bundled_wheel(root, project_version='0.9.0', "
+        "run=lambda command: subprocess.run(command, check=False, timeout=30, capture_output=True).returncode)\n"
+        "assert path == venv / 'managed-native' / sys.argv[2]\n"
+        "assert sys.path == before and 'computerpilot_native' not in sys.modules\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", script, str(tmp_path), payload.sha256],
+        cwd=Path(__file__).resolve().parents[1], check=False, timeout=60, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (venv / "managed-native" / payload.sha256 / "computerpilot_native/__init__.py").is_file()
 
 
 def test_source_version_mismatch_is_refused(tmp_path: Path) -> None:
