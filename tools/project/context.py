@@ -28,6 +28,7 @@ from tools.project.index import (
     PythonFileMetadata,
     _deep_size,
     file_version,
+    read_source_snapshot,
 )
 from tools.project.intelligence_models import SnapshotEvidence, SymbolKey
 from tools.project.project_types import ProjectInventory, detect_project_types
@@ -935,16 +936,21 @@ def lookup_code_context(
                     for local, target in file.imports
                 )
 
+    indexed_files = {file.relative: file for file in index.files}
     source_remaining = source_max_chars
     if include_source:
         for row, item in zip(definition_rows, selected, strict=True):
             if source_remaining <= 0:
                 row["source_truncated"] = True
                 continue
-            indexed = next(file for file in index.files if file.relative == item.file)
-            if file_version(indexed.path) != indexed.version:
+            indexed = indexed_files[item.file]
+            snapshot = read_source_snapshot(indexed.path)
+            if snapshot.version != indexed.version:
                 raise ToolError("context_stale", "Python source changed after the context index snapshot.")
-            lines = indexed.path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+            # Display the exact bytes that were hashed, not a second unverified
+            # read. Preserve the existing UTF-8 replacement and newline semantics.
+            source = snapshot.data.decode("utf-8", errors="replace")
+            lines = source.replace("\r\n", "\n").replace("\r", "\n").splitlines(keepends=True)
             excerpt = "".join(lines[item.line - 1 : item.end_line])
             row["source"] = excerpt[:source_remaining]
             row["source_truncated"] = len(excerpt) > source_remaining
@@ -983,7 +989,6 @@ def lookup_code_context(
         confidence = str(row.get("confidence", "inferred"))
         confidence_summary[confidence] = confidence_summary.get(confidence, 0) + 1
     missing_inputs = list(index.inventory.missing_inputs) if index.inventory is not None else []
-    indexed_files = {file.relative: file for file in index.files}
     root_digest = hashlib.sha256(canonical_path(index.root).encode("utf-8")).hexdigest()
     for row, definition in zip(definition_rows, selected, strict=True):
         indexed = indexed_files[definition.file]

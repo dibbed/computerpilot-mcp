@@ -1048,3 +1048,40 @@ def test_warm_context_cache_does_not_return_entry_invalidated_during_recheck(
     assert result is not first
     assert result.freshness == "current"
 
+
+def test_context_source_excerpt_is_bound_to_verified_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "app.py"
+    original = b"def foo():\r\n    return 1\r\n"
+    target.write_bytes(original)
+    stat_before = target.stat()
+    index = project_context.ContextIndexCache().get(tmp_path, 5_000)
+    monkeypatch.setattr(project_context, "build_context_index", lambda *args: index)
+    read_text = Path.read_text
+
+    def transient(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path != target:
+            return read_text(path, *args, **kwargs)
+        target.write_bytes(b"def foo():\r\n    return 2\r\n")
+        try:
+            return read_text(path, *args, **kwargs)
+        finally:
+            target.write_bytes(original)
+            os.utime(target, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+
+    monkeypatch.setattr(Path, "read_text", transient)
+    result = lookup_code_context(tmp_path, "foo", max_depth=0)
+    row = result["definitions"][0]
+    assert row["source"] == "def foo():\n    return 1\n"
+    assert row["snapshot"]["document_digest"] == hashlib.sha256(original).hexdigest()
+
+
+def test_context_source_excerpt_rejects_changed_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "app.py"
+    target.write_bytes(b"def foo():\n    return 1\n")
+    index = project_context.ContextIndexCache().get(tmp_path, 5_000)
+    target.write_bytes(b"def foo():\n    return 2\n")
+    monkeypatch.setattr(project_context, "build_context_index", lambda *args: index)
+
+    with pytest.raises(ToolError) as caught:
+        lookup_code_context(tmp_path, "foo", max_depth=0)
+    assert caught.value.code == "context_stale"
