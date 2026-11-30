@@ -426,3 +426,36 @@ def test_startup_recovery_uses_dispatch_marker_written_during_owner_probe(
     store.recover_interrupted()
     row = store.resource_request("late-marker")
     assert row["state"] == "quarantined" and row["reason"] == "stale_native_owner_command_alive"
+
+
+@pytest.mark.parametrize("malformed_first", [False, True])
+def test_startup_owner_cache_never_reuses_death_proof_for_empty_nonce(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, malformed_first: bool,
+) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    valid = "native-owner-999998-123.000000-valid"
+    malformed = "native-owner-999998-123.000000-"
+    _reserve(store, "blocker", "test-owner")
+    owners = [("valid", valid), ("malformed", malformed)]
+    if malformed_first:
+        owners.reverse()
+    for request_id, owner in owners:
+        result = store.reserve_resource_claims(
+            request_id=request_id, owner_token=owner, claims=CLAIMS, category="native.command",
+        )
+        assert result["admitted"] is False
+        assert store.resource_request(request_id)["state"] == "pending"
+    assert store.release_resource_request("blocker", owner_token="test-owner")
+
+    original = psutil.Process
+
+    def dead(pid: int | None = None) -> psutil.Process:
+        if pid == 999998:
+            raise psutil.NoSuchProcess(pid)
+        return original(pid)
+
+    monkeypatch.setattr(psutil, "Process", dead)
+    store.recover_interrupted()
+    assert store.resource_request("valid")["state"] == "released"
+    assert store.resource_request("malformed")["state"] == "pending"
+    assert store.last_native_recovery == {"released": 1, "quarantined": 0}

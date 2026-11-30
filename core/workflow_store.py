@@ -3502,7 +3502,11 @@ class WorkflowStore:
         stale_native: list[tuple[str, str]] = []
         for native in native_rows:
             owner = str(native["owner_token"])
-            identity = owner.rsplit("-", 1)[0]
+            identity, _, nonce = owner.rpartition("-")
+            # An empty nonce is invalid even when another token shares its PID
+            # and creation time. Never reuse that token\x27s process evidence.
+            if not nonce:
+                continue
             if identity not in owner_snapshots:
                 owner_snapshots[identity] = native_resource_owner_alive(owner)
             if owner_snapshots[identity] is False:
