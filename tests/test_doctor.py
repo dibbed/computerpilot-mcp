@@ -405,3 +405,15 @@ def test_doctor_main_loads_secret_with_utf16_and_quotes(root: Path, monkeypatch:
     monkeypatch.setattr(doctor.sys, "argv", ["doctor", "--mode", "tunnel", "--profile", "demo"])
     assert doctor.main() == 0
     assert doctor.os.environ["CONTROL_PLANE_API_KEY"] == "secret-from-doctor-utf16"
+
+
+def test_native_release_manifest_invalidates_startup_fingerprint(root: Path) -> None:
+    from core.config import SETTINGS
+
+    manifest = root / "RELEASE-MANIFEST.json"
+    before = doctor.fingerprint(root, "local-http", "demo")
+    manifest.write_text(json.dumps({
+        "schema_version": 1, "project": "computerpilot-mcp", "version": SETTINGS.version,
+        "source_commit": "a" * 40, "target": "windows-amd64",
+    }), encoding="utf-8")
+    assert doctor.fingerprint(root, "local-http", "demo") != before

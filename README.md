@@ -2,7 +2,7 @@
 
 **Supervised computer use and developer automation over the Model Context Protocol.**
 
-Current source includes the **cross-platform runtime-hardening integration** validated on Linux and Windows and covered by hosted Linux, macOS, and Windows CI. The latest published release remains **0.9.0** ([release notes](docs/V0.9.0-RELEASE-NOTES.md), [validation](docs/V0.9.0-VALIDATION.md)); the hardening work described here is unreleased and no new version or tag is implied. Optional capabilities keep their documented defaults and require operator configuration.
+Current source includes the **cross-platform runtime-hardening integration** validated on Linux and Windows and covered by hosted Linux and Windows CI. macOS is now experimental source compatibility only, without official CI or new release packages. The latest published release remains **0.9.0** ([release notes](docs/V0.9.0-RELEASE-NOTES.md), [validation](docs/V0.9.0-VALIDATION.md)); the hardening work described here is unreleased and no new version or tag is implied. Optional capabilities keep their documented defaults and require operator configuration.
 
 [![Release](https://img.shields.io/github/v/release/dibbed/computerpilot-mcp?label=release)](https://github.com/dibbed/computerpilot-mcp/releases/latest)
 [![CI](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml)
@@ -18,9 +18,9 @@ It is designed for developers who want an agent to do real work on a machine wit
 
 ## Cross-Platform Validation
 
-ComputerPilot MCP has been tested with its **full automated suite and representative real MCP integrations on both Linux and Windows**. macOS passes the same hosted CI matrix and the Platform Release Validation gate; native interactive macOS desktop acceptance is not claimed.
+ComputerPilot MCP has been tested with its **full automated suite and representative real MCP integrations on both Linux and Windows**. Historical macOS CI and Platform Release Validation evidence is retained below; macOS is no longer an official support target.
 
-| Capability / validation | Linux amd64 | Windows amd64 | macOS |
+| Historical capability / validation | Linux amd64 | Windows amd64 | macOS |
 | --- | --- | --- | --- |
 | Automated CI (Python 3.10 and 3.12) | Verified | Verified | Verified |
 | Platform Release Validation | Verified | Verified | Verified |
@@ -169,12 +169,12 @@ The opt-in `native_read_batch` tool reduces multiple independent file-window req
 | Platform | Release label | Validation status | Native desktop / UIA | Notes |
 | --- | --- | --- | --- | --- |
 | Windows amd64 | Supported | CI + Platform Validation + native interactive acceptance | Yes | Full portable core plus Windows desktop capabilities; 152-tool full profile observed |
-| Linux amd64 | Preview | CI + Platform Validation + native Linux acceptance | No | Portable filesystem/documents/terminal/browser/Git/testing/jobs/recovery/workflows; 138-tool POSIX full profile observed |
-| macOS arm64 | Preview | CI + Platform Validation | No | Portable core; browser is the UI automation path; native interactive acceptance not claimed |
-| Linux arm64 | Preview package target | Packaging/updater mapping | No | No dedicated hosted-runner execution claimed |
-| macOS amd64 | Preview package target | Packaging/updater mapping | No | No dedicated hosted-runner execution claimed |
+| Linux amd64 | Supported | CI + Platform Validation + native Linux acceptance | No | Portable filesystem/documents/terminal/browser/Git/testing/jobs/recovery/workflows; 138-tool POSIX full profile observed |
+| macOS arm64 | Unsupported / experimental | Historical coverage only | No | No official CI or new release package |
+| Linux arm64 | Supported release target | Native Backend Acceptance | No | Native wheel and Python ABI acceptance; interactive coverage is limited |
+| macOS amd64 | Unsupported / experimental | Historical coverage only | No | No official CI or new release package |
 
-The release workflow builds five target archives from the same tracked source. Linux and macOS remain labeled **Preview** because the project does not claim exhaustive coverage of every distribution, desktop environment, interactive workflow, or architecture. The portable tool catalog and full authorized OS capabilities are supported on Linux; Windows-only UI Automation is not emulated there. Platform claims and limitations are documented in [Platform support](docs/platform-support.md).
+The release workflow builds three target archives from the same tracked source: Windows amd64 and Linux amd64/arm64. The project does not claim exhaustive coverage of every distribution, desktop environment, interactive workflow, or architecture. Existing macOS source compatibility is retained on a best-effort basis. The portable tool catalog and full authorized OS capabilities are supported on Linux; Windows-only UI Automation is not emulated there. Platform claims and limitations are documented in [Platform support](docs/platform-support.md).
 
 ## Practical Agent Workflows
 
@@ -392,7 +392,7 @@ Never commit `.agent_state/`, `.secrets/`, `.venv/`, logs, local databases, or g
 
 ## Validation and Quality Gates
 
-The repository's normal CI matrix runs on Windows, Linux, and macOS with Python 3.10 and 3.12. Each job installs development dependencies and runs:
+The repository's normal CI matrix runs on Windows and Linux with Python 3.10 and 3.12. Each job installs development dependencies and runs:
 
 - compileall;
 - Ruff;
@@ -401,9 +401,9 @@ The repository's normal CI matrix runs on Windows, Linux, and macOS with Python 
 - MCP health smoke;
 - the full pytest suite.
 
-**Platform Release Validation** runs on Windows, Linux, and macOS with Python 3.12. It executes the launcher and Full Doctor gates, startup/catalog checks, the benchmark, and a multi-workflow restart soak. **Release Packaging Smoke** builds all five archives and validates `SHA256SUMS.txt`.
+**Platform Release Validation** runs on Windows and Linux with Python 3.12. It executes the launcher and Full Doctor gates, startup/catalog checks, the benchmark, and a multi-workflow restart soak. **Release Packaging Smoke** builds all three supported archives and validates `SHA256SUMS.txt`.
 
-Cross-platform hardening evidence:
+Historical cross-platform hardening evidence:
 
 - Linux: hosted CI (**2,516 passed, 24 skipped** at `c33004e`), real MCP stdio/HTTP integration, POSIX cancellation and process-tree recovery, runtime claim reconciliation, real Chromium and Pyright acceptance, and a 181-second live MCP soak with 10,083 calls and no failures.
 - Windows 10 Enterprise x64: full profile at 152 tools, hosted CI (**2,526 passed, 14 skipped** at `c33004e`), local grouped acceptance (**2,505 passed, 35 skipped**) and a final local ungrouped run (**2,508 passed, 35 skipped**), real CMD/PowerShell/process execution, Job Object ownership and cancellation, isolated UI Automation fixture, Chromium uploads/downloads, Pyright, synthetic schema v12 migration, and a 181-second native soak.
@@ -428,13 +428,11 @@ See [Contributing](CONTRIBUTING.md) and [Testing standards](docs/development/TES
 
 The latest **published** release is 0.9.0. The cross-platform hardening described in this README is current source and has not been published as a new version; packaging or tagging it requires a separate release decision.
 
-Published releases contain deterministic source/runtime-controller archives for:
+Future official releases contain deterministic source/runtime-controller archives for (previous published releases retain their original assets):
 
 - Windows amd64
 - Linux amd64
 - Linux arm64
-- macOS amd64
-- macOS arm64
 - `SHA256SUMS.txt`
 
 Each archive includes `RELEASE-MANIFEST.json`. Packaging is built from tracked Git blobs and fails if forbidden runtime, secret, virtualenv, test-cache, or generated-output paths are tracked.
@@ -467,9 +465,9 @@ Historical release notes and validation records remain under `docs/`. Internal l
 ## Known Limits
 
 - Native desktop screenshot/input and semantic UI Automation are Windows-only. Linux and macOS use the portable tools and browser automation instead.
-- Linux and macOS remain labeled **Preview**. The project does not claim exhaustive coverage of every distribution, desktop environment, interactive workflow or architecture.
-- macOS passed hosted CI and Platform Validation, but native interactive desktop acceptance on a physical Mac is not claimed.
-- Linux arm64 and macOS amd64 are package targets without a dedicated native hosted-runner claim.
+- The project does not claim exhaustive coverage of every distribution, desktop environment, interactive workflow or architecture. macOS is unsupported experimental source compatibility.
+- Historical macOS hosted CI and Platform Validation passed, but ongoing validation and native interactive desktop acceptance are not claimed.
+- Linux arm64 has a dedicated Native Backend Acceptance lane; complete interactive acceptance is not claimed.
 - Browser automation requires Playwright and installed browser runtimes. Real Chromium acceptance used disposable local fixtures; public-site behavior, crash recovery and live idle-eviction timing are not universal guarantees.
 - Excel document tools support `.xlsx` and `.xlsm`; macro mutation is accepted only when VBA bytes can be verified unchanged.
 - DOCX mutation is intentionally conservative: `.docm`, tracked changes, comments, headers/footers, arbitrary XML edits, and ambiguous mixed-format replacements are not supported.

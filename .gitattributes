@@ -26,3 +26,8 @@
 *.txt text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+
+# Native release policy hashes the exact locked dependency and notice bytes.
+native/Cargo.lock text eol=lf
+native/LICENSE -text
+native/NOTICE.txt -text

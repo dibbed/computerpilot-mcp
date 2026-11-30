@@ -20,7 +20,7 @@ merge to main
 
 Do not rewrite published release history, force-push release branches, or modify existing release tags.
 
-Use a short-lived branch for each milestone, push tested checkpoints, and create a PR against `main`; branch pushes alone do not trigger the current workflows. Merge after the current head's six CI jobs, three Platform Release Validation jobs and Release Packaging Smoke all succeed. Verify those workflows again on the resulting `main` SHA before starting the next milestone from current `origin/main`. Local, FreeBuff and Cloud work resume from that baseline and fetch the small active branch when needed. The full master plan must never be copied into a checkout; use the agent contract's brief handoff, source and current CI.
+Use a short-lived branch for each milestone, push tested checkpoints, and create a PR against `main`; branch pushes alone do not trigger the current workflows. Merge after the current head's four CI jobs, two Platform Release Validation jobs, Release Packaging Smoke, and all applicable Native Backend Acceptance/Native Kernel Experiment jobs all succeed. Verify those workflows again on the resulting `main` SHA before starting the next milestone from current `origin/main`. Local, FreeBuff and Cloud work resume from that baseline and fetch the small active branch when needed. The full master plan must never be copied into a checkout; use the agent contract's brief handoff, source and current CI.
 
 ## Required GitHub gates
 
@@ -30,13 +30,12 @@ Runs on:
 
 - Windows, Python 3.10 and 3.12
 - Linux, Python 3.10 and 3.12
-- macOS, Python 3.10 and 3.12
 
 Each job runs dependency install, compileall, Ruff, mypy, startup check, health check, and pytest.
 
 ### Platform Release Validation
 
-Runs on Windows, Linux, and macOS with Python 3.12 and executes `scripts.platform_validation`.
+Runs on Windows and Linux with Python 3.12 and executes `scripts.platform_validation`.
 
 The validation runner covers the real host launcher path plus deeper release checks such as Doctor, benchmark, durable jobs, and workflow restart/reconciliation behavior.
 
@@ -49,8 +48,8 @@ Targets:
 - `windows-amd64`
 - `linux-amd64`
 - `linux-arm64`
-- `macos-amd64`
-- `macos-arm64`
+
+Native Backend Acceptance uses exactly these three targets; Native Kernel Experiment uses Windows and Linux. macOS is experimental source compatibility only. Historical release artifacts and evidence remain unchanged.
 
 ## Packaging contract
 
@@ -66,7 +65,7 @@ Each archive includes `RELEASE-MANIFEST.json` with the project, version, target,
 
 Update both `pyproject.toml` and `core/config.py`, the active guides/changelog, versioned release notes and validation record. Preserve historical reports and state the tested SHA/configuration for reused measurements. Packaging validates both versions against the explicit Git ref, never dirty working files. Confirm migration/rollback notes before upgrading a live installation.
 
-Use a PR titled exactly `release: vX.Y.Z` and squash-merge with that exact subject only after all ten head checks pass; a conventional merge subject does not trigger publication. Record release-main SHA and all ten same-SHA checks, then verify the publication workflow, immutable tag target, six assets, independently recomputed archive checksums and manifest source/version/targets. Post-publication evidence may land in a separate docs PR without moving the tag.
+Use a PR titled exactly `release: vX.Y.Z` and squash-merge with that exact subject only after all applicable head checks pass; a conventional merge subject does not trigger publication. Record release-main SHA and all applicable same-SHA checks, then verify the publication workflow, immutable tag target, four assets (three archives plus checksum manifest), independently recomputed archive checksums and manifest source/version/targets. Post-publication evidence may land in a separate docs PR without moving the tag.
 
 ## Release trigger
 
@@ -76,9 +75,9 @@ The publication workflow recognizes a main-branch commit whose subject is exactl
 release: vX.Y.Z
 ```
 
-Before publication it waits for the same SHA to have successful CI and Release Packaging Smoke in addition to the Platform Release Validation event that triggered the workflow.
+Before publication it requires a successful same-repository main-push Platform Release Validation event, and waits for the same SHA to have successful CI, Release Packaging Smoke, and Native Backend Acceptance. All waits share a bounded 40-minute budget. A failed, missing, mismatched, or timed-out gate prevents publication.
 
-The release is built again from that exact SHA, checksums are re-verified, and a versioned release-notes file must exist.
+The release is built again from that exact SHA, checksums are re-verified, and a versioned release-notes file must exist. Native packaging requires all three supported artifacts from one completed successful same-SHA main-push acceptance run and its exact current attempt; partial re-runs cannot assemble a mixed-attempt matrix. The packager authenticates the API metadata, verifies artifact/wheel digests, independent build equality, parity and test reports, and tracked license notices before creating a target archive. A missing or incompatible artifact fails packaging rather than publishing a partial native release. Source-only packages remain available through the explicit manual packaging command without `--native-run-id`, but the guarded publisher always supplies it. On extracted releases, bootstrap stages a compatible wheel offline and leaves incompatible interpreters on Python. The manifest is integrity metadata, not a signature; authenticate the enclosing release archive independently.
 
 ## Publication
 
@@ -86,7 +85,7 @@ A successful publication creates:
 
 - tag `vX.Y.Z`;
 - release title `ComputerPilot MCP vX.Y.Z - Cross-Platform Preview`;
-- five platform archives;
+- three platform archives;
 - `SHA256SUMS.txt`.
 
 If the tag/release already exists, the workflow leaves it unchanged instead of silently overwriting it.

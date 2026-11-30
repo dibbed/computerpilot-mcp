@@ -49,6 +49,16 @@ def release_repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def test_official_release_targets_exclude_macos() -> None:
+    assert SUPPORTED_TARGETS == ("windows-amd64", "linux-amd64", "linux-arm64")
+
+
+@pytest.mark.parametrize("target", ["macos-amd64", "macos-arm64"])
+def test_macos_is_not_a_release_target(target: str) -> None:
+    with pytest.raises(ValueError, match="Unsupported target"):
+        _entries_for_target([], target)
+
+
 def test_target_filter_uses_same_source_inventory_for_all_platforms(release_repo: Path) -> None:
     entries = tracked_entries(release_repo)
     windows = {entry.path for entry in _entries_for_target(entries, "windows-amd64")}
@@ -205,4 +215,91 @@ def test_split_runtime_and_package_versions_fail_before_writing_archive(release_
     output = tmp_path / "refused-artifacts"
     with pytest.raises(RuntimeError, match="Release version mismatch"):
         build_artifact(release_repo, version="0.9.0", target="windows-amd64", output_dir=output)
+    assert not output.exists()
+
+
+def _replacement_commit(root: Path) -> tuple[str, str]:
+    source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    _git(root, "branch", "release-source", source)
+    (root / "README.md").write_text("different\n", encoding="utf-8")
+    _git(root, "add", "README.md")
+    _git(root, "-c", "user.name=Tests", "-c", "user.email=tests@example.invalid", "commit", "-m", "replacement")
+    replacement = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    return source, replacement
+
+
+def _release_member(artifact: Path, name: str) -> bytes:
+    member = f"computerpilot-mcp-v0.2.7/{name}"
+    if artifact.suffix == ".zip":
+        with zipfile.ZipFile(artifact) as archive:
+            return archive.read(member)
+    with tarfile.open(artifact, "r:gz") as archive:
+        stream = archive.extractfile(member)
+        assert stream is not None
+        return stream.read()
+
+
+@pytest.mark.parametrize("target", ["windows-amd64", "linux-amd64"])
+def test_source_ref_moves_after_version_validation(
+    release_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str,
+) -> None:
+    from scripts import package_release
+
+    source, replacement = _replacement_commit(release_repo)
+    original = package_release.validate_version
+
+    def validate_then_move(root: Path, ref: str, version: str) -> None:
+        original(root, ref, version)
+        _git(root, "update-ref", "refs/heads/release-source", replacement, source)
+
+    monkeypatch.setattr(package_release, "validate_version", validate_then_move)
+    artifact = build_artifact(release_repo, version="0.2.7", target=target,
+                              output_dir=tmp_path / "packages", ref="release-source")
+    assert _release_member(artifact.path, "README.md") == b"hello\n"
+    assert json.loads(_release_member(artifact.path, "RELEASE-MANIFEST.json"))["source_commit"] == source
+
+
+def test_all_targets_use_one_source_commit(
+    release_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from scripts import package_release
+
+    source, replacement = _replacement_commit(release_repo)
+    original = package_release.build_artifact
+    output = tmp_path / "packages"
+    built: list[Path] = []
+
+    def build_then_move(root: Path, *, version: str, target: str, output_dir: Path,
+                        ref: str = "HEAD") -> package_release.ArtifactResult:
+        artifact = original(root, version=version, target=target, output_dir=output_dir, ref=ref)
+        built.append(artifact.path)
+        if len(built) == 1:
+            _git(root, "update-ref", "refs/heads/release-source", replacement, source)
+        return artifact
+
+    monkeypatch.setattr(package_release, "PROJECT_ROOT", release_repo)
+    monkeypatch.setattr(package_release, "build_artifact", build_then_move)
+    assert package_release.main(["--version", "0.2.7", "--all", "--ref", "release-source",
+                                 "--output-dir", str(output), "--json"]) == 0
+    assert len(built) == len(SUPPORTED_TARGETS)
+    for artifact in built:
+        assert _release_member(artifact, "README.md") == b"hello\n"
+        assert json.loads(_release_member(artifact, "RELEASE-MANIFEST.json"))["source_commit"] == source
+    assert json.loads(capsys.readouterr().out)["source_commit"] == source
+
+
+def test_local_replace_ref_cannot_substitute_source(release_repo: Path, tmp_path: Path) -> None:
+    source, replacement = _replacement_commit(release_repo)
+    _git(release_repo, "replace", source, replacement)
+    artifact = build_artifact(release_repo, version="0.2.7", target="windows-amd64",
+                              output_dir=tmp_path / "packages", ref=source)
+    assert _release_member(artifact.path, "README.md") == b"hello\n"
+    assert json.loads(_release_member(artifact.path, "RELEASE-MANIFEST.json"))["source_commit"] == source
+
+
+@pytest.mark.parametrize("ref", ["HEAD:README.md", "--help"])
+def test_release_ref_must_resolve_to_commit(release_repo: Path, tmp_path: Path, ref: str) -> None:
+    output = tmp_path / "packages"
+    with pytest.raises(RuntimeError):
+        build_artifact(release_repo, version="0.2.7", target="windows-amd64", output_dir=output, ref=ref)
     assert not output.exists()
