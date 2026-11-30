@@ -723,3 +723,32 @@ def test_context_reuses_one_verified_source_read_for_consecutive_definitions(
         "def alpha():\n    return 3\n", "def beta():\n    return 4\n",
     ]
     assert len({row["symbol_key"]["canonical_workspace"] for row in result["definitions"]}) == 1
+
+
+def test_context_reference_projection_is_bounded_by_global_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.project import context
+
+    (tmp_path / "a.py").write_text(
+        "def alpha():\n    pass\n" + "value = alpha\n" * 1_000, encoding="utf-8",
+    )
+    index = context.build_context_index(tmp_path)
+    monkeypatch.setattr(context, "build_context_index", lambda *args: index)
+    original = context._confidence
+    projections = 0
+
+    def observed(evidence: context.Evidence) -> context.Confidence:
+        nonlocal projections
+        projections += 1
+        return original(evidence)
+
+    monkeypatch.setattr(context, "_confidence", observed)
+    result = context.lookup_code_context(
+        tmp_path, "alpha", max_depth=1, max_relationships=2, offset=997,
+        include_callers=False, include_callees=False, include_tests=False,
+        include_imports=False, include_source=False,
+    )
+    assert result["total"] == 1_000 and result["count"] == 2
+    assert [row["line"] for row in result["references"]] == [1_000, 1_001]
+    assert result["relationships_truncated"] is True
+    assert result["confidence_summary"] == {"inferred": 2}
+    assert projections == 3  # One definition and only two projected references.

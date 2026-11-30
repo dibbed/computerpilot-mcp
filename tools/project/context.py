@@ -847,6 +847,8 @@ def lookup_code_context(
 ) -> dict[str, Any]:
     if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth not in (0, 1, 2):
         raise ValueError("max_depth must be an integer between 0 and 2")
+    if offset < 0 or max_relationships < 0:
+        raise ValueError("Relationship offset and limit must be non-negative")
     index = build_context_index(root, max_files)
     query = symbol.casefold()
     exact_filter = file_filter.casefold().replace("\\", "/") if file_filter and file_filter_exact else None
@@ -934,12 +936,20 @@ def lookup_code_context(
         traversal_truncated = traversal_truncated or budget.truncated
         traversal_reason = budget.reason or traversal_reason
 
+    # Count every matching relationship, but only allocate reference/import
+    # rows inside the requested global window. Caller/callee/test lists are
+    # already bounded by traversal limits.
+    caller_count, callee_count = len(callers), len(callees)
+    total_relationships = caller_count + callee_count
+    page_end = offset + max_relationships
     if max_depth >= 1:
         reference_name = symbol.rsplit(".", 1)[-1].casefold()
-        for file in index.files:
-            if include_references:
+        if include_references:
+            for file in index.files:
                 for reference in file.metadata.references:
-                    if reference.context == "load" and reference.name.casefold() == reference_name:
+                    if reference.context != "load" or reference.name.casefold() != reference_name:
+                        continue
+                    if offset <= total_relationships < page_end:
                         references.append(
                             {
                                 "file": file.relative,
@@ -953,20 +963,38 @@ def lookup_code_context(
                                 "via_qualified_name": None,
                             }
                         )
-            if include_imports and any(item.module == file.module for item in selected):
-                imports.extend(
-                    {
-                        "file": file.relative,
-                        "local": local,
-                        "target": target,
-                        "evidence": "import_bound",
-                        "confidence": _confidence("import_bound"),
-                        "source_kind": SOURCE_KIND,
-                        "depth": 1,
-                        "via_qualified_name": None,
-                    }
-                    for local, target in file.imports
-                )
+                    total_relationships += 1
+        if include_imports:
+            selected_modules = {item.module for item in selected}
+            for file in index.files:
+                if file.module not in selected_modules:
+                    continue
+                start = max(0, offset - total_relationships)
+                stop = max(0, page_end - total_relationships)
+                if start < stop:
+                    imports.extend(
+                        {
+                            "file": file.relative,
+                            "local": local,
+                            "target": target,
+                            "evidence": "import_bound",
+                            "confidence": _confidence("import_bound"),
+                            "source_kind": SOURCE_KIND,
+                            "depth": 1,
+                            "via_qualified_name": None,
+                        }
+                        for local, target in file.imports[start:stop]
+                    )
+                total_relationships += len(file.imports)
+
+    def window(rows: list[dict[str, Any]], start: int) -> list[dict[str, Any]]:
+        return rows[max(0, offset - start):max(0, page_end - start)]
+
+    callers = window(callers, 0)
+    callees = window(callees, caller_count)
+    test_count = len(tests)
+    tests = window(tests, total_relationships)
+    total_relationships += test_count
 
     indexed_files = {file.relative: file for file in index.files}
     source_remaining = source_max_chars
@@ -995,15 +1023,8 @@ def lookup_code_context(
             row["source_truncated"] = len(excerpt) > source_remaining
             source_remaining -= len(row["source"])
 
-    categories = ("callers", "callees", "references", "imports", "tests")
-    groups = (callers, callees, references, imports, tests)
-    tagged = [(category, row) for category, rows in zip(categories, groups, strict=True) for row in rows]
-    page = tagged[offset : offset + max_relationships]
-    paged: dict[str, list[dict[str, Any]]] = {category: [] for category in categories}
-    for category, row in page:
-        paged[category].append(row)
-    callers, callees, references, imports, tests = (paged[category] for category in categories)
-    relationships_truncated = offset + len(page) < len(tagged)
+    page = [*callers, *callees, *references, *imports, *tests]
+    relationships_truncated = offset + len(page) < total_relationships
     incomplete_reasons: list[str] = []
     if index.scan_truncated:
         incomplete_reasons.append("scan_truncated")
@@ -1024,7 +1045,7 @@ def lookup_code_context(
     if index.freshness != "current":
         incomplete_reasons.append("context_stale")
     confidence_summary: dict[str, int] = {}
-    for _category, row in page:
+    for row in page:
         confidence = str(row.get("confidence", "inferred"))
         confidence_summary[confidence] = confidence_summary.get(confidence, 0) + 1
     missing_inputs = list(index.inventory.missing_inputs) if index.inventory is not None else []
@@ -1095,5 +1116,5 @@ def lookup_code_context(
         "count": len(page),
         "offset": offset,
         "limit": max_relationships,
-        "total": len(tagged),
+        "total": total_relationships,
     }
