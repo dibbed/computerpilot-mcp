@@ -245,3 +245,32 @@ def test_supervisor_marks_failed_terminal_delivery_uncertain_without_restart(
         assert result["restart_confirmed"] is False
     finally:
         _close(supervisor)
+
+
+
+def test_sustained_outage_requires_confirmations_and_success_resets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = Supervisor([], readiness_url="http://127.0.0.1:8080/readyz", state_dir=tmp_path)
+    tunnel = _payload(poll_age=0)
+    components = tunnel["components"]
+    assert isinstance(components, dict)
+    control = components["control-plane"]
+    details = control["details"]
+    details.update(last_success=time.time() - 240, consecutive_failures=4)
+    control.update(status="degraded", state="backoff")
+    monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+    try:
+        assert supervisor.transport_snapshot(True)["restart_confirmed"] is False
+        assert supervisor.transport_snapshot(True)["restart_confirmed"] is False
+        result = supervisor.transport_snapshot(True)
+        assert result["diagnosis"] == "POLL_OUTAGE"
+        assert result["restart_confirmed"] is True
+        details.update(last_success=time.time(), consecutive_failures=0)
+        control.update(status="ok", state="idle")
+        result = supervisor.transport_snapshot(True)
+        assert result["diagnosis"] == "HEALTHY"
+        assert result["stall_observations"] == 0
+        assert result["restart_confirmed"] is False
+    finally:
+        _close(supervisor)

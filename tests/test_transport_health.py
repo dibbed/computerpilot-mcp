@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
+
+import pytest
 
 from core.transport_health import classify_transport_health
 
@@ -29,7 +32,7 @@ def _payload(
     response_state: str = "accepted",
     response_in_progress: int = 0,
     last_enqueue_age: float = 1.0,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     return {
         "schema_version": 1,
         "live": True,
@@ -193,3 +196,85 @@ def test_local_and_unknown_modes_fail_safe() -> None:
     unknown = _classify(None)
     assert unknown["diagnosis"] == "UNKNOWN"
     assert unknown["restart_recommended"] is False
+
+
+
+@pytest.mark.parametrize("state", ["backoff", "polling", "stopped", "idle"])
+def test_sustained_poll_outage_survives_reset_of_current_attempt(state: str) -> None:
+    payload = _payload(
+        poll_age=0, control_state=state,
+        consecutive_failures=3 if state in {"backoff", "polling"} else 0,
+    )
+    details = payload["components"]["control-plane"]["details"]
+    details["last_success"] = _iso(240)
+    result = _classify(payload)
+    assert result["diagnosis"] == "POLL_OUTAGE"
+    assert result["restart_recommended"] is True
+    assert result["control_plane"]["last_success_age_seconds"] == 240  # type: ignore[index]
+
+
+def test_new_runtime_with_no_success_can_recover_after_repeated_failures() -> None:
+    payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
+    payload["components"]["control-plane"]["details"].pop("last_success")
+    payload["components"]["response-delivery"] = {
+        "status": "unknown", "state": "not_observed", "details": {"in_progress": 0},
+    }
+    result = _classify(payload)
+    assert result["diagnosis"] == "POLL_OUTAGE"
+    assert result["restart_recommended"] is True
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429])
+def test_outage_does_not_restart_for_client_http_errors(status: int) -> None:
+    payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
+    payload["components"]["control-plane"]["details"].update(
+        last_success=_iso(240), http_status=status,
+    )
+    result = _classify(payload)
+    assert result["diagnosis"] == "POLL_OUTAGE"
+    assert result["restart_recommended"] is False
+
+
+def test_outage_honors_long_server_retry_window() -> None:
+    payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
+    payload["components"]["control-plane"]["details"].update(
+        last_success=_iso(240), next_retry=_iso(-120),
+    )
+    assert _classify(payload)["restart_recommended"] is False
+
+
+@pytest.mark.parametrize("component,field", [
+    ("queue", "depth"), ("dispatcher", "active"), ("response-delivery", "in_progress"),
+])
+def test_outage_requires_explicit_idle_component_evidence(component: str, field: str) -> None:
+    payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
+    payload["components"]["control-plane"]["details"]["last_success"] = _iso(240)
+    payload["components"][component]["details"].pop(field)
+    assert _classify(payload)["restart_recommended"] is False
+    payload["components"][component]["details"][field] = 1
+    assert _classify(payload)["restart_recommended"] is False
+
+
+def test_outage_does_not_interrupt_active_tool_or_uncertain_response() -> None:
+    payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
+    payload["components"]["control-plane"]["details"]["last_success"] = _iso(240)
+    assert _classify(payload, activity={"active_calls": 1})["restart_recommended"] is False
+    payload["components"]["response-delivery"].update(status="degraded", state="failed")
+    assert _classify(payload)["diagnosis"] == "RESPONSE_DELIVERY_STALLED"
+    assert _classify(payload)["restart_recommended"] is False
+
+
+def test_recent_success_and_normal_idle_are_not_outages() -> None:
+    payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
+    payload["components"]["control-plane"]["details"]["last_success"] = _iso(15)
+    assert _classify(payload)["restart_recommended"] is False
+    payload = _payload(poll_age=0, control_state="idle", last_enqueue_age=900)
+    result = _classify(payload)
+    assert result["diagnosis"] == "UPSTREAM_IDLE"
+    assert result["restart_recommended"] is False
+
+
+def test_invalid_success_timestamp_is_not_evidence_of_never_succeeded() -> None:
+    payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
+    payload["components"]["control-plane"]["details"]["last_success"] = "invalid"
+    assert _classify(payload)["restart_recommended"] is False

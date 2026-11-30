@@ -78,6 +78,7 @@ class Settings:
     supervisor_watchdog_drain_sec: int = _env_int("MCP_SUPERVISOR_WATCHDOG_DRAIN_SEC", 2, 1, 30)
     transport_upstream_idle_sec: int = _env_int("MCP_TRANSPORT_UPSTREAM_IDLE_SEC", 300, 30, 86_400)
     tunnel_poll_stall_grace_sec: int = _env_int("MCP_TUNNEL_POLL_STALL_GRACE_SEC", 15, 1, 300)
+    tunnel_poll_outage_sec: int = _env_int("MCP_TUNNEL_POLL_OUTAGE_SEC", 180, 30, 3600)
     tunnel_poll_stall_confirmations: int = _env_int("MCP_TUNNEL_POLL_STALL_CONFIRMATIONS", 3, 1, 20)
     tunnel_poll_watchdog_enabled: bool = _env_bool("MCP_TUNNEL_POLL_WATCHDOG", True)
     mcp_tool_stall_sec: int = _env_int("MCP_TOOL_STALL_SEC", 3_600, 60, 86_400)

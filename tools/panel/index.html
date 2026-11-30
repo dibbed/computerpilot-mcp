@@ -611,6 +611,7 @@ const transportMeaning={
   HEALTHY:'Polling and response delivery are operating normally.',
   UPSTREAM_IDLE:'The control plane is healthy and currently has no command to deliver.',
   POLL_STALLED:'Control-plane polling exceeded its expected deadline.',
+  POLL_OUTAGE:'No successful control-plane poll has been observed within the recovery window.',
   CONTROL_PLANE_BACKOFF:'The tunnel is backing off after a control-plane failure.',
   QUEUE_BACKPRESSURE:'Local command intake is constrained by queue pressure.',
   DISPATCH_STALLED:'A queued command is not progressing through dispatch.',
@@ -695,6 +696,7 @@ function renderTransport(data){
   if(t.restart_confirmed)notes.push('Watchdog recovery confirmed');
   else if(Number(t.stall_observations||0)>0)notes.push('Stall observations '+fmtNum(t.stall_observations)+' / '+fmtNum(t.required_confirmations));
   if(c.last_success)notes.push('Last successful poll '+iso(c.last_success));
+  if(c.outage_age_seconds!=null)notes.push('Poll success gap '+duration(c.outage_age_seconds)+' / '+duration(c.outage_threshold_seconds));
   $('transportReason').textContent=notes.join(' · ')||transportMeaning[d]||'Waiting for transport health.';
 }
 function renderToolActivity(a){

@@ -546,6 +546,7 @@ class Supervisor:
             tunnel_mode=self.health_details_url is not None,
             now=now,
             poll_stall_grace_sec=SETTINGS.tunnel_poll_stall_grace_sec,
+            poll_outage_sec=SETTINGS.tunnel_poll_outage_sec,
             upstream_idle_sec=SETTINGS.transport_upstream_idle_sec,
             mcp_tool_stall_sec=SETTINGS.mcp_tool_stall_sec,
         )
@@ -556,7 +557,7 @@ class Supervisor:
             now=now,
             idle_threshold_sec=SETTINGS.transport_upstream_idle_sec,
         )
-        if summary["diagnosis"] == "POLL_STALLED" and summary["restart_recommended"]:
+        if summary["diagnosis"] in {"POLL_STALLED", "POLL_OUTAGE"} and summary["restart_recommended"]:
             self._transport_stall_observations += 1
         else:
             self._transport_stall_observations = 0
@@ -1042,7 +1043,11 @@ class Supervisor:
                                 if missed >= 3:
                                     state = self.state_snapshot()
                                     if bool(state.get("transport_restart_confirmed")):
-                                        reason = "watchdog_poll_stalled"
+                                        reason = (
+                                            "watchdog_poll_outage"
+                                            if state.get("transport_diagnosis") == "POLL_OUTAGE"
+                                            else "watchdog_poll_stalled"
+                                        )
                                         self.set_state(
                                             last_transport_recovery_at=time.time()
                                         )
@@ -1051,7 +1056,7 @@ class Supervisor:
                                                 {
                                                     "level": "WARN",
                                                     "component": "transport",
-                                                    "msg": "confirmed control-plane poll stall; restarting runtime",
+                                                    "msg": "confirmed control-plane polling failure; restarting runtime",
                                                 }
                                             )
                                         )

@@ -313,7 +313,7 @@ def summarize_transport_history(
             incident_count += 1
             if latest_incident is None:
                 latest_incident = item
-        if diagnosis == "POLL_STALLED":
+        if diagnosis in {"POLL_STALLED", "POLL_OUTAGE"}:
             poll_stall_count += 1
         if item.get("restart_confirmed") is True:
             watchdog_recovery_count += 1
@@ -552,6 +552,7 @@ def config_snapshot() -> dict[str, Any]:
         "supervisor_watchdog_drain_sec",
         "transport_upstream_idle_sec",
         "tunnel_poll_stall_grace_sec",
+        "tunnel_poll_outage_sec",
         "tunnel_poll_stall_confirmations",
         "tunnel_poll_watchdog_enabled",
         "mcp_tool_stall_sec",
