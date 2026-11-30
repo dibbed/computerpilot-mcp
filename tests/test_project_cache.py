@@ -983,3 +983,68 @@ def test_context_does_not_publish_continuously_changing_membership(
     assert failure.value.code == "context_stale"
     assert attempts == project_context.MAX_CONTEXT_BUILD_ATTEMPTS
     assert cache.stats()["entries"] == 0
+
+@pytest.mark.parametrize("change", ["add", "delete", "rename", "cap"])
+def test_warm_context_cache_rechecks_membership_after_signature(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str,
+) -> None:
+    target = tmp_path / "b.py"
+    target.write_text("def old():\n    return 1\n", encoding="utf-8")
+    cache = project_context.ContextIndexCache()
+    limit = 1 if change == "cap" else 5_000
+    first = cache.get(tmp_path, limit)
+    assert cache.get(tmp_path, limit) is first
+    original = project_context._file_signature
+    changed = False
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal changed
+        signature = original(*args, **kwargs)
+        if not changed:
+            changed = True
+            if change == "delete":
+                target.unlink()
+            elif change == "rename":
+                target.rename(tmp_path / "a.py")
+            else:
+                (tmp_path / "a.py").write_text("def fresh():\n    return 2\n", encoding="utf-8")
+        return signature
+
+    monkeypatch.setattr(project_context, "_file_signature", observed)
+    result = cache.get(tmp_path, limit)
+    expected = {
+        "add": {"b.old", "a.fresh"},
+        "delete": set(),
+        "rename": {"a.old"},
+        "cap": {"a.fresh"},
+    }[change]
+    assert {item.qualified_name for item in result.definitions} == expected
+    assert result.freshness == "current"
+    assert result.scan_truncated is (change == "cap")
+    assert result is not first
+    assert cache.get(tmp_path, limit) is result
+
+
+def test_warm_context_cache_does_not_return_entry_invalidated_during_recheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "app.py"
+    target.write_text("def old():\n    return 1\n", encoding="utf-8")
+    cache = project_context.ContextIndexCache()
+    first = cache.get(tmp_path, 5_000)
+    original = project_context._discover_python_sources
+    calls = 0
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        result = original(*args, **kwargs)
+        if calls == 2:
+            cache.invalidate(target)
+        return result
+
+    monkeypatch.setattr(project_context, "_discover_python_sources", observed)
+    result = cache.get(tmp_path, 5_000)
+    assert result is not first
+    assert result.freshness == "current"
+

@@ -317,22 +317,44 @@ class ContextIndexCache:
             if entry_key not in self._entries and entry_key not in self._active:
                 self._generations.pop(entry_key, None)
 
-    def get(self, root: Path, max_files: int) -> ContextIndex:
-        resolved = root.resolve(strict=False)
-        files, truncated = _discover_python_sources(resolved, max_files)
-        try:
-            signature, inventory = _file_signature(files, resolved)
-        except ToolError:
-            raise
-        except OSError as exc:
-            raise ToolError("context_stale", "Project sources changed while the context signature was computed.") from exc
-        entry_key = (canonical_path(resolved), max_files)
+    def _verified_cache_hit(
+        self, root: Path, max_files: int, entry_key: tuple[str, int],
+        signature: SourceSignature, files: tuple[Path, ...], truncated: bool,
+    ) -> tuple[ContextIndex | None, bool]:
+        """Recheck membership after hashing, without holding the cache lock across I/O."""
         with self._lock:
             entry = self._entries.get(entry_key)
-            if (inventory.complete and entry is not None and entry.signature == signature
-                    and entry.index.scan_truncated == truncated):
-                self._entries.move_to_end(entry_key)
-                return entry.index
+            if entry is None or entry.signature != signature or entry.index.scan_truncated != truncated:
+                return None, False
+        observed_files, observed_truncated = _discover_python_sources(root, max_files)
+        if not _same_source_inventory(files, observed_files, truncated, observed_truncated):
+            return None, True
+        with self._lock:
+            if self._entries.get(entry_key) is not entry:
+                return None, False
+            self._entries.move_to_end(entry_key)
+            return entry.index, False
+
+    def get(self, root: Path, max_files: int) -> ContextIndex:
+        resolved = root.resolve(strict=False)
+        entry_key = (canonical_path(resolved), max_files)
+        for _attempt in range(MAX_CONTEXT_BUILD_ATTEMPTS):
+            try:
+                files, truncated = _discover_python_sources(resolved, max_files)
+                signature, inventory = _file_signature(files, resolved)
+                if inventory.complete:
+                    cached, changed = self._verified_cache_hit(
+                        resolved, max_files, entry_key, signature, files, truncated,
+                    )
+                    if cached is not None:
+                        return cached
+                    if changed:
+                        continue
+            except OSError as exc:
+                raise ToolError("context_stale", "Project sources changed while the context signature was computed.") from exc
+            break
+        else:
+            raise ToolError("context_stale", "Project source membership changed during cache validation.")
         self._begin_build(entry_key)
         try:
             flight_key = (*entry_key, signature)
@@ -369,11 +391,21 @@ class ContextIndexCache:
                     last_error = ToolError("context_stale", "Project sources changed during inventory refresh.")
                     continue
                 refresh_inventory = False
+            try:
+                cached, changed = self._verified_cache_hit(
+                    resolved, max_files, entry_key, current_signature, files, truncated,
+                )
+            except OSError:
+                last_error = ToolError("context_stale", "Project sources changed during cache validation.")
+                refresh_inventory = True
+                continue
+            if cached is not None:
+                return cached
+            if changed:
+                last_error = ToolError("context_stale", "Project source membership changed during cache validation.")
+                refresh_inventory = True
+                continue
             with self._lock:
-                entry = self._entries.get(entry_key)
-                if (entry is not None and entry.signature == current_signature
-                        and entry.index.scan_truncated == truncated):
-                    return entry.index
                 generation = self._generations.get(entry_key, 0)
             deadline = time.monotonic() + CONTEXT_INDEX_DEADLINE_SECONDS
             try:
