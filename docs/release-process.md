@@ -76,9 +76,9 @@ The publication workflow recognizes a main-branch commit whose subject is exactl
 release: vX.Y.Z
 ```
 
-Before publication it waits for the same SHA to have successful CI and Release Packaging Smoke in addition to the Platform Release Validation event that triggered the workflow.
+Before publication it requires a successful same-repository main-push Platform Release Validation event, and waits for the same SHA to have successful CI, Release Packaging Smoke, and Native Backend Acceptance. All waits share a bounded 40-minute budget. A failed, missing, mismatched, or timed-out gate prevents publication.
 
-The release is built again from that exact SHA, checksums are re-verified, and a versioned release-notes file must exist.
+The release is built again from that exact SHA, checksums are re-verified, and a versioned release-notes file must exist. Native packaging requires all five artifacts from one completed successful same-SHA main-push acceptance run and its exact current attempt; partial re-runs cannot assemble a mixed-attempt matrix. The packager authenticates the API metadata, verifies artifact/wheel digests, independent build equality, parity and test reports, and tracked license notices before creating a target archive. A missing or incompatible artifact fails packaging rather than publishing a partial native release. Source-only packages remain available through the explicit manual packaging command without `--native-run-id`, but the guarded publisher always supplies it. On extracted releases, bootstrap stages a compatible wheel offline and leaves incompatible interpreters on Python. The manifest is integrity metadata, not a signature; authenticate the enclosing release archive independently.
 
 ## Publication
 

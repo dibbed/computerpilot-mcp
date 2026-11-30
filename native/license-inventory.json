@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "cargo_lock_sha256": "93b380a1aaa358e151c18bf93ecc5972c1b99d98daf0d58a90070ac4f05fee53",
+  "license_sha256": "f4c1d7ba32ef5bcf5cf03e2eefec5825ebafedf50fa330a36700a49c605c1ef4",
+  "notice_sha256": "9eec94fe005da0ab362f2d16bbd7df13209bbe4e37f004ae88432e5d7cc50f35",
+  "rustsec_revision": "ab9242e9d6f90f5921c88571c444e89fe3c190fe",
+  "reviewed_advisories": [
+    "RUSTSEC-2019-0017",
+    "RUSTSEC-2020-0074",
+    "RUSTSEC-2024-0378",
+    "RUSTSEC-2024-0409",
+    "RUSTSEC-2025-0020",
+    "RUSTSEC-2026-0013",
+    "RUSTSEC-2026-0176",
+    "RUSTSEC-2026-0177"
+  ]
+}
