@@ -1041,7 +1041,39 @@ def _fallback_content_match(
                 eof = True
                 break
             sample.extend(chunk)
-        encoding = _sample_encoding(bytes(sample), path)
+        encoding_sample = bytes(sample)
+        # A full sample can end inside a valid UTF-8 code point. Complete
+        # just that code point, without losing the original bytes or changing
+        # the fallback heuristic for genuinely invalid legacy input.
+        if not eof and not encoding_sample.startswith((
+            codecs.BOM_UTF8, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE,
+            codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE,
+        )) and b"\x00" not in encoding_sample:
+            try:
+                encoding_sample.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                if exc.reason == "unexpected end of data" and exc.end == len(encoding_sample):
+                    lead = encoding_sample[exc.start]
+                    width = 2 if lead < 0xE0 else 3 if lead < 0xF0 else 4
+                    missing = width - (len(encoding_sample) - exc.start)
+                    while missing > 0:
+                        if time.monotonic() >= deadline:
+                            return None
+                        chunk = handle.read(missing)
+                        if not chunk:
+                            eof = True
+                            break
+                        sample.extend(chunk)
+                        missing -= len(chunk)
+                    if not missing:
+                        completed = bytes(sample)
+                        try:
+                            completed.decode("utf-8")
+                        except UnicodeDecodeError:
+                            pass
+                        else:
+                            encoding_sample = completed
+        encoding = _sample_encoding(encoding_sample, path)
         size = len(sample)
         if compiled is None:
             decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder(encoding)(errors="replace"), True)
