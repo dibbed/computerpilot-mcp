@@ -93,8 +93,10 @@ def verify(wheel: Path) -> None:
             "kernel = native_kernels()\n"
             "assert kernel is not None and kernel.changed_bytes(b'abc', b'abXc') == 1\n"
             "assert native_backend_status() == {'mode': 'auto', 'state': 'active', 'selected': 'rust'}\n"
-            "target = Path.cwd() / '.venv' / 'managed-native' / os.environ['MCP_NATIVE_MANAGED_SHA']\n"
-            "assert Path(sys.modules['computerpilot_native'].__file__).parent == target / 'computerpilot_native'\n"
+            "target = Path.cwd().resolve(strict=True) / '.venv' / 'managed-native' / os.environ['MCP_NATIVE_MANAGED_SHA']\n"
+            "loaded = Path(sys.modules['computerpilot_native'].__file__).resolve(strict=True)\n"
+            "expected = target / 'computerpilot_native' / '__init__.py'\n"
+            "assert loaded == expected, (str(loaded), str(expected))\n"
             "assert sys.path == before and not list(target.rglob('__pycache__'))\n"
             "print('PASS fresh managed runtime default selection')\n"
         )], cwd=root, env=default_env, check=True, timeout=60)
