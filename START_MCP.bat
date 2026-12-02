@@ -32,6 +32,8 @@ rem Dependency recovery already ran. Report the failure without repeating the in
 if "!MCP_EXIT_CODE!"=="13" exit /b !MCP_EXIT_CODE!
 rem Missing/cancelled key setup should not trigger repeated restarts.
 if "!MCP_EXIT_CODE!"=="17" exit /b !MCP_EXIT_CODE!
+rem A different launcher already owns this workspace.
+if "!MCP_EXIT_CODE!"=="18" exit /b !MCP_EXIT_CODE!
 set /a MCP_FAILURES+=1
 set "MCP_RETRY_SECONDS=5"
 if !MCP_FAILURES! GEQ 2 set "MCP_RETRY_SECONDS=10"

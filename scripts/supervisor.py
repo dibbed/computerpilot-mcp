@@ -36,6 +36,7 @@ from core.errors import ToolError
 from core.executor import _creation_flags
 from core.jobs import JobStore
 from core.lifecycle import lifecycle_control_request
+from core.recovery_budget import TransportRecoveryBudget
 from core.singleflight import SingleFlight
 from core.stall_diagnostics import classify_continuation_state
 from core.transport_health import classify_transport_health, initial_poll_failure_instance
@@ -234,6 +235,7 @@ class Supervisor:
         self.current_tool_activity_path: Path | None = None
         self.current_runtime_health_path: Path | None = None
         self._transport_stall_observations = 0
+        self._recovery_budget = TransportRecoveryBudget()
         self._initial_poll_failure: tuple[str, float] | None = None
         self._last_transport_restart_confirmed: bool | None = None
         self._last_transport_history_at = 0.0
@@ -423,7 +425,9 @@ class Supervisor:
                 values.setdefault("last_state_change_at", time.time())
             self.state.update(values)
 
-    def request_console_shutdown(self, *, force_immediate: bool = False) -> bool:
+    def request_console_shutdown(
+        self, *, force_immediate: bool = False, source: str = "console_interrupt"
+    ) -> bool:
         """First Ctrl+C drains cleanly; a second one (or console close) forces prompt cleanup."""
         with self.lock:
             self._console_interrupt_count += 1
@@ -432,12 +436,12 @@ class Supervisor:
         if forced:
             self.force_stop.set()
             print("\nForce stopping ComputerPilot...", flush=True)
-            self.event("Forced console shutdown requested")
+            self.event(f"Forced console shutdown requested source={source}")
             return True
         print(
             "\nStopping ComputerPilot... Press Ctrl+C again to force exit.", flush=True
         )
-        self.event("Graceful console shutdown requested")
+        self.event(f"Graceful console shutdown requested source={source}")
         return False
 
     def emergency_cleanup(self) -> None:
@@ -531,6 +535,7 @@ class Supervisor:
             "tool_activity": summary.get("tool_activity"),
             "diagnostic_ages": summary.get("diagnostic_ages"),
             "continuation": summary.get("continuation"),
+            "recovery_budget": summary.get("recovery_budget"),
         }
         self.transport_logger.info(
             json.dumps(record, ensure_ascii=False, separators=(",", ":"))
@@ -588,6 +593,23 @@ class Supervisor:
             and self._transport_stall_observations
             >= SETTINGS.tunnel_poll_stall_confirmations
         )
+        budget_now = time.monotonic()
+        control = summary.get("control_plane", {})
+        success_age = control.get("last_success_age_seconds")
+        self._recovery_budget.observe(
+            budget_now,
+            success=(
+                ready is True
+                and summary["diagnosis"] in {"HEALTHY", "UPSTREAM_IDLE"}
+                and control.get("consecutive_failures") == 0
+                and success_age is not None
+                and success_age <= min(control.get("stall_threshold_seconds", 50), 60)
+            ),
+        )
+        summary["recovery_budget"] = self._recovery_budget.snapshot(budget_now)
+        if confirmed and not self._recovery_budget.can_restart(budget_now):
+            confirmed = False
+            summary["reason"] += " Recovery circuit open; waiting for polling or cooldown."
         summary["stall_observations"] = self._transport_stall_observations
         summary["restart_confirmed"] = confirmed
         summary["watchdog_enabled"] = SETTINGS.tunnel_poll_watchdog_enabled
@@ -977,6 +999,7 @@ class Supervisor:
                 )
                 self.event(f"Runtime starting restart_count={attempts}")
                 self._transport_stall_observations = 0
+                self._recovery_budget.observe(time.monotonic(), success=False)
                 self._initial_poll_failure = None
                 self._last_transport_restart_confirmed = None
                 self._last_transport_history_at = 0.0
@@ -1098,12 +1121,17 @@ class Supervisor:
                                 ):
                                     break
                     except KeyboardInterrupt:
-                        self.request_console_shutdown()
+                        self.request_console_shutdown(source="keyboard_interrupt")
                         reason = "user_stop"
                     if self.stop.is_set():
                         reason = "user_stop"
                     elif self.restart.is_set():
                         reason = "user_restart"
+                    if reason in {"watchdog_poll_outage", "watchdog_poll_stalled"}:
+                        self._recovery_budget.record_restart(time.monotonic())
+                        self.event(
+                            f"Transport recovery attempt {self._recovery_budget.attempts}"
+                        )
                     if process.poll() is None and (
                         reason.startswith("watchdog_")
                         or reason in {"user_restart", "user_stop"}
@@ -1821,6 +1849,7 @@ def make_panel(supervisor: Supervisor, port: int) -> ThreadingHTTPServer:
                 self.send_json({"ok": True})
                 return
             if path == "/api/stop":
+                supervisor.event("Graceful shutdown requested source=control_panel")
                 supervisor.stop.set()
                 self.send_json({"ok": True})
                 return
@@ -1860,10 +1889,14 @@ def _install_windows_console_handler(supervisor: Supervisor) -> Any:
         def _ctrl_handler(ctrl_type: int) -> int:
             # 0 = CTRL_C_EVENT, 1 = CTRL_BREAK_EVENT, 2 = CTRL_CLOSE_EVENT, 5 = LOGOFF, 6 = SHUTDOWN
             if ctrl_type in (0, 1):
-                supervisor.request_console_shutdown(force_immediate=(ctrl_type == 1))
+                supervisor.request_console_shutdown(
+                    force_immediate=(ctrl_type == 1),
+                    source="ctrl_c" if ctrl_type == 0 else "ctrl_break",
+                )
                 return 1
             if ctrl_type in (2, 5, 6):
-                supervisor.request_console_shutdown(force_immediate=True)
+                source = {2: "console_close", 5: "logoff", 6: "system_shutdown"}[ctrl_type]
+                supervisor.request_console_shutdown(force_immediate=True, source=source)
                 supervisor.emergency_cleanup()
                 return 1
             return 0
@@ -1948,13 +1981,13 @@ def main(argv: list[str] | None = None) -> int:
     signal_installed = threading.current_thread() is threading.main_thread()
     if signal_installed:
         signal.signal(
-            signal.SIGINT, lambda _signum, _frame: supervisor.request_console_shutdown()
+            signal.SIGINT, lambda _signum, _frame: supervisor.request_console_shutdown(source="sigint")
         )
         if hasattr(signal, "SIGBREAK"):
             signal.signal(
                 signal.SIGBREAK,
                 lambda _signum, _frame: supervisor.request_console_shutdown(
-                    force_immediate=True
+                    force_immediate=True, source="sigbreak"
                 ),
             )
     try:

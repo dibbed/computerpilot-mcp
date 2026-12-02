@@ -12,6 +12,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from core.file_lock import exclusive_file_lock
@@ -373,23 +374,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start", action="store_true", help="Start the Supervisor after validation.")
     args = parser.parse_args(argv)
 
-    try:
-        mode, profile = validate()
-    except BootstrapError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return exc.code
+    with ExitStack() as stack:
+        if args.start:
+            try:
+                stack.enter_context(exclusive_file_lock(
+                    ROOT / ".agent_state" / "supervisor-launch.lock",
+                    timeout_sec=0, label="Supervisor launch",
+                ))
+            except TimeoutError:
+                print("Another launcher owns this workspace.", file=sys.stderr)
+                return 18
+        try:
+            mode, profile = validate()
+        except BootstrapError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return exc.code
 
-    if not args.start:
-        print("[5/5] Validation complete.")
-        return 0
+        if not args.start:
+            print("[5/5] Validation complete.")
+            return 0
 
-    print("[5/5] Starting MCP supervisor...")
-    try:
-        from scripts.supervisor import main as supervisor_main
+        print("[5/5] Starting MCP supervisor...")
+        try:
+            from scripts.supervisor import main as supervisor_main
 
-        return supervisor_main(_supervisor_args(mode, profile))
-    except KeyboardInterrupt:
-        return 130
+            return supervisor_main(_supervisor_args(mode, profile))
+        except KeyboardInterrupt:
+            return 130
 
 
 if __name__ == "__main__":
