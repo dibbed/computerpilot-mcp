@@ -49,7 +49,8 @@ def test_console_interrupt_requests_graceful_then_forced_shutdown(
 ) -> None:
     supervisor = Supervisor([], readiness_url=None, state_dir=tmp_path)
     try:
-        assert supervisor.request_console_shutdown() is False
+        assert supervisor.request_console_shutdown(source="ctrl_c") is False
+        assert "source=ctrl_c" in (tmp_path / "supervisor.log").read_text(encoding="utf-8")
         assert supervisor.stop.is_set()
         assert not supervisor.force_stop.is_set()
         assert "Press Ctrl+C again to force exit" in capsys.readouterr().out
@@ -58,6 +59,19 @@ def test_console_interrupt_requests_graceful_then_forced_shutdown(
         assert supervisor.stop.is_set()
         assert supervisor.force_stop.is_set()
         assert "Force stopping ComputerPilot" in capsys.readouterr().out
+    finally:
+        close_logger(supervisor)
+
+
+@pytest.mark.parametrize("source", ["console_close", "logoff", "system_shutdown", "ctrl_break"])
+def test_forced_console_shutdown_records_source(tmp_path: Path, source: str) -> None:
+    supervisor = Supervisor([], readiness_url=None, state_dir=tmp_path)
+    try:
+        assert supervisor.request_console_shutdown(force_immediate=True, source=source)
+        assert supervisor.force_stop.is_set()
+        assert f"Forced console shutdown requested source={source}" in (
+            tmp_path / "supervisor.log"
+        ).read_text(encoding="utf-8")
     finally:
         close_logger(supervisor)
 

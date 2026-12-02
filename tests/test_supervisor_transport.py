@@ -280,6 +280,33 @@ def test_sustained_outage_requires_confirmations_and_success_resets(
         _close(supervisor)
 
 
+def test_supervisor_budget_blocks_repeated_transport_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = Supervisor([], readiness_url="http://127.0.0.1:8080/readyz", state_dir=tmp_path)
+    clock = [1000.0]
+    monkeypatch.setattr("scripts.supervisor.time.monotonic", lambda: clock[0])
+    tunnel = _payload(poll_age=120)
+    monkeypatch.setattr(supervisor, "_fetch_tunnel_health", lambda: tunnel)
+    try:
+        for attempt in (800.0, 900.0, 999.0):
+            supervisor._recovery_budget.record_restart(attempt)
+        for _ in range(5):
+            result = supervisor.transport_snapshot(True)
+            assert result["diagnosis"] == "POLL_STALLED"
+            assert result["restart_confirmed"] is False
+            assert result["recovery_budget"]["state"] == "open"
+        assert supervisor.state_snapshot()["transport_restart_confirmed"] is False
+        clock[0] = 1899.0
+        result = supervisor.transport_snapshot(True)
+        assert result["recovery_budget"]["state"] == "half_open"
+        assert result["restart_confirmed"] is True
+        history = (tmp_path / "transport-health.jsonl").read_text(encoding="utf-8")
+        assert '"recovery_budget"' in history
+    finally:
+        _close(supervisor)
+
+
 def test_initial_failure_timer_is_monotonic_and_scoped_to_runtime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

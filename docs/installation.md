@@ -86,6 +86,51 @@ MCP_TUNNEL_PROFILE=<profile>
 
 The launcher resolves a verified upstream runtime into `.agent_state/tunnel-runtime/`. The project does not ship the upstream tunnel executable inside its release archives.
 
+## Windows boot/logon recovery
+
+After one successful foreground setup, Windows users can opt in to an
+unprivileged per-user Task Scheduler task. The task runs the usual validated
+launcher without an interactive console, so closing the calling terminal
+does not stop ComputerPilot. It starts at the next **user logon**, not before
+logon; VPN applications such as Throne may need that interactive session.
+
+```powershell
+.\scripts\boot_recovery.ps1 -Action Install -RequireAdapter "throne-tun"
+.\scripts\boot_recovery.ps1 -Action Status
+```
+
+Omit `-RequireAdapter` if no specific adapter is required. The recovery
+wrapper waits for the selected adapter to report up and for the normal
+Windows resolver to resolve `api.openai.com`. It backs off up to 60 seconds
+between checks and writes bounded logs to `.agent_state/boot-recovery.log`.
+These are startup hints, not proof of actual VPN routing or control-plane
+access. No system DNS, proxy, VPN settings, credentials or administrator
+permissions are changed. The actual Tunnel health determines connection
+success. A configured local key file and existing virtual environment are
+required; the task never asks for or embeds a password or key.
+
+The task does not start immediately on installation and never replaces an
+unrelated scheduled task. Use the existing foreground launcher for initial
+setup or diagnosis. A workspace-wide launch lock prevents competing
+bootstrap instances, and the task refuses an already occupied panel.
+Stop Supervisor through its authenticated loopback panel as usual; the
+task does not restart an intentional stop. To disable future logon recovery,
+after stopping the Supervisor, use:
+
+```powershell
+.\scripts\boot_recovery.ps1 -Action Remove
+```
+
+The watchdog now uses actual tunnel poll failure evidence. If a live
+poller is retrying a network failure, it remains running instead of
+restarting. After three transport recovery restarts, the Supervisor
+limits further attempts to one per 15-minute cooldown until at least
+two minutes of continuous fresh healthy polling has been observed.
+The budget survives child runtime replacement (not a full Supervisor
+restart). The existing upstream rejection/retry and active-work safety
+guards remain in force. The transport history includes the recovery
+budget and the Supervisor log records the shutdown source.
+
 ## Release archives
 
 For 0.9.0, read the [upgrade and rollback procedure](V0.9.0-RELEASE-NOTES.md#upgrade-and-rollback) before reusing 0.8.0 state. Workflow/job schemas migrate from 6/3 to 11/4. Drain owners, make consistent SQLite backups and upgrade sharing processes together. An older binary needs matching pre-upgrade state; disabling features does not reverse migrations.

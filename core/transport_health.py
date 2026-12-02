@@ -213,6 +213,20 @@ def classify_transport_health(
         )
     )
 
+    # A recent attempt with a network error is evidence from the tunnel's
+    # actual transport, not from a possibly different system proxy. Let its
+    # own retry loop recover; a stopped or genuinely stuck poller can still
+    # qualify for bounded recovery.
+    attempt_age = _age(now, control_details.get("last_attempt"))
+    network_retry_active = (
+        control_details.get("failure_category") in ("network_error", "timeout")
+        and consecutive_failures > 0
+        and control_state in {"polling", "backoff"}
+        and not poll_stale
+        and attempt_age is not None
+        and attempt_age <= poll_stall_threshold
+    )
+
     active_calls = _integer(activity.get("active_calls")) or 0
     active_age = _age(now, activity.get("oldest_active_started_at"))
     mcp_stalled = active_calls > 0 and active_age is not None and active_age > mcp_tool_stall_sec
@@ -294,9 +308,11 @@ def classify_transport_health(
             f"No successful control-plane poll for {outage_age:.1f}s "
             f"(threshold {outage_threshold:.1f}s; state {control_state})."
         )
-        restart_recommended = idle_for_recovery and not retry_blocked
+        restart_recommended = idle_for_recovery and not retry_blocked and not network_retry_active
         if retry_blocked:
             reason += " Respecting control-plane HTTP error or retry window."
+        elif network_retry_active:
+            reason += " Network failure with active upstream retries; waiting for connectivity."
         elif not idle_for_recovery:
             reason += " Waiting for explicit idle transport evidence."
     elif control_backoff:

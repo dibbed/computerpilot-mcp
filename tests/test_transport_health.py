@@ -239,6 +239,26 @@ def test_outage_does_not_restart_for_client_http_errors(status: int) -> None:
     assert result["restart_recommended"] is False
 
 
+@pytest.mark.parametrize("state", ["backoff", "polling"])
+def test_network_outage_with_live_retry_does_not_restart(state: str) -> None:
+    payload = _payload(poll_age=0, consecutive_failures=4, control_state=state)
+    payload["components"]["control-plane"]["details"].update(
+        last_success=_iso(240), last_attempt=_iso(5), failure_category="network_error",
+    )
+    result = _classify(payload)
+    assert result["diagnosis"] == "POLL_OUTAGE"
+    assert result["restart_recommended"] is False
+    assert "network" in str(result["reason"]).lower()
+
+
+def test_network_error_does_not_mask_abandoned_poller() -> None:
+    payload = _payload(poll_age=0, consecutive_failures=4, control_state="stopped")
+    payload["components"]["control-plane"]["details"].update(
+        last_success=_iso(240), last_attempt=_iso(240), failure_category="network_error",
+    )
+    assert _classify(payload)["restart_recommended"] is True
+
+
 def test_outage_honors_long_server_retry_window() -> None:
     payload = _payload(poll_age=0, consecutive_failures=3, control_state="backoff")
     payload["components"]["control-plane"]["details"].update(
