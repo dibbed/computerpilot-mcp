@@ -2,7 +2,7 @@
 
 **Supervised computer use and developer automation over the Model Context Protocol.**
 
-Current source includes the **cross-platform runtime-hardening integration** validated on Linux and Windows and covered by hosted Linux and Windows CI. macOS is now experimental source compatibility only, without official CI or new release packages. The latest published release remains **0.9.0** ([release notes](../docs/V0.9.0-RELEASE-NOTES.md), [validation](../docs/V0.9.0-VALIDATION.md)); the hardening work described here is unreleased and no new version or tag is implied. Optional capabilities keep their documented defaults and require operator configuration.
+Current source includes the **cross-platform runtime-hardening integration** validated on Linux and Windows and covered by hosted Linux and Windows CI. macOS is now experimental source compatibility only, without official CI or new release packages. Source version **0.10.0** collects this hardening and the recovery/job improvements; see [v0.10.0 release notes](V0.10.0-RELEASE-NOTES.md) and [GitHub Releases](https://github.com/dibbed/computerpilot-mcp/releases) for publication status. The historical [v0.9.0 notes](V0.9.0-RELEASE-NOTES.md) and [validation](V0.9.0-VALIDATION.md) remain unchanged. Optional capabilities keep their documented defaults and require operator configuration.
 
 [![Release](https://img.shields.io/github/v/release/dibbed/computerpilot-mcp?label=release)](https://github.com/dibbed/computerpilot-mcp/releases/latest)
 [![CI](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml)
@@ -426,7 +426,7 @@ See [Contributing](../CONTRIBUTING.md) and [Testing standards](../docs/developme
 
 ## Release Artifacts
 
-The latest **published** release is 0.9.0. The cross-platform hardening described in this README is current source and has not been published as a new version; packaging or tagging it requires a separate release decision.
+The current source version is 0.10.0. Its [release notes](V0.10.0-RELEASE-NOTES.md) describe scope and compatibility. Publication status and immutable artifacts are authoritative on [GitHub Releases](https://github.com/dibbed/computerpilot-mcp/releases); publication requires same-SHA validation.
 
 Future official releases contain deterministic source/runtime-controller archives for (previous published releases retain their original assets):
 

@@ -343,13 +343,14 @@ wheels = [
 
 [[package]]
 name = "computerpilot-mcp"
-version = "0.9.0"
+version = "0.10.0"
 source = { virtual = "." }
 dependencies = [
     { name = "anyio" },
     { name = "charset-normalizer" },
     { name = "mcp", extra = ["cli"] },
     { name = "openpyxl" },
+    { name = "packaging" },
     { name = "pillow" },
     { name = "psutil" },
     { name = "pydantic" },
@@ -375,6 +376,7 @@ requires-dist = [
     { name = "mcp", extras = ["cli"], specifier = ">=2.0,<2.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.17,<2" },
     { name = "openpyxl", specifier = ">=3.1,<4" },
+    { name = "packaging", specifier = ">=24" },
     { name = "pillow", specifier = ">=11,<13" },
     { name = "psutil", specifier = ">=7.0,<8" },
     { name = "pydantic", specifier = ">=2.12,<3" },

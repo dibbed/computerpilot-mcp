@@ -6,6 +6,16 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+## [0.10.0]
+
+### Added and changed
+- Add opt-in Windows logon recovery, background supervision, adapter/DNS startup hints and a workspace-wide launcher lock.
+- Default public durable jobs to workspace-scoped `auto` admission; independent workspaces can overlap, while conflicting resources and explicitly exclusive host-wide work remain coordinated. Preserve legacy job identity and deduplication.
+- Limit sustained polling recovery with a Supervisor-owned circuit breaker and fresh-poll stability checks; avoid restarting an actively retrying network poller or an upstream-rejected connection. Record recovery budget and shutdown source.
+- Integrate verified managed native wheels, exact-source packaging, native-owner recovery hardening and bounded project/search/browser/document optimizations.
+
+See [v0.10.0 release notes](docs/V0.10.0-RELEASE-NOTES.md) for compatibility and validation scope. The dated entries below preserve earlier implementation milestones; the final public job default is `auto` as described above.
+
 ### Platform support
 - 2026-11-30: Limit official CI, native acceptance and future release packaging to Windows amd64 and Linux amd64/arm64. Retain macOS adapters and legacy wheel validation as unsupported experimental source compatibility. Published release history is unchanged.
 
