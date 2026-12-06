@@ -16,6 +16,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from core.file_lock import exclusive_file_lock
+from scripts.launch_intent import automatic_start_blocked, clear_panel_stop
 from scripts.tunnel_runtime import TunnelRuntimeError, clean_control_plane_key, detect_profile, ensure_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -372,7 +373,11 @@ def _supervisor_args(mode: str, profile: str) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start", action="store_true", help="Start the Supervisor after validation.")
+    parser.add_argument("--manual-start", action="store_true", help="Explicitly resume after a panel Stop.")
     args = parser.parse_args(argv)
+    if args.manual_start and not args.start:
+        parser.error("--manual-start requires --start")
+    state_dir = ROOT / ".agent_state"
 
     with ExitStack() as stack:
         if args.start:
@@ -384,6 +389,9 @@ def main(argv: list[str] | None = None) -> int:
             except TimeoutError:
                 print("Another launcher owns this workspace.", file=sys.stderr)
                 return 18
+            if not args.manual_start and automatic_start_blocked(state_dir):
+                print("Stopped from the control panel. Open the launcher manually to resume.", file=sys.stderr)
+                return 18
         try:
             mode, profile = validate()
         except BootstrapError as exc:
@@ -394,6 +402,11 @@ def main(argv: list[str] | None = None) -> int:
             print("[5/5] Validation complete.")
             return 0
 
+        try:
+            clear_panel_stop(state_dir)
+        except OSError as exc:
+            print(f"ERROR: Cannot clear panel stop intent: {type(exc).__name__}", file=sys.stderr)
+            return 18
         print("[5/5] Starting MCP supervisor...")
         try:
             from scripts.supervisor import main as supervisor_main

@@ -152,7 +152,7 @@ def test_windows_launcher_suppresses_batch_interrupt_confirmation() -> None:
     launcher = (bootstrap.ROOT / "START_MCP.bat").read_text(encoding="utf-8")
     assert "setlocal EnableDelayedExpansion" in launcher
     assert '"%~dp0.venv\\Scripts\\python.exe" -m scripts.bootstrap --start' in launcher
-    assert '& set "MCP_EXIT_CODE=!ERRORLEVEL!" & call;' in launcher
+    assert '& set "MCP_EXIT_CODE=!ERRORLEVEL!" & set "MCP_START_INTENT=" & call;' in launcher
 
 
 def test_mode_rejects_unknown_value(monkeypatch: pytest.MonkeyPatch) -> None:

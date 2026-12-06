@@ -15,6 +15,7 @@ from pathlib import Path
 import psutil
 
 from core.file_lock import exclusive_file_lock
+from scripts.launch_intent import automatic_start_blocked
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,6 +54,7 @@ def run_launcher(root: Path) -> int:
     return subprocess.call(
         [str(cmd), "/d", "/c", "START_MCP.bat"],
         cwd=root,
+        env={**os.environ, "MCP_AUTOMATIC_START": "1"},
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -66,6 +68,9 @@ def recover(root: Path, adapter: str | None, logger: logging.Logger) -> int:
         root / ".agent_state" / "boot-recovery.lock", timeout_sec=0, label="boot recovery"
     ):
         while True:
+            if automatic_start_blocked(root / ".agent_state"):
+                logger.info("Panel Stop intent is active; automatic start suppressed.")
+                return 0
             if panel_active():
                 logger.info("Existing control panel detected; no duplicate launch.")
                 return 0
@@ -75,7 +80,10 @@ def recover(root: Path, adapter: str | None, logger: logging.Logger) -> int:
             logger.info("Startup deferred: %s; next check in %ss", status, delay)
             time.sleep(delay)
             delay = min(delay * 2, 60)
-        # Shared bootstrap lock covers the race with a manual launch.
+        if automatic_start_blocked(root / ".agent_state"):
+            logger.info("Panel Stop intent is active; automatic start suppressed.")
+            return 0
+        # Shared bootstrap lock covers the race with a manual launch and Stop.
         logger.info("Network startup hints satisfied; starting normal launcher.")
         result = run_launcher(root)
         logger.info("Launcher exited code=%s; no automatic relaunch after intentional stop.", result)

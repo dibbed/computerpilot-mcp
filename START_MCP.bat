@@ -19,6 +19,10 @@ if not exist "%~dp0.venv\Scripts\python.exe" (
     if not "!MCP_BOOTSTRAP_CODE!"=="0" exit /b !MCP_BOOTSTRAP_CODE!
 )
 
+rem Only a newly opened manual launcher may resume a panel-stopped workspace.
+set "MCP_START_INTENT="
+if not "%MCP_AUTOMATIC_START%"=="1" set "MCP_START_INTENT=--manual-start"
+
 :start_mcp
 rem Keep one capacity policy in the environment inherited by every runtime worker.
 if not defined MCP_MAX_RUNNING_JOBS set "MCP_MAX_RUNNING_JOBS=8"
@@ -26,7 +30,7 @@ if not defined MCP_MAX_RUNNING_ANALYZERS set "MCP_MAX_RUNNING_ANALYZERS=4"
 if exist "%~dp0.agent_state\runtime-settings.cmd" call "%~dp0.agent_state\runtime-settings.cmd"
 rem The trailing CALL clears cmd.exe's pending Ctrl+C batch-confirmation state.
 rem Save ERRORLEVEL first because CALL intentionally resets it.
-"%~dp0.venv\Scripts\python.exe" -m scripts.bootstrap --start & set "MCP_EXIT_CODE=!ERRORLEVEL!" & call;
+"%~dp0.venv\Scripts\python.exe" -m scripts.bootstrap --start !MCP_START_INTENT! & set "MCP_EXIT_CODE=!ERRORLEVEL!" & set "MCP_START_INTENT=" & call;
 
 rem Intentional console shutdown must not enter the crash-restart loop.
 if "!MCP_EXIT_CODE!"=="-1073741510" exit /b !MCP_EXIT_CODE!
@@ -35,7 +39,7 @@ rem Dependency recovery already ran. Report the failure without repeating the in
 if "!MCP_EXIT_CODE!"=="13" exit /b !MCP_EXIT_CODE!
 rem Missing/cancelled key setup should not trigger repeated restarts.
 if "!MCP_EXIT_CODE!"=="17" exit /b !MCP_EXIT_CODE!
-rem A different launcher already owns this workspace.
+rem A different launcher owns this workspace, or panel Stop suppressed this retry.
 if "!MCP_EXIT_CODE!"=="18" exit /b !MCP_EXIT_CODE!
 set /a MCP_FAILURES+=1
 set "MCP_RETRY_SECONDS=5"

@@ -41,6 +41,87 @@ def test_start_lock_refuses_duplicate_before_validation(tmp_path: Path, monkeypa
         assert bootstrap.main(["--start"]) == 18
 
 
+def test_panel_stop_blocks_legacy_automatic_launch_until_explicit_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from scripts import supervisor
+
+    state = tmp_path / ".agent_state"
+    state.mkdir()
+    (state / "panel-stop.json").write_text(json.dumps({"boot_time": boot_recovery.psutil.boot_time()}))
+    monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
+    validate = Mock(return_value=("local-http", None))
+    monkeypatch.setattr(bootstrap, "validate", validate)
+    monkeypatch.setattr(bootstrap, "_supervisor_args", lambda *_: [])
+    launch = Mock(return_value=130)
+    monkeypatch.setattr(supervisor, "main", launch)
+    assert bootstrap.main(["--start"]) == 18
+    validate.assert_not_called()
+    launch.assert_not_called()
+    with exclusive_file_lock(state / "supervisor-launch.lock"):
+        assert bootstrap.main(["--start", "--manual-start"]) == 18
+    assert (state / "panel-stop.json").exists()
+    validate.side_effect = bootstrap.BootstrapError("fixture failure", 13)
+    assert bootstrap.main(["--start", "--manual-start"]) == 13
+    assert (state / "panel-stop.json").exists()
+    validate.side_effect = None
+    assert bootstrap.main(["--start", "--manual-start"]) == 130
+    assert not (state / "panel-stop.json").exists()
+    assert bootstrap.main(["--start"]) == 130
+    assert launch.call_count == 2
+
+
+def test_boot_recovery_respects_panel_stop_before_and_after_network_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    state = tmp_path / ".agent_state"
+    state.mkdir()
+    marker = state / "panel-stop.json"
+    monkeypatch.setattr(boot_recovery, "panel_active", lambda: False)
+    launch = Mock(return_value=130)
+    monkeypatch.setattr(boot_recovery, "run_launcher", launch)
+
+    def ready_after_stop(_adapter: str | None) -> str:
+        marker.write_text(json.dumps({"boot_time": boot_recovery.psutil.boot_time()}))
+        return "ready"
+
+    monkeypatch.setattr(boot_recovery, "network_readiness", ready_after_stop)
+    assert boot_recovery.recover(tmp_path, None, logging.getLogger("test")) == 0
+    launch.assert_not_called()
+    # Existing stop intent blocks without waiting for DNS.
+    monkeypatch.setattr(boot_recovery, "network_readiness", Mock(side_effect=AssertionError("unexpected network probe")))
+    assert boot_recovery.recover(tmp_path, None, logging.getLogger("test")) == 0
+    # A new OS boot permits normal logon recovery.
+    marker.write_text(json.dumps({"boot_time": boot_recovery.psutil.boot_time() - 86400}))
+    monkeypatch.setattr(boot_recovery, "network_readiness", lambda _: "ready")
+    assert boot_recovery.recover(tmp_path, None, logging.getLogger("test")) == 0
+    launch.assert_called_once_with(tmp_path)
+
+
+def test_boot_launcher_marks_automatic_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    call = Mock(return_value=18)
+    monkeypatch.setattr(boot_recovery.subprocess, "call", call)
+    assert boot_recovery.run_launcher(tmp_path) == 18
+    assert call.call_args.kwargs["env"]["MCP_AUTOMATIC_START"] == "1"
+
+
+def test_invalid_stop_intent_fails_closed(tmp_path: Path) -> None:
+    from scripts.launch_intent import automatic_start_blocked, clear_panel_stop
+
+    marker = tmp_path / "panel-stop.json"
+    assert not automatic_start_blocked(tmp_path)
+    for malformed in ("{", "[]", '{"boot_time":null}', '{"boot_time":"NaN"}'):
+        marker.write_text(malformed, encoding="utf-8")
+        assert automatic_start_blocked(tmp_path)
+    clear_panel_stop(tmp_path)
+    assert not automatic_start_blocked(tmp_path)
+
+
 def test_waits_for_required_adapter_before_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     dns = Mock(return_value=[object()])
     monkeypatch.setattr(boot_recovery.socket, "getaddrinfo", dns)

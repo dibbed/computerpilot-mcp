@@ -33,9 +33,12 @@ export MCP_MAX_RUNNING_JOBS="${MCP_MAX_RUNNING_JOBS:-8}"
 export MCP_MAX_RUNNING_ANALYZERS="${MCP_MAX_RUNNING_ANALYZERS:-4}"
 
 failures=0
+manual_start=
+[ "${MCP_AUTOMATIC_START:-0}" = "1" ] || manual_start=--manual-start
 while :; do
-    "$VENV_PYTHON" -m scripts.bootstrap --start
+    "$VENV_PYTHON" -m scripts.bootstrap --start ${manual_start:+$manual_start}
     code=$?
+    manual_start=
     case "$code" in
         13|18|130|143) exit "$code" ;;
     esac

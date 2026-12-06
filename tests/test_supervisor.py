@@ -53,6 +53,7 @@ def test_console_interrupt_requests_graceful_then_forced_shutdown(
         assert "source=ctrl_c" in (tmp_path / "supervisor.log").read_text(encoding="utf-8")
         assert supervisor.stop.is_set()
         assert not supervisor.force_stop.is_set()
+        assert not (tmp_path / "panel-stop.json").exists()
         assert "Press Ctrl+C again to force exit" in capsys.readouterr().out
 
         assert supervisor.request_console_shutdown() is True
@@ -762,7 +763,7 @@ def test_panel_status_controls_and_cross_origin_rejection(tmp_path: Path, monkey
             assert response.headers["Content-Disposition"].startswith("attachment;")
 
         for origin, key in [("https://evil.example", token[1]), (base, "wrong")]:
-            request = urllib.request.Request(base + "/api/restart", data=b"", headers={"Origin": origin, "X-Control-Token": key})
+            request = urllib.request.Request(base + "/api/stop", data=b"", headers={"Origin": origin, "X-Control-Token": key})
             with pytest.raises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(request)
             try:
@@ -770,12 +771,30 @@ def test_panel_status_controls_and_cross_origin_rejection(tmp_path: Path, monkey
             finally:
                 error.value.close()
         assert not supervisor.restart.is_set()
+        assert not supervisor.stop.is_set()
+        marker = tmp_path / "panel-stop.json"
+        assert not marker.exists()
+        stop_request = urllib.request.Request(
+            base + "/api/stop", data=b"", headers={"Origin": base, "X-Control-Token": token[1]},
+        )
+        with monkeypatch.context() as patch:
+            def failed_marker(_path: Path) -> None:
+                raise OSError("fixture disk unavailable")
+
+            patch.setattr(module, "record_panel_stop", failed_marker)
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(stop_request)
+            assert error.value.code == 500
+            error.value.close()
+        assert not supervisor.stop.is_set()
+        assert not marker.exists()
         for action, event in [("restart", supervisor.restart), ("stop", supervisor.stop)]:
             request = urllib.request.Request(base + "/api/" + action, data=b"",
                                              headers={"Origin": base, "X-Control-Token": token[1]})
             with urllib.request.urlopen(request) as response:
                 assert json.load(response)["ok"]
             assert event.is_set()
+            assert marker.exists() == (action == "stop")
         request = urllib.request.Request(base, headers={"Host": "evil.example"})
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(request)

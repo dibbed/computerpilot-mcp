@@ -10,11 +10,15 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize("first_exit,overrides", [(0, None), (7, ("5", "2")), (13, None)])
+@pytest.mark.parametrize("first_exit,overrides,automatic", [
+    (0, None, False), (7, ("5", "2"), True), (13, None, False), (130, None, False), (18, None, True),
+])
 def test_launcher_handles_retry_and_terminal_exits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_exit: int, overrides: tuple[str, str] | None,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_exit: int,
+    overrides: tuple[str, str] | None, automatic: bool,
 ) -> None:
     monkeypatch.delenv("MCP_START_VALIDATE_ONLY", raising=False)
+    monkeypatch.setenv("MCP_AUTOMATIC_START", "1" if automatic else "0")
     for name in ("MCP_MAX_RUNNING_JOBS", "MCP_MAX_RUNNING_ANALYZERS"):
         monkeypatch.delenv(name, raising=False)
     if overrides:
@@ -38,6 +42,8 @@ def test_launcher_handles_retry_and_terminal_exits(
         "if '--start' not in sys.argv: raise SystemExit(99)\n"
         "with Path('scripts/capacity.txt').open('a', encoding='utf-8') as stream:\n"
         "    stream.write(os.getenv('MCP_MAX_RUNNING_JOBS','missing')+' '+os.getenv('MCP_MAX_RUNNING_ANALYZERS','missing')+'\\n')\n"
+        "with Path('scripts/intent.txt').open('a', encoding='utf-8') as stream:\n"
+        "    stream.write(('manual' if '--manual-start' in sys.argv else 'auto')+'\\n')\n"
         "marker = Path('scripts/attempts.txt')\n"
         "if marker.exists():\n"
         "    with marker.open('a', encoding='utf-8') as stream: stream.write('second\\n')\n"
@@ -58,8 +64,10 @@ def test_launcher_handles_retry_and_terminal_exits(
     attempts = (scripts / "attempts.txt").read_text().splitlines()
     capacities = (scripts / "capacity.txt").read_text().splitlines()
     assert capacities == [" ".join(overrides or ("8", "4"))] * len(attempts)
-    if first_exit == 13:
-        assert result.returncode == 13, result.stdout + result.stderr
+    intents = (scripts / "intent.txt").read_text().splitlines()
+    assert intents == ["auto" if automatic else "manual"] + ["auto"] * (len(attempts) - 1)
+    if first_exit in (13, 130, 18):
+        assert result.returncode == first_exit, result.stdout + result.stderr
         assert attempts == ["first"]
         assert "Restarting" not in result.stdout
         return

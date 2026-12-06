@@ -41,6 +41,7 @@ from core.singleflight import SingleFlight
 from core.stall_diagnostics import classify_continuation_state
 from core.transport_health import classify_transport_health, initial_poll_failure_instance
 from core.workflow_store import workflow_store
+from scripts.launch_intent import record_panel_stop
 from scripts.panel_data import (
     build_identity,
     config_snapshot,
@@ -135,6 +136,7 @@ class Supervisor:
         readiness_url: str | None,
         local_http_port: int | None = None,
         state_dir: Path | None = None,
+        launch_intent_dir: Path | None = None,
         grace: float = 90,
         interval: float = 5,
         drain_timeout: float | None = None,
@@ -150,6 +152,7 @@ class Supervisor:
         )
         self.state_dir = state_dir or SETTINGS.state_dir
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.launch_intent_dir = launch_intent_dir or self.state_dir
         self.heartbeat = self.state_dir / f"heartbeat-{uuid.uuid4().hex}"
         self.grace = grace
         self.interval = interval
@@ -1849,6 +1852,12 @@ def make_panel(supervisor: Supervisor, port: int) -> ThreadingHTTPServer:
                 self.send_json({"ok": True})
                 return
             if path == "/api/stop":
+                try:
+                    record_panel_stop(supervisor.launch_intent_dir)
+                except (OSError, psutil.Error) as exc:
+                    supervisor.event(f"Panel stop intent failed: {type(exc).__name__}")
+                    self.send_json({"ok": False, "error": "stop_intent_write_failed"}, status=500)
+                    return
                 supervisor.event("Graceful shutdown requested source=control_panel")
                 supervisor.stop.set()
                 self.send_json({"ok": True})
@@ -1964,7 +1973,10 @@ def main(argv: list[str] | None = None) -> int:
             str(local_http_port),
         ]
         readiness_url = None
-    supervisor = Supervisor(command, readiness_url=readiness_url, local_http_port=local_http_port)
+    supervisor = Supervisor(
+        command, readiness_url=readiness_url, local_http_port=local_http_port,
+        launch_intent_dir=PROJECT_ROOT / ".agent_state",
+    )
     atexit.register(supervisor.emergency_cleanup)
     panel = make_panel(supervisor, args.panel_port)
     thread = threading.Thread(target=panel.serve_forever, daemon=True)

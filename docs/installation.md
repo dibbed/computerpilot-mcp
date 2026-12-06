@@ -113,9 +113,21 @@ The task does not start immediately on installation and never replaces an
 unrelated scheduled task. Use the existing foreground launcher for initial
 setup or diagnosis. A workspace-wide launch lock prevents competing
 bootstrap instances, and the task refuses an already occupied panel.
-Stop Supervisor through its authenticated loopback panel as usual; the
-task does not restart an intentional stop. To disable future logon recovery,
-after stopping the Supervisor, use:
+Stop Supervisor through its authenticated loopback panel as usual. Before
+acknowledging Stop, the panel records a workspace-local atomic
+`.agent_state/panel-stop.json` intent. Automatic launcher retries, including
+legacy bootstrap calls, and Boot Recovery respect the intent for the current
+OS boot. Opening `START_MCP.bat` or `start_mcp.sh` manually resumes after
+validation and the singleton launch lock. Direct bootstrap callers can use
+`--start --manual-start` to explicitly resume. A successful manual start
+restores normal recovery; Restart, console shutdown and crash recovery do
+not create the panel Stop marker. Boot Recovery may resume after a verified
+new boot (based on the OS boot-time observation, with a five-second tolerance).
+Invalid or unreadable intent requires explicit manual start. If persisting
+the intent fails, the panel reports an error instead of falsely acknowledging
+Stop. No task is disabled or removed by the panel.
+
+To disable future logon recovery permanently, after stopping the Supervisor, use:
 
 ```powershell
 .\scripts\boot_recovery.ps1 -Action Remove
