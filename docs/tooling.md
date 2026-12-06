@@ -267,7 +267,7 @@ cancel_job when needed
 
 Durable jobs use persistent state, independent workers, bounded admission control, idempotency keys, status versions, and disk-backed output.
 
-Keep the idempotency key and submitted arguments until you know the outcome. After a lost response, retry the same submission with the same key to recover the original job ID, then use `job_wait` and its output cursors. Wait for the final state and exit code before acting on the result. Raising the worker limit does not increase how many arbitrary commands can execute concurrently under the exclusive claim.
+Keep the idempotency key and submitted arguments until you know the outcome. After a lost response, retry the same submission with the same key to recover the original job ID, then use `job_wait` and its output cursors. Wait for the final state and exit code before acting on the result. The default capacity is four running durable jobs (configurable via `MCP_MAX_RUNNING_JOBS`, 1–256); this is a capacity ceiling, not a recommended host load. Independent jobs can overlap; explicitly exclusive jobs and foreground commands retain their host-wide coordination contract. Known resource conflicts stay queued without reserving a worker. External admission races can still consume a slot until admission, cancellation or expiry. `queue_timeout_sec` covers resource admission through the final pre-dispatch boundary; `timeout_sec` governs execution independently.
 
 Do not place secrets in `idempotency_key` values.
 

@@ -249,8 +249,9 @@ def test_cancel_while_waiting_for_exclusive_resource(
     working.mkdir()
     marker = working / "blocked-output"
     authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
-    # This external resource holder is not a Job, so the scheduler cannot
-    # pre-filter it. The worker must notice cancellation while waiting.
+    # Simulate the race where an external holder appears after the advisory
+    # scheduler snapshot. The admitted worker must still notice cancellation.
+    monkeypatch.setattr(store, "_live_external_claims", lambda: [])
     with managed_resource_claims(
         (path_claim(marker, "write"),),
         category="test.external_holder",
@@ -273,6 +274,102 @@ def test_cancel_while_waiting_for_exclusive_resource(
         assert result["status"] == "cancelled"
         assert time.monotonic() - began < 3
         assert not marker.exists()
+
+
+def test_queue_deadline_includes_external_resource_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.resource_claims import managed_resource_claims
+    from core.workflow_store import WorkflowStore
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    # Exercise the worker's final safety boundary even when the advisory
+    # scheduler snapshot misses an external lock.
+    monkeypatch.setattr(store, "_live_external_claims", lambda: [])
+    marker = tmp_path / "must-not-run"
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    with managed_resource_claims(
+        (path_claim(marker, "write"),),
+        category="test.external_holder", store=authority, timeout_sec=10,
+    ):
+        result = store.submit(
+            [sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).touch()", str(marker)],
+            tmp_path, 15, "resource-queue-deadline", queue_timeout_sec=2,
+            parallel_resources=(path_claim(marker, "write"),),
+        )
+        job_id = str(result["job_id"])
+        time.sleep(3)
+    rows = _await_jobs(store, [job_id], timeout=10)
+    assert rows[0]["status"] == "timed_out"
+    assert not marker.exists()
+
+
+def test_independent_worker_executes_while_external_jobs_wait(tmp_path: Path) -> None:
+    from core.resource_claims import managed_resource_claims
+    from core.workflow_store import WorkflowStore
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    blocked_root = tmp_path / "blocked"
+    blocked_root.mkdir()
+    ids: list[str] = []
+    try:
+        with managed_resource_claims(
+            (path_claim(blocked_root, "write", scope="subtree"),),
+            category="test.external_holder", store=authority, timeout_sec=15,
+        ):
+            for index in range(4):
+                result = store.submit(
+                    [sys.executable, "-V"], tmp_path, 15, f"real-external-{index}",
+                    parallel_resources=(path_claim(blocked_root / str(index), "write"),),
+                )
+                ids.append(str(result["job_id"]))
+            independent = store.submit(
+                [sys.executable, "-V"], tmp_path, 15, "real-external-independent",
+                parallel_resources=(path_claim(tmp_path / "independent", "write"),),
+            )
+            independent_id = str(independent["job_id"])
+            ids.append(independent_id)
+            assert _await_jobs(store, [independent_id], timeout=10)[0]["status"] == "succeeded"
+            assert all(store.get(job_id)["status"] == "queued" for job_id in ids[:-1])
+        assert all(row["status"] == "succeeded" for row in _await_jobs(store, ids, timeout=15))
+    finally:
+        for job_id in ids:
+            if store.get(job_id)["status"] in {"queued", "running"}:
+                store.cancel(job_id)
+
+
+def test_external_resource_waiters_do_not_reserve_all_worker_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import job_scheduler
+    from core.resource_claims import managed_resource_claims
+    from core.workflow_store import WorkflowStore
+
+    monkeypatch.setattr(job_scheduler, "ensure_job_scheduler", lambda store: None)
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    blocked_root = tmp_path / "blocked"
+    blocked_root.mkdir()
+    with managed_resource_claims(
+        (path_claim(blocked_root, "write", scope="subtree"),),
+        category="test.external_holder", store=authority, timeout_sec=10,
+    ):
+        ids = [
+            str(store.submit(
+                [sys.executable, "-V"], tmp_path, 15, f"external-{index}",
+                parallel_resources=(path_claim(blocked_root / str(index), "write"),),
+            )["job_id"])
+            for index in range(4)
+        ]
+        independent = str(store.submit(
+            [sys.executable, "-V"], tmp_path, 15, "external-independent",
+            parallel_resources=(path_claim(tmp_path / "independent", "write"),),
+        )["job_id"])
+        reservations, _ = store.reserve_worker_launches(max_running=4)
+        assert [job_id for job_id, _ in reservations] == [independent]
+        assert store.resource_waiting_ids(ids) == set(ids)
+    reservations, _ = store.reserve_worker_launches(max_running=4)
+    assert len(reservations) == 3
+    assert all(job_id in ids for job_id, _ in reservations)
 
 
 def test_scheduler_skips_resource_blockers_and_fills_independent_slots(

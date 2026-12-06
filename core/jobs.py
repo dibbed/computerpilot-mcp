@@ -6,6 +6,7 @@ import codecs
 import hashlib
 import json
 import math
+import os
 import sqlite3
 import threading
 import time
@@ -20,7 +21,15 @@ import psutil
 from core.artifacts import Delivery, deliver_file
 from core.config import SETTINGS
 from core.errors import ToolError
-from core.resource_claims import ResourceClaim, canonical_claims, claim_sets_conflict, coordination_claim, path_claim
+from core.resource_claims import (
+    RESOURCE_CAPABILITY_ENV,
+    ResourceClaim,
+    canonical_claims,
+    claim_sets_conflict,
+    coordination_claim,
+    native_resource_owner_alive,
+    path_claim,
+)
 from core.resource_locks import RESOURCE_LOCKS
 from core.timings import current_trace_metadata, invocation_trace, validated_trace_metadata
 
@@ -387,6 +396,37 @@ class JobStore:
                     stale,
                 )
 
+    def _live_external_claims(self) -> list[tuple[ResourceClaim, ...]]:
+        """Advisory snapshot of live native non-job holders; never replaces worker admission.
+
+        Ignore unverifiable/stale owners and inaccessible databases so authoritative
+        admission can reconcile or report them. Read before the jobs write transaction
+        to avoid holding one database's write lock while inspecting another.
+        """
+        if os.getenv(RESOURCE_CAPABILITY_ENV):
+            # A nested scheduler may legitimately share its parent's authority.
+            return []
+        authority_path = self.path.parent / "workflows.sqlite3"
+        try:
+            if not authority_path.is_file():
+                return []
+            with closing(sqlite3.connect(authority_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)) as db:
+                rows = db.execute(
+                    "SELECT r.request_id,r.owner_token,c.resource_kind,c.resource_key,c.mode,c.scope "
+                    "FROM workflow_resource_requests r JOIN workflow_resource_claims c ON r.request_id=c.request_id "
+                    "WHERE r.state='active' AND r.category<>'native.job' AND r.owner_token LIKE 'native-owner-%'"
+                ).fetchall()
+            owners: dict[str, bool] = {}
+            groups: dict[str, list[ResourceClaim]] = {}
+            for request_id, owner, kind, key, mode, scope in rows:
+                if owner not in owners:
+                    owners[owner] = native_resource_owner_alive(owner) is True
+                if owners[owner]:
+                    groups.setdefault(request_id, []).append(ResourceClaim(kind, key, mode, scope))
+            return [tuple(claims) for claims in groups.values()]
+        except (sqlite3.Error, OSError, ValueError):
+            return []
+
     def reserve_worker_launches(
         self,
         *,
@@ -402,6 +442,7 @@ class JobStore:
 
         self._recover_stale_launch_reservations(db)
         self._reconcile_active_rows(db)
+        external = self._live_external_claims()
         now = time.time()
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -461,8 +502,13 @@ class JobStore:
                         for row in rows:
                             job_id = str(row["id"])
                             cursor = (float(row["created"]), job_id)
-                            wanted = job_resource_claims(json.loads(row["spec"]))
+                            spec = json.loads(row["spec"])
+                            wanted = job_resource_claims(spec)
                             if any(claim_sets_conflict(wanted, held) for held in occupying):
+                                continue
+                            if not spec.get("_resource_capability") and any(
+                                claim_sets_conflict(wanted, held) for held in external
+                            ):
                                 continue
                             token = uuid.uuid4().hex
                             claimed = db.execute(
@@ -600,34 +646,44 @@ class JobStore:
     def mark_may_dispatch(
         self, job_id: str, *, worker_pid: int, worker_created: float, db: sqlite3.Connection | None = None,
     ) -> bool:
-        """Serialize the last no-effect boundary with cancellation under the job authority."""
+        """Serialize the last no-effect boundary with cancellation and queue expiry."""
         if db is None:
             with closing(self.connect()) as connection:
                 return self.mark_may_dispatch(job_id, worker_pid=worker_pid, worker_created=worker_created, db=connection)
         with db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            now = time.time()
             admitted = db.execute(
                 "UPDATE jobs SET dispatch_phase='may_dispatch',updated=?,version=version+1 "
                 "WHERE id=? AND status='running' AND cancel_requested=0 AND dispatch_phase='pending' "
-                "AND worker_pid=? AND worker_created=?",
-                (time.time(), job_id, worker_pid, worker_created),
+                "AND worker_pid=? AND worker_created=? AND (queue_deadline IS NULL OR queue_deadline>?)",
+                (now, job_id, worker_pid, worker_created, now),
             ).rowcount == 1
             if not admitted:
                 db.execute(
                     "UPDATE jobs SET status='cancelled',updated=?,version=version+1 "
                     "WHERE id=? AND worker_pid=? AND worker_created=? AND status='running' "
                     "AND dispatch_phase='pending' AND cancel_requested=1",
-                    (time.time(), job_id, worker_pid, worker_created),
+                    (now, job_id, worker_pid, worker_created),
+                )
+                db.execute(
+                    "UPDATE jobs SET status='timed_out',error=?,updated=?,version=version+1 "
+                    "WHERE id=? AND worker_pid=? AND worker_created=? AND status='running' "
+                    "AND dispatch_phase='pending' AND queue_deadline IS NOT NULL AND queue_deadline<=?",
+                    (QUEUE_TIMEOUT_ERROR, now, job_id, worker_pid, worker_created, now),
                 )
             return admitted
 
     def resource_waiting_ids(self, job_ids: Sequence[str]) -> set[str]:
-        """Best-effort, read-only view of queued jobs blocked by other durable jobs.
+        """Best-effort view of queued jobs blocked by durable jobs or live native holders.
 
         The authoritative status remains 'queued'. These advisory labels do not
         create new persisted states or consume worker slots.
         """
         if not job_ids:
             return set()
+        external = self._live_external_claims()
         with closing(self.connect()) as db:
             held = [
                 job_resource_claims(json.loads(row[0]))
@@ -642,10 +698,16 @@ class JobStore:
                 f"AND cancel_requested=0 AND id IN ({placeholders})",
                 tuple(job_ids),
             )
-            return {
-                str(row["id"]) for row in rows
-                if any(claim_sets_conflict(job_resource_claims(json.loads(row["spec"])), claim) for claim in held)
-            }
+            blocked: set[str] = set()
+            for row in rows:
+                spec = json.loads(row["spec"])
+                wanted = job_resource_claims(spec)
+                if any(claim_sets_conflict(wanted, claim) for claim in held) or (
+                    not spec.get("_resource_capability")
+                    and any(claim_sets_conflict(wanted, claim) for claim in external)
+                ):
+                    blocked.add(str(row["id"]))
+            return blocked
 
     def get(self, job_id: str) -> dict[str, Any]:
         return self._public(self._reconcile([self._status_raw(job_id)])[0])

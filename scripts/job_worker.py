@@ -19,7 +19,7 @@ from core.audit import audit_action
 from core.config import SETTINGS
 from core.errors import ToolError
 from core.executor import _creation_flags
-from core.jobs import JobStore, job_resource_claims
+from core.jobs import QUEUE_TIMEOUT_ERROR, JobStore, job_resource_claims
 from core.process_ownership import OwnedProcess, spawn_owned_process
 from core.resource_claims import (
     RESOURCE_CAPABILITY_ENV,
@@ -135,6 +135,7 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
             time.sleep(_admission_poll_interval(admission_attempt))
             admission_attempt += 1
         resource_stack: ExitStack | None = None
+        queue_limited_admission = False
         try:
             row = _row(db, job_id)
             if row["cancel_requested"]:
@@ -149,11 +150,16 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                     raise ToolError("resource_capability_invalid", "Internal resource capability is malformed.")
                 resource_stack.enter_context(resource_capability(inherited_capability))
             has_parent_capability = current_resource_capability() is not None
+            admission_timeout = float(spec["timeout_sec"])
+            if row["queue_deadline"] is not None:
+                remaining = float(row["queue_deadline"]) - time.time()
+                queue_limited_admission = remaining <= admission_timeout
+                admission_timeout = max(0.001, min(admission_timeout, remaining))
             capability = resource_stack.enter_context(
                 managed_resource_claims(
                     job_resource_claims(spec),
                     category="native.job",
-                    timeout_sec=float(spec["timeout_sec"]),
+                    timeout_sec=admission_timeout,
                     db_path=path.parent / "workflows.sqlite3",
                     quarantine_on_error=True,
                     cancel_event=_DbCancellationEvent(db, job_id),
@@ -276,10 +282,13 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                     error += f"; ownership cleanup failed ({type(cleanup_error).__name__})"
             try:
                 cancelled_during_admission = isinstance(exc, ToolError) and exc.code == "resource_admission_cancelled"
+                expired_during_admission = (
+                    queue_limited_admission and isinstance(exc, ToolError) and exc.code == "resource_admission_timeout"
+                )
+                status = "cancelled" if cancelled_during_admission else "timed_out" if expired_during_admission else "failed"
                 _update(
-                    db, job_id,
-                    status="cancelled" if cancelled_during_admission else "failed",
-                    error=None if cancelled_during_admission else error,
+                    db, job_id, status=status,
+                    error=None if cancelled_during_admission else QUEUE_TIMEOUT_ERROR if expired_during_admission else error,
                 )
             except sqlite3.Error:
                 # Recovery path only: a broken worker connection must still make
