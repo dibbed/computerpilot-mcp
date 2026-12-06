@@ -129,6 +129,7 @@ def test_submit_job_forwards_optional_queue_timeout(tmp_path: Path, monkeypatch:
             encoding: str = "utf-8",
             *,
             queue_timeout_sec: float | None = None,
+            workspace_default: bool = False,
         ) -> dict[str, object]:
             captured.update(
                 command=command,
@@ -137,6 +138,7 @@ def test_submit_job_forwards_optional_queue_timeout(tmp_path: Path, monkeypatch:
                 request_key=request_key,
                 encoding=encoding,
                 queue_timeout_sec=queue_timeout_sec,
+                workspace_default=workspace_default,
             )
             return {"ok": True, "job_id": "0" * 32, "status": "queued", "version": 1}
 
@@ -162,6 +164,7 @@ def test_submit_job_forwards_optional_queue_timeout(tmp_path: Path, monkeypatch:
     assert captured["command"] == ["python", "-V"]
     assert captured["timeout_sec"] == 12
     assert captured["queue_timeout_sec"] == 3
+    assert captured["workspace_default"] is True
     assert captured["request_key"] == "queue-key"
 
 

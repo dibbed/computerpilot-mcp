@@ -142,6 +142,29 @@ def test_poll_stall_uses_deadline_plus_grace() -> None:
     assert result["restart_recommended"] is True
 
 
+@pytest.mark.parametrize("kind", ["active_call", "queued", "dispatching", "delivering", "retry_after", "missing_idle_evidence"])
+def test_stale_poll_does_not_restart_without_safe_recovery_evidence(kind: str) -> None:
+    payload = _payload(poll_age=120)
+    activity: dict[str, object] | None = None
+    if kind == "active_call":
+        activity = {"active_calls": 1}
+    elif kind == "queued":
+        payload["components"]["queue"]["details"]["depth"] = 1
+    elif kind == "dispatching":
+        payload["components"]["dispatcher"]["details"]["active"] = 1
+    elif kind == "delivering":
+        payload["components"]["response-delivery"]["details"]["in_progress"] = 1
+    elif kind == "retry_after":
+        payload["components"]["control-plane"]["details"].update(
+            last_error=_iso(1), next_retry=_iso(-120),
+        )
+    else:
+        payload["components"]["queue"]["details"].pop("depth")
+    result = _classify(payload, activity=activity)
+    assert result["diagnosis"] == "POLL_STALLED"
+    assert result["restart_recommended"] is False
+
+
 def test_queue_backpressure_takes_precedence_over_stale_poll() -> None:
     result = _classify(
         _payload(

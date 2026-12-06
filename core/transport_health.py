@@ -300,7 +300,11 @@ def classify_transport_health(
             f"Control-plane poll age {poll_age:.1f}s exceeded the derived "
             f"{poll_stall_threshold:.1f}s stall threshold."
         )
-        restart_recommended = True
+        restart_recommended = idle_for_recovery and not retry_blocked
+        if retry_blocked:
+            reason += " Respecting control-plane HTTP error or retry window."
+        elif not idle_for_recovery:
+            reason += " Waiting for explicit idle transport evidence."
     elif outage_observed and outage_age is not None:
         diagnosis = "POLL_OUTAGE"
         severity = "bad"

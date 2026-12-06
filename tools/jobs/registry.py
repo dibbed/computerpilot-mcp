@@ -102,10 +102,8 @@ def register(mcp: MCPServer, *, store_getter: Callable[[], JobStore] | None = No
         execution_mode: Literal["auto", "exclusive", "declared"] = "auto",
         resources: Annotated[list[JobResourceSpec] | None, Field(max_length=32)] = None,
     ) -> dict[str, Any]:
-        """Durable job; auto locks cwd subtree or supplied resources. Independent workspaces overlap.
-
-        Use exclusive for unknown/global effects; declare all shared resources. Accepted is not success.
-        """
+        """Durable job; auto scopes cwd or resources. Declare shared resources; use exclusive for global/unknown effects.
+        Accepted is not success; check final job_status."""
         working = resolve_path(cwd)
         declared = _declared_resources(str(working), execution_mode, resources)
         audit_action("submit_job", target=working, details={"executable": executable, "execution_mode": execution_mode})
@@ -131,10 +129,8 @@ def register(mcp: MCPServer, *, store_getter: Callable[[], JobStore] | None = No
     def submit_jobs(
         jobs: Annotated[list[BatchJobSpec], Field(min_length=1, max_length=16)],
     ) -> dict[str, Any]:
-        """Submit up to 16 jobs; auto scopes each to cwd or supplied resources.
-
-        Same-cwd jobs need independent declared resources to overlap; use exclusive for global effects.
-        """
+        """Submit up to 16 jobs; auto scopes cwd or resources.
+        Same-cwd jobs need independent claims to overlap; use exclusive for global effects."""
         keys = [job.idempotency_key for job in jobs]
         if len(set(keys)) != len(keys):
             raise ToolError("duplicate_job_request_key", "Each batch item requires a distinct idempotency key.")
