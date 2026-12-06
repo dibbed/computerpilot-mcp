@@ -6,6 +6,15 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+## [0.10.1]
+
+### Fixed
+- Enforce durable job queue deadlines during resource admission and at the final pre-dispatch boundary; an expired job cannot start its command.
+- Keep jobs blocked by observable live native resource holders queued instead of reserving every worker slot. Independent jobs can run while those resources remain occupied; authoritative resource admission and ownership safeguards remain in place.
+- Add regression coverage for external resource contention, queue expiry and independent worker progress.
+
+See [v0.10.1 release notes](docs/V0.10.1-RELEASE-NOTES.md).
+
 ## [0.10.0]
 
 ### Added and changed
