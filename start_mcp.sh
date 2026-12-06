@@ -28,6 +28,10 @@ if [ "${MCP_START_VALIDATE_ONLY:-0}" = "1" ]; then
     exit $?
 fi
 
+# All runtime children inherit a single capacity policy; explicit overrides win.
+export MCP_MAX_RUNNING_JOBS="${MCP_MAX_RUNNING_JOBS:-8}"
+export MCP_MAX_RUNNING_ANALYZERS="${MCP_MAX_RUNNING_ANALYZERS:-4}"
+
 failures=0
 while :; do
     "$VENV_PYTHON" -m scripts.bootstrap --start

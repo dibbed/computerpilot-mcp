@@ -10,9 +10,16 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize("first_exit", [0, 7, 13])
-def test_launcher_handles_retry_and_terminal_exits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_exit: int) -> None:
+@pytest.mark.parametrize("first_exit,overrides", [(0, None), (7, ("5", "2")), (13, None)])
+def test_launcher_handles_retry_and_terminal_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_exit: int, overrides: tuple[str, str] | None,
+) -> None:
     monkeypatch.delenv("MCP_START_VALIDATE_ONLY", raising=False)
+    for name in ("MCP_MAX_RUNNING_JOBS", "MCP_MAX_RUNNING_ANALYZERS"):
+        monkeypatch.delenv(name, raising=False)
+    if overrides:
+        monkeypatch.setenv("MCP_MAX_RUNNING_JOBS", overrides[0])
+        monkeypatch.setenv("MCP_MAX_RUNNING_ANALYZERS", overrides[1])
     project = tmp_path / "project with spaces"
     scripts = project / "scripts"
     scripts.mkdir(parents=True)
@@ -26,9 +33,11 @@ def test_launcher_handles_retry_and_terminal_exits(tmp_path: Path, monkeypatch: 
     )
     (scripts / "__init__.py").write_text("", encoding="utf-8")
     (scripts / "bootstrap.py").write_text(
-        "import sys\n"
+        "import os,sys\n"
         "from pathlib import Path\n"
         "if '--start' not in sys.argv: raise SystemExit(99)\n"
+        "with Path('scripts/capacity.txt').open('a', encoding='utf-8') as stream:\n"
+        "    stream.write(os.getenv('MCP_MAX_RUNNING_JOBS','missing')+' '+os.getenv('MCP_MAX_RUNNING_ANALYZERS','missing')+'\\n')\n"
         "marker = Path('scripts/attempts.txt')\n"
         "if marker.exists():\n"
         "    with marker.open('a', encoding='utf-8') as stream: stream.write('second\\n')\n"
@@ -47,6 +56,8 @@ def test_launcher_handles_retry_and_terminal_exits(tmp_path: Path, monkeypatch: 
         timeout=60,
     )
     attempts = (scripts / "attempts.txt").read_text().splitlines()
+    capacities = (scripts / "capacity.txt").read_text().splitlines()
+    assert capacities == [" ".join(overrides or ("8", "4"))] * len(attempts)
     if first_exit == 13:
         assert result.returncode == 13, result.stdout + result.stderr
         assert attempts == ["first"]

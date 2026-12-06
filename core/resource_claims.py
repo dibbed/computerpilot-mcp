@@ -262,9 +262,9 @@ def validate_resource_capability(
 def record_native_dispatch_identity(pid: int) -> bool:
     """Persist the owned child identity so stale-claim recovery can prove dispatch.
 
-    Returns ``False`` when no native capability is active or the marker could not
-    be persisted; recovery then treats the claim as dispatch-unknown instead of
-    releasing ownership that might still have a live command behind it.
+    Only the original native owner process may record this marker. An inherited
+    capability cannot replace its ancestor's evidence. False means no new
+    identity was recorded; recovery must preserve existing ownership evidence.
     """
 
     token = current_resource_capability()
@@ -272,7 +272,13 @@ def record_native_dispatch_identity(pid: int) -> bool:
         return False
     try:
         request_id, owner_token, db_path = _parse_resource_capability(token)
-        if not owner_token.startswith("native-owner-"):
+        # An inherited capability authorizes a nested action, not ownership
+        # of the ancestor's crash-recovery marker.
+        parts = owner_token.split("-")
+        if (
+            not owner_token.startswith("native-owner-") or len(parts) != 5
+            or int(parts[2]) != os.getpid() or native_resource_owner_alive(owner_token) is not True
+        ):
             return False
         created = psutil.Process(pid).create_time()
         from core.workflow_store import WorkflowStore

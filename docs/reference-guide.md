@@ -63,7 +63,7 @@ ComputerPilot is a **full-capability** local automation runtime, not an OS sandb
 
 - Run the server only under an account whose filesystem, process and desktop access match what you intend to delegate.
 - The local HTTP endpoint and control panel bind to loopback by default; do not expose them directly to untrusted networks. Use the managed Secure Tunnel path for remote access and protect its credentials.
-- Arbitrary terminal commands are conservatively coordinated as **exclusive**. `access="read"` remains a wire-compatibility hint; it does not make arbitrary shell code safe to run concurrently. Native typed readers retain read concurrency.
+- Direct terminal commands default to workspace-scoped `access="auto"`, with optional explicit resource declarations. Use `exclusive` for unknown or host-wide effects; legacy `read` stays exclusive. Claims are cooperative, not OS isolation. Native typed readers retain read concurrency.
 - Cancellation operation IDs are process-local **bearer capabilities**, not client authentication. They are not persisted, and durable audit records store only a keyed correlation rather than the raw ID.
 - Uncertain external side effects are not replayed blindly. Durable jobs use their own cancellation contract and are not cancelled by `cancel_operation`.
 - External extensions and language providers run with the server account's permissions. Minimal environments, hashes, process ownership and filters reduce risk but do not create an OS sandbox.
@@ -113,7 +113,7 @@ For Secure Tunnel mode, browser setup, language-server configuration, release ar
 | Files & editing | bounded reads, search, atomic writes, exact/anchored edits, AST symbol-body edits, transactional unified patches, rollback-capable refactors |
 | Code intelligence | project summaries, Python AST metadata, dependency graphs, consolidated code context, LSP definition/references/symbols/hover/call hierarchy/diagnostics |
 | Git & verification | status/diff/show/blame/merge-base, guarded branch/stage/commit/restore, affected-test selection, pytest, Ruff, mypy, change-aware verification |
-| Terminal & processes | native process execution, background processes, durable jobs, Windows CMD, PowerShell where available, POSIX shell on Linux/macOS; arbitrary commands take exclusive coordination, while typed native readers retain read concurrency |
+| Terminal & processes | native process execution, background processes, durable jobs, Windows CMD, PowerShell where available, POSIX shell on Linux/macOS; direct commands use workspace or declared resource coordination by default, while explicitly exclusive commands retain host-wide coordination |
 | Documents | native XLSX/XLSM inspection and guarded edits, DOCX inspection/search/conservative mutation, bounded PDF metadata/text extraction, deterministic text/Markdown PDF creation |
 | Browser | Playwright sessions, bounded semantic snapshots/queries, generation-scoped refs, semantic click/fill/select/waits, tabs, extraction, controlled upload/download, screenshots, isolated contexts, shared compatible browser processes, bounded shutdown and idle cleanup |
 | Windows desktop | native screenshots, mouse/keyboard input, semantic UI Automation with bounded locators |
@@ -153,7 +153,7 @@ Key runtime invariants:
 - filesystem mutations use scoped locks and guarded edit primitives;
 - durable jobs keep persistent state and disk-backed output;
 - uncertain side effects are not automatically replayed;
-- arbitrary terminal commands are coordinated exclusively because arbitrary code cannot be proven read-only; `access="read"` is a compatibility hint, not a concurrency grant;
+- direct terminal commands share workspace-scoped coordination with durable jobs by default, with explicit resource declarations for finer parallelism; unknown/global effects require `exclusive`, and legacy `access="read"` remains exclusive;
 - Windows process ownership uses Job Objects, while POSIX uses sessions/process groups, with bounded cancellation and stale-claim reconciliation;
 - browser sessions use isolated contexts with bounded pool/session lifetimes; the shared browser manager is drained and Playwright is stopped when the last server lifetime ends;
 - language servers run under native process ownership with a minimal environment; the Node runtime directory is added only for known launcher dependencies such as the pip `pyright-langserver` wrapper;

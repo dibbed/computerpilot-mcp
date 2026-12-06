@@ -1867,9 +1867,11 @@ class WorkflowStore:
     ) -> bool:
         """Persist the exact owned child identity immediately after spawn.
 
-        Recovery uses the creation time to reject PID reuse: a marker that still
-        verifies proves the orphaned command is alive, and a marker that no longer
-        verifies proves the command exited even though the owner died.
+        Recovery uses creation time to reject PID reuse. One marker cannot
+        represent overlapping roots. If a distinct previous root is still
+        alive (or its death cannot be verified), retain dispatch-unknown evidence
+        until the live owner releases the claim or explicit reconciliation.
+        Do not allow later writes to narrow that ambiguous evidence.
         """
 
         if process_pid <= 0 or process_created <= 0:
@@ -1877,18 +1879,32 @@ class WorkflowStore:
         with self._lock, closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT state, owner_token FROM workflow_resource_requests WHERE request_id = ?", (request_id,),
+                "SELECT state,owner_token,dispatch_pid,dispatch_process_created,dispatch_recorded_at "
+                "FROM workflow_resource_requests WHERE request_id = ?", (request_id,),
             ).fetchone()
             if row is None or str(row["owner_token"]) != owner_token or str(row["state"]) != "active":
                 connection.commit()
                 return False
+            previous_pid = row["dispatch_pid"]
+            previous_created = row["dispatch_process_created"]
+            ambiguous = row["dispatch_recorded_at"] is not None and (
+                previous_pid is None or previous_created is None
+            )
+            if previous_pid is not None and previous_created is not None:
+                same_identity = (
+                    int(previous_pid) == process_pid and abs(float(previous_created) - process_created) < 0.01
+                )
+                if not same_identity and self._process_identity_alive(int(previous_pid), float(previous_created)):
+                    ambiguous = True
+            marker_pid = None if ambiguous else process_pid
+            marker_created = None if ambiguous else process_created
             updated = connection.execute(
                 """
                 UPDATE workflow_resource_requests
                 SET dispatch_pid = ?, dispatch_process_created = ?, dispatch_recorded_at = ?
                 WHERE request_id = ? AND owner_token = ? AND state = 'active'
                 """,
-                (process_pid, process_created, _now(), request_id, owner_token),
+                (marker_pid, marker_created, _now(), request_id, owner_token),
             ).rowcount
             connection.commit()
         return updated > 0

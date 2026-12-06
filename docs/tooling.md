@@ -238,7 +238,7 @@ the job limit is not a limit on all descendant processes or threads.
 Choose execution based on intent:
 
 - `run_process`: bounded foreground executable without implicit shell expansion.
-- `run_background`: long-running process managed by the current runtime session.
+- `run_background`: long-running process owned by the current runtime session. It does not participate in the durable resource-claim authority; use `submit_job` with workspace or explicit claims when concurrent resource effects need coordination.
 - `submit_job`: durable execution that should survive MCP runtime restarts. Default `execution_mode="auto"` scopes the job to its working-directory subtree or its supplied resource claims. Independent workspaces can run concurrently; overlapping workspace writes wait. For parallel jobs in one workspace, declare disjoint resources; for unknown or host-wide effects use `execution_mode="exclusive"`. Claims are a trusted-caller contract, not OS isolation.
 - `run_cmd`: intentional Windows CMD expansion.
 - `run_shell`: intentional POSIX shell expansion on Linux/macOS.
@@ -249,7 +249,7 @@ For a foreground command whose reply might be lost, supply a fresh, unpredictabl
 
 Launch temporary services such as a test PostgreSQL instance directly in foreground mode with `run_background`, then use `process_output` to check readiness. The launched root must stay running for the service to remain owned. Foreground commands reap their process tree when the command ends. For a service that must outlive ComputerPilot, use the system service manager.
 
-Arbitrary commands take an exclusive managed claim even when called with `access="read"`. If admission times out, the command did not start. The error includes the blocker observed at the last admission check. `server_health.resource_admission` shows current counts and bounded samples of the oldest requests, using operation categories and request ages. Use typed native tools for scoped reads and durable jobs for commands that need time in the queue.
+Direct terminal commands default to `access="auto"`: a cwd-subtree write claim, or supplied resource claims. Independent workspaces can overlap with durable jobs. Use `access="declared"` with 1–32 explicit filesystem resource claims (path, mode, scope) for disjoint work in one workspace; an exact read claim protects the working directory itself, so a writer of the whole subtree still conflicts; declare all actual shared paths, including external caches or Git metadata. Use `access="exclusive"` for unknown or host-wide effects. Legacy `access="read"` still takes an exclusive claim. Resource declarations are cooperative, not OS isolation. If admission times out, the command did not start. The error includes the blocker observed at the last admission check. `server_health.resource_admission` shows current counts and bounded samples of the oldest requests, using operation categories and request ages. Use typed native tools for scoped reads and durable jobs for commands that need time in the queue.
 
 ## Durable jobs
 
@@ -267,7 +267,7 @@ cancel_job when needed
 
 Durable jobs use persistent state, independent workers, bounded admission control, idempotency keys, status versions, and disk-backed output.
 
-Keep the idempotency key and submitted arguments until you know the outcome. After a lost response, retry the same submission with the same key to recover the original job ID, then use `job_wait` and its output cursors. Wait for the final state and exit code before acting on the result. The default capacity is four running durable jobs (configurable via `MCP_MAX_RUNNING_JOBS`, 1–256); this is a capacity ceiling, not a recommended host load. Independent jobs can overlap; explicitly exclusive jobs and foreground commands retain their host-wide coordination contract. Known resource conflicts stay queued without reserving a worker. External admission races can still consume a slot until admission, cancellation or expiry. `queue_timeout_sec` covers resource admission through the final pre-dispatch boundary; `timeout_sec` governs execution independently.
+Keep the idempotency key and submitted arguments until you know the outcome. After a lost response, retry the same submission with the same key to recover the original job ID, then use `job_wait` and its output cursors. Wait for the final state and exit code before acting on the result. The standard launchers default to eight running durable jobs and four shared managed analyzers (direct Python fallback: four and three, respectively). `MCP_MAX_RUNNING_JOBS` accepts 1–256 and `MCP_MAX_RUNNING_ANALYZERS` accepts 1–64; these are capacity ceilings, not recommended host loads. Restart all sharing processes together to apply budget changes. Independent jobs and workspace-scoped or explicitly declared foreground commands can overlap; explicitly exclusive jobs and commands retain their host-wide coordination contract. Known conflicts with durable jobs, verified live native holders or active currently leased workflow holders stay queued without reserving a worker. External admission races can still consume a slot until admission, cancellation or expiry. `queue_timeout_sec` covers resource admission through the final pre-dispatch boundary; `timeout_sec` governs execution independently.
 
 Do not place secrets in `idempotency_key` values.
 
@@ -293,8 +293,8 @@ When a new user turn arrives, first use `list_jobs`, `job_status`,
 Do not re-submit a possibly executed side effect with a new idempotency key.
 
 Queued jobs expose `queue_phase` (`awaiting_worker` or `waiting_resources`)
-and `queue_wait_seconds`. Arbitrary shell/CMD/PowerShell execution remains
-exclusive even with `access="read"`; a `resource_admission_timeout` means
+and `queue_wait_seconds`. Shell/CMD/PowerShell execution defaults to workspace-scoped
+admission; explicit `exclusive` and legacy `read` retain host-wide coordination. A `resource_admission_timeout` means
 the command **was not dispatched**. Prefer `read_file`, `native_read_batch`
 and typed Git/status tools for safe observation alongside long jobs.
 

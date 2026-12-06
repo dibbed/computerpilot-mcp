@@ -178,6 +178,54 @@ def test_background_output_is_available_while_process_runs(tmp_path: Path) -> No
         close_background_captures()
 
 
+def test_background_siblings_keep_independent_ownership_and_output(tmp_path: Path) -> None:
+    import psutil
+
+    release = tmp_path / "release.fixture"
+    code = (
+        "import sys,time; from pathlib import Path; print('ready:'+sys.argv[1],flush=True); "
+        "deadline=time.monotonic()+20; "
+        "exec('while not Path(sys.argv[2]).exists() and time.monotonic()<deadline:\\n time.sleep(.03)'); "
+        "print('done:'+sys.argv[1],flush=True); sys.exit(0 if Path(sys.argv[2]).exists() else 9)"
+    )
+    identities: list[tuple[int, float]] = []
+    try:
+        for label in ("first", "second"):
+            result = start_background(
+                [sys.executable, "-u", "-c", code, label, str(release)],
+                cwd=tmp_path, output_mode="tail",
+            )
+            pid = int(result["pid"])
+            identities.append((pid, psutil.Process(pid).create_time()))
+        first, second = [pid for pid, _ in identities]
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            snapshots = [background_output(pid) for pid in (first, second)]
+            if all(row["running"] and "ready:" in row["stdout"]["text"] for row in snapshots):
+                break
+            time.sleep(.05)
+        else:
+            pytest.fail("Background siblings did not overlap")
+        assert "ready:first" in snapshots[0]["stdout"]["text"]
+        assert "ready:second" in snapshots[1]["stdout"]["text"]
+        assert terminate_process_tree(first, force=True, expected_created=identities[0][1])["alive_pids"] == []
+        assert background_output(second)["running"]
+        release.touch()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            result = background_output(second)
+            if not result["running"] and "done:second" in result["stdout"]["text"]:
+                break
+            time.sleep(.05)
+        else:
+            pytest.fail("Independent background sibling did not complete")
+        assert result["exit_code"] == 0
+        assert "first" not in result["stdout"]["text"]
+    finally:
+        release.touch()
+        close_background_captures()
+
+
 def test_background_output_is_unlimited_by_default(tmp_path: Path) -> None:
     expected = "b" * 600_000
     started = start_background(

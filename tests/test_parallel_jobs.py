@@ -27,32 +27,161 @@ def _await_jobs(store: JobStore, ids: list[str], *, timeout: float = 20.0) -> li
     raise AssertionError(f"jobs did not terminate: {rows!r}")
 
 
+@pytest.mark.parametrize("capacity", [4, 8])
 def test_declared_independent_jobs_run_concurrently_in_same_cwd(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capacity: int,
 ) -> None:
-    monkeypatch.setenv("MCP_MAX_RUNNING_JOBS", "4")
+    # Parent scheduler and freshly launched workers must use the same policy.
+    from dataclasses import replace
+
+    from core import config, job_scheduler
+
+    monkeypatch.setenv("MCP_MAX_RUNNING_JOBS", str(capacity))
+    settings = replace(config.SETTINGS, max_running_jobs=capacity)
+    monkeypatch.setattr(config, "SETTINGS", settings)
+    monkeypatch.setattr(job_scheduler, "SETTINGS", settings)
     store = JobStore(tmp_path / "jobs.sqlite3")
     root = tmp_path / "workspace"
     root.mkdir()
     ids: list[str] = []
-    for index in range(4):
+    for index in range(capacity):
         marker = root / f"started-{index}"
         code = (
             "import sys,time; from pathlib import Path; "
             "root=Path(sys.argv[1]); marker=Path(sys.argv[2]); "
             "marker.write_text('started'); "
-            "deadline=time.monotonic()+10; "
-            "exec('while len(list(root.glob(\"started-*\")))<4 and time.monotonic()<deadline:\\n time.sleep(.03)'); "
-            "sys.exit(0 if len(list(root.glob('started-*')))==4 else 5)"
+            "count=int(sys.argv[3]); deadline=time.monotonic()+20; "
+            "exec('while len(list(root.glob(\"started-*\")))<count and time.monotonic()<deadline:\\n time.sleep(.03)'); "
+            "sys.exit(0 if len(list(root.glob('started-*')))==count else 5)"
         )
         result = store.submit(
-            [sys.executable, "-c", code, str(root), str(marker)],
-            root, 15, f"parallel-{index}",
+            [sys.executable, "-c", code, str(root), str(marker), str(capacity)],
+            root, 30, f"parallel-{index}",
             parallel_resources=(path_claim(marker, "write"),),
         )
         ids.append(str(result["job_id"]))
-    rows = _await_jobs(store, ids)
-    assert [row["status"] for row in rows] == ["succeeded"] * 4
+    rows = _await_jobs(store, ids, timeout=40)
+    assert [row["status"] for row in rows] == ["succeeded"] * capacity
+
+
+def test_mixed_jobs_terminal_and_file_writes_overlap_with_independent_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+
+    from core import config
+    from core.workflow_store import WorkflowStore
+    from tools.filesystem.registry import register as register_filesystem
+    from tools.terminal.registry import register as register_terminal
+
+    monkeypatch.setenv("MCP_MAX_RUNNING_JOBS", "4")
+    monkeypatch.setattr(config, "SETTINGS", replace(config.SETTINGS, state_dir=tmp_path, max_running_jobs=4))
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    root = tmp_path / "workspace"
+    root.mkdir()
+    release = root / "release.fixture"
+    # The release marker is controlled only by the fixture. Each real command
+    # writes its own output and waits; overlap is proved by all four markers
+    # existing before any process is allowed to finish.
+    code = (
+        "import sys,time; from pathlib import Path; "
+        "Path(sys.argv[1]).write_text('started'); "
+        "deadline=time.monotonic()+25; "
+        "exec('while not Path(sys.argv[2]).exists() and time.monotonic()<deadline:\\n time.sleep(.03)'); "
+        "sys.exit(0 if Path(sys.argv[2]).exists() else 9)"
+    )
+    ids: list[str] = []
+    calls: list[asyncio.Task[Any]] = []
+
+    async def scenario() -> None:
+        server = MCPServer("mixed-concurrency")
+        register(server, store_getter=lambda: store)
+        register_terminal(server)
+        register_filesystem(server)
+        async with Client(server) as client:
+            try:
+                for index in range(2):
+                    result = await client.call_tool("submit_job", {
+                        "executable": sys.executable, "args": ["-c", code, str(root / f"job-{index}"), str(release)],
+                        "cwd": str(root), "idempotency_key": f"mixed-{index}", "timeout_sec": 30,
+                        "resources": [{"path": f"job-{index}"}, {"path": str(release), "mode": "read"}],
+                    })
+                    assert result.structured_content and result.structured_content["ok"]
+                    ids.append(result.structured_content["job_id"])
+                for index in range(2):
+                    calls.append(asyncio.create_task(client.call_tool("run_process", {
+                        "executable": sys.executable, "args": ["-c", code, str(root / f"terminal-{index}"), str(release)],
+                        "cwd": str(root), "timeout_sec": 30, "access": "declared",
+                        "operation_id": f"mixed-terminal-{index}-{tmp_path.name}",
+                        "resources": [{"path": f"terminal-{index}"}, {"path": str(release), "mode": "read"}],
+                    })))
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    if all((root / name).exists() for name in ("job-0", "job-1", "terminal-0", "terminal-1")):
+                        break
+                    assert not any(call.done() for call in calls)
+                    await asyncio.sleep(.05)
+                else:
+                    pytest.fail("Four real processes did not reach the barrier concurrently")
+                assert all(store.get(job_id)["status"] == "running" for job_id in ids)
+                assert not any(call.done() for call in calls)
+                conflict = await client.call_tool("run_process", {
+                    "executable": sys.executable, "args": ["-c", "raise SystemExit(99)"], "cwd": str(root),
+                    "timeout_sec": .15, "access": "declared", "resources": [{"path": "job-0"}],
+                })
+                assert conflict.structured_content and conflict.structured_content["error"] == "resource_admission_timeout"
+                write = await client.call_tool("write_file", {
+                    "path": str(root / "native.txt"), "content": "independent", "create_if_missing": True, "backup": False,
+                })
+                assert write.structured_content and write.structured_content["ok"]
+                assert (root / "native.txt").read_text() == "independent"
+                await client.call_tool("cancel_job", {"job_id": ids[0]})
+                deadline = time.monotonic() + 8
+                while store.get(ids[0])["status"] == "running" and time.monotonic() < deadline:
+                    await asyncio.sleep(.05)
+                assert store.get(ids[0])["status"] == "cancelled"
+                assert store.get(ids[1])["status"] == "running"
+                assert not any(call.done() for call in calls)
+                cancelled = await client.call_tool(
+                    "cancel_operation", {"operation_id": f"mixed-terminal-0-{tmp_path.name}"},
+                )
+                assert cancelled.structured_content and cancelled.structured_content["ok"]
+                stopped = await asyncio.wait_for(calls[0], timeout=10)
+                assert stopped.structured_content and stopped.structured_content["error"] == "command_cancelled"
+                assert not calls[1].done()
+                assert store.get(ids[1])["status"] == "running"
+                # Both cancelled operations must release their actual claims
+                # before the remaining job and command finish.
+                for name in ("job-0", "terminal-0"):
+                    follow = await client.call_tool("run_process", {
+                        "executable": sys.executable, "args": ["-c", "print('released')"],
+                        "cwd": str(root), "timeout_sec": 3, "access": "declared",
+                        "resources": [{"path": name}],
+                    })
+                    assert follow.structured_content and follow.structured_content["exit_code"] == 0
+                release.touch()
+                result = await asyncio.wait_for(calls[1], timeout=12)
+                assert result.structured_content and result.structured_content["exit_code"] == 0
+            finally:
+                release.touch()
+                for job_id in ids:
+                    if store.get(job_id)["status"] in {"queued", "running"}:
+                        # Give the successful sibling time to finish naturally.
+                        if job_id == ids[-1]:
+                            deadline = time.monotonic() + 5
+                            while store.get(job_id)["status"] == "running" and time.monotonic() < deadline:
+                                await asyncio.sleep(.05)
+                        if store.get(job_id)["status"] in {"queued", "running"}:
+                            store.cancel(job_id)
+                if calls:
+                    await asyncio.gather(*calls, return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert [row["status"] for row in _await_jobs(store, ids)] == ["cancelled", "succeeded"]
+    summary = authority.health_summary()
+    assert summary["active_resource_request_count"] == 0
+    assert summary["pending_resource_request_count"] == 0
 
 
 def test_default_mcp_jobs_overlap_across_workspaces(tmp_path: Path) -> None:
@@ -370,6 +499,63 @@ def test_external_resource_waiters_do_not_reserve_all_worker_slots(
     reservations, _ = store.reserve_worker_launches(max_running=4)
     assert len(reservations) == 3
     assert all(job_id in ids for job_id, _ in reservations)
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_live_workflow_claims_do_not_starve_independent_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expired: bool,
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from core import job_scheduler
+    from core.workflow_models import StepDefinition, WorkflowDefinition, WorkflowState
+    from core.workflow_store import WorkflowStore
+
+    monkeypatch.setattr(job_scheduler, "ensure_job_scheduler", lambda store: None)
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    blocked = tmp_path / "workflow-repo"
+    blocked.mkdir()
+    workflow = authority.create(
+        WorkflowDefinition("parallel fixture", (StepDefinition("check", "check_file", {"path": str(blocked)}),)),
+        initial_state=WorkflowState.QUEUED,
+    )
+    lease = authority.acquire_lease(workflow["workflow_id"], "fixture-worker", 60, allow_reentry=False)
+    authority.transition(workflow["workflow_id"], workflow["version"], WorkflowState.RUNNING, lease_token=lease.lease_token)
+    admission = authority.reserve_resource_claims(
+        request_id="workflow-holder", owner_token="workflow-owner",
+        claims=(path_claim(blocked, "write", scope="subtree"),),
+        category="workflow_step", workflow_id=workflow["workflow_id"],
+    )
+    assert admission["admitted"]
+    ids = [
+        str(store.submit([sys.executable, "-V"], tmp_path, 15, f"workflow-blocked-{i}",
+                         parallel_resources=(path_claim(blocked / str(i), "write"),))["job_id"])
+        for i in range(4)
+    ]
+    free = str(store.submit([sys.executable, "-V"], tmp_path, 15, "workflow-free",
+                            parallel_resources=(path_claim(tmp_path / "free", "write"),))["job_id"])
+    try:
+        if expired:
+            with closing(sqlite3.connect(authority.path)) as db, db:
+                db.execute(
+                    "UPDATE workflow_leases SET expires_at=? WHERE workflow_id=?",
+                    ("2000-01-01T00:00:00.000+00:00", workflow["workflow_id"]),
+                )
+            # An expired lease must not become an indefinite advisory fence.
+            # The authoritative worker still decides whether dispatch is safe.
+            assert store.resource_waiting_ids(ids) == set()
+        else:
+            assert store.resource_waiting_ids(ids) == set(ids)
+        reservations, _ = store.reserve_worker_launches(max_running=4)
+        assert [job_id for job_id, _ in reservations] == (ids if expired else [free])
+    finally:
+        authority.release_resource_request("workflow-holder", owner_token="workflow-owner")
+    if not expired:
+        reservations, _ = store.reserve_worker_launches(max_running=4)
+        assert len(reservations) == 3
+        assert all(job_id in ids for job_id, _ in reservations)
 
 
 def test_scheduler_skips_resource_blockers_and_fills_independent_slots(

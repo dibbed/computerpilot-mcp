@@ -1015,6 +1015,11 @@ def test_p08_catalogue_budget_and_non_output_metadata_are_preserved() -> None:
                         assert "operation_id" in properties
                         properties.pop("access")
                         properties.pop("operation_id")
+                        # Strip only the new terminal resource declaration input.
+                        assert "resources" in properties
+                        properties.pop("resources")
+                        definitions = item["inputSchema"].pop("$defs")
+                        assert set(definitions) == {"JobResourceSpec"}
                     # The new HTML/CSS language IDs extend the input enum
                     # without changing the frozen historical wire contract.
                     language = item.get("inputSchema", {}).get("properties", {}).get("language_id")
@@ -1042,11 +1047,24 @@ def test_p08_catalogue_budget_and_non_output_metadata_are_preserved() -> None:
                     "cross_language_references": 1_280,
                 }
                 assert all(len(encode([item])) <= descriptor_budgets[item["name"]] for item in extra_descriptors)
-                assert 0 < len(encode(catalogue)) - before_bytes <= 34_623 + sum(
+                # Budget the added terminal resource schema separately; do not
+                # enlarge the unrelated historical catalogue allowance.
+                terminal_resource_bytes = 0
+                for item in catalogue:
+                    if item["name"] not in terminal_tools:
+                        continue
+                    schema = item["inputSchema"]
+                    extension_bytes = len(encode({
+                        "resources": schema["properties"]["resources"], "$defs": schema["$defs"],
+                    }))
+                    assert extension_bytes <= 1_024, (item["name"], extension_bytes)
+                    terminal_resource_bytes += extension_bytes
+                historical_budget = 34_623 + terminal_resource_bytes
+                assert 0 < len(encode(catalogue)) - before_bytes <= historical_budget + sum(
                     descriptor_budgets[item["name"]] for item in extra_descriptors
                 )
                 added_bytes = len(encode([item for item in catalogue if item["name"] not in added_tools])) - before_bytes
-                assert 0 < added_bytes <= 34_623, (profile, added_bytes)
+                assert 0 < added_bytes <= historical_budget, (profile, added_bytes)
             else:
                 # No equivalent frozen POSIX historical baseline exists. Bound
                 # absolute schema overhead instead of comparing incompatible OS

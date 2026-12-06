@@ -6,6 +6,17 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+### Fixed
+- Scope direct terminal admission to the working directory or explicit cooperative resource declarations by default, while retaining explicit host-exclusive and legacy read-hint behavior. Protect the working directory itself with an exact read claim when resources are declared.
+- Keep jobs blocked by active, currently leased workflow resource requests queued so independent jobs can use available workers. Expired or unverifiable holders remain subject to authoritative admission and recovery.
+- Prevent inherited native capabilities from replacing ancestor dispatch identities. Preserve conservative dispatch-unknown evidence when overlapping process roots cannot be represented by a single recovery marker.
+
+### Changed
+- Standard launchers inherit a consistent higher concurrency profile: eight durable jobs and four shared analyzers by default, while preserving explicit overrides and conservative direct-Python fallbacks. Existing DAG caps, resource locks and recovery safeguards remain intact.
+
+### Tests
+- Extend existing tests with real mixed durable-job/terminal/file concurrency, independent cancellation and claim reuse, workflow lease admission and expiry, background sibling isolation, overlapping/inherited dispatch recovery, launcher budget inheritance and real eight-job overlap.
+
 ## [0.10.1]
 
 ### Fixed

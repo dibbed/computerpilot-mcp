@@ -51,17 +51,19 @@ The managed cache is stored under `.agent_state/tunnel-runtime/`.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `MCP_MAX_RUNNING_JOBS` | maximum admitted durable job workers, including workers waiting for resource claims | `4` |
+| `MCP_MAX_RUNNING_JOBS` | maximum admitted durable job workers, including workers waiting for resource claims | `8` (standard launcher; direct Python fallback `4`) |
 | `MCP_WORKFLOW_DAG_ENABLED` | operator opt-in for DAG execution in MCP and worker | disabled |
 | `MCP_WORKFLOW_MAX_PARALLEL_STEPS` | maximum accepted effective per-workflow parallel cap | `16` |
 | `MCP_MAX_RUNNING_WORKFLOW_STEPS` | shared active DAG-step budget | `16` |
-| `MCP_MAX_RUNNING_ANALYZERS` | shared managed Ruff/mypy/pytest budget | `3` |
+| `MCP_MAX_RUNNING_ANALYZERS` | shared managed Ruff/mypy/pytest budget | `4` (standard launcher; direct Python fallback `3`) |
 | `MCP_MAX_RUNTIME_ADMISSION_RECORDS` | per-table retained admission-record limit; unresolved records are protected | `10000` |
 | `MCP_JOB_HISTORY_MAX_COUNT` | retained terminal job count | `1000` |
 | `MCP_JOB_HISTORY_MAX_AGE_DAYS` | terminal job retention age | `30` |
 | `MCP_WORKFLOW_HISTORY_MAX_COUNT` | retained safe terminal workflow count | `1000` |
 | `MCP_WORKFLOW_HISTORY_MAX_AGE_DAYS` | terminal workflow retention age | `30` |
 | `MCP_WORKFLOW_DB_WARN_BYTES` | health warning threshold for workflow DB | `256 MiB` |
+
+`START_MCP.bat` (including Windows Boot Recovery) and `start_mcp.sh` export the higher capacity profile before starting the Supervisor. Explicit environment overrides take precedence; the Windows runtime-settings file can override them as before. Direct Python entrypoints retain conservative fallback defaults. Apply capacity changes by draining work and restarting the entire Supervisor and any sharing workers together, not just its child runtime. The shared policy fingerprint must agree. Eight jobs and four analyzers are ceilings, not a throughput guarantee; lower them for CPU- or memory-intensive workloads. DAG step limits and per-verification parallelism are unchanged.
 
 Queued/running/orphaned jobs and unresolved workflow evidence are protected from ordinary terminal-history cleanup.
 

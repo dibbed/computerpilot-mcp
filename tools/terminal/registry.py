@@ -21,14 +21,34 @@ from core.config import PROJECT_ROOT, resolve_path
 from core.errors import ToolError
 from core.executor import run_bounded
 from core.operation_control import OPERATIONS, cancellation_audit_target, run_cancellable_operation
-from core.resource_claims import coordination_claim, managed_resource_claims, path_claim
+from core.resource_claims import ResourceClaim, coordination_claim, managed_resource_claims, path_claim
 from core.tooling import OPEN_WORLD_WRITE, READ_ONLY, compact_errors
+from tools.jobs.registry import JobResourceSpec
 
+CommandAccess = Literal["auto", "exclusive", "read", "declared"]
 _ACCESS_DESCRIPTION = (
-    "Compatibility hint only. Terminal commands always take exclusive coordination and a cwd write "
-    "claim because arbitrary commands cannot be proven read-only; the result reports effective_access. "
-    "Native typed read tools retain their read concurrency."
+    "Auto scopes writes to cwd or supplied resources. Declared requires explicit resources. "
+    "Use exclusive for unknown/global effects. Legacy read is a compatibility hint and stays exclusive. "
+    "Claims are cooperative, not isolation; declare all shared resources. Reports effective_access."
 )
+
+
+def _command_claims(
+    working: Path, access: CommandAccess, resources: list[JobResourceSpec] | None,
+) -> tuple[list[ResourceClaim], str]:
+    if access in {"read", "exclusive"}:
+        if resources is not None:
+            raise ToolError("command_resource_mode_invalid", "Resources require access='auto' or 'declared'.")
+        return [coordination_claim(exclusive=True), path_claim(working, "write", scope="subtree")], "exclusive"
+    if resources is None and access == "auto":
+        return [coordination_claim(), path_claim(working, "write", scope="subtree")], "workspace"
+    if not resources:
+        raise ToolError("command_resource_mode_invalid", "Declared access requires explicit resource claims.")
+    claims = [coordination_claim(), path_claim(working, "read")]
+    for resource in resources:
+        path = Path(resource.path)
+        claims.append(path_claim(path if path.is_absolute() else working / path, resource.mode, scope=resource.scope))
+    return claims, "declared"
 
 
 def _cwd(value: str | None) -> Path:
@@ -38,18 +58,12 @@ def _cwd(value: str | None) -> Path:
 @contextmanager
 def _managed_command_claims(
     working: Path, timeout_sec: float, cancel_event: threading.Event | None = None,
+    *, claims: list[ResourceClaim] | None = None,
 ) -> Iterator[float]:
-    """Fence every terminal command as a writer until its process tree is reaped.
-
-    An arbitrary executable or shell string cannot be proven side-effect free:
-    arguments, environment, configuration, plugins and descendants can all write.
-    The caller-supplied ``access`` value is therefore a compatibility hint only;
-    it never weakens coordination. Native typed read tools keep their own read
-    claims and remain concurrent.
-    """
-
+    """Hold the selected cooperative claims until owned process cleanup finishes."""
     deadline = time.monotonic() + timeout_sec
-    claims = [coordination_claim(exclusive=True), path_claim(working, "write", scope="subtree")]
+    if claims is None:
+        claims, _ = _command_claims(working, "exclusive", None)
     with managed_resource_claims(
         claims,
         category="native.command",
@@ -65,12 +79,11 @@ def _managed_command_claims(
 
 
 def _report_effective_access(
-    result: dict[str, Any], requested: Literal["exclusive", "read"],
+    result: dict[str, Any], requested: CommandAccess, effective: str,
 ) -> dict[str, Any]:
-    """Expose the conservative classification instead of silently honoring a hint."""
-
+    """Expose actual coordination; legacy read remains conservative."""
+    result["effective_access"] = effective
     if requested == "read":
-        result["effective_access"] = "exclusive"
         result["access_reason"] = "terminal_command_read_untrusted"
     return result
 
@@ -107,9 +120,8 @@ def register(mcp: MCPServer) -> None:
             min_length=8, max_length=128,
             description="Client-chosen id for cancel_operation; enables HTTP cancellation.",
         )] = None,
-        access: Annotated[Literal["exclusive", "read"], Field(
-            description=_ACCESS_DESCRIPTION,
-        )] = "exclusive",
+        access: Annotated[CommandAccess, Field(description=_ACCESS_DESCRIPTION)] = "auto",
+        resources: Annotated[list[JobResourceSpec] | None, Field(max_length=32)] = None,
     ) -> dict[str, Any]:
         """Run an executable with a timeout and optional per-stream output limits. For long work use submit_job then job_wait."""
 
@@ -118,7 +130,8 @@ def register(mcp: MCPServer) -> None:
             process_args = args or []
             command = [executable, *process_args]
             _audit_command("run_process", command, working)
-            with _managed_command_claims(working, timeout_sec, cancel) as remaining:
+            claims, effective = _command_claims(working, access, resources)
+            with _managed_command_claims(working, timeout_sec, cancel, claims=claims) as remaining:
                 result = run_bounded(
                     command,
                     cwd=working,
@@ -131,7 +144,7 @@ def register(mcp: MCPServer) -> None:
                     delivery=delivery,
                     cancel_event=cancel,
                 )
-            result = _report_effective_access(result, access)
+            result = _report_effective_access(result, access, effective)
             result["command"] = {"executable": executable, "argument_count": len(process_args)}
             audit_action(
                 "run_process", target=working, outcome="completed",
@@ -153,7 +166,8 @@ def register(mcp: MCPServer) -> None:
         env: Annotated[dict[str, str] | None, Field(max_length=100)] = None,
         delivery: Literal["inline", "file", "auto"] = output_default,
         operation_id: Annotated[str | None, Field(min_length=8, max_length=128)] = None,
-        access: Annotated[Literal["exclusive", "read"], Field(description=_ACCESS_DESCRIPTION)] = "exclusive",
+        access: Annotated[CommandAccess, Field(description=_ACCESS_DESCRIPTION)] = "auto",
+        resources: Annotated[list[JobResourceSpec] | None, Field(max_length=32)] = None,
     ) -> dict[str, Any]:
         """Run PowerShell non-interactively with optional output limits and a hard timeout.
         For cmdlets/pipelines; prefer run_process or native file/search/Git tools.
@@ -169,7 +183,8 @@ def register(mcp: MCPServer) -> None:
                 command.extend(["-ExecutionPolicy", "Bypass"])
             command.extend(["-Command", script])
             _audit_command("run_powershell", command, working, script_chars=len(script))
-            with _managed_command_claims(working, timeout_sec, cancel) as remaining:
+            claims, effective = _command_claims(working, access, resources)
+            with _managed_command_claims(working, timeout_sec, cancel, claims=claims) as remaining:
                 result = run_bounded(
                     command,
                     cwd=working,
@@ -181,7 +196,7 @@ def register(mcp: MCPServer) -> None:
                     delivery=delivery,
                     cancel_event=cancel,
                 )
-            result = _report_effective_access(result, access)
+            result = _report_effective_access(result, access, effective)
             result["command"] = {"shell": Path(executable).name, "script_chars": len(script)}
             audit_action(
                 "run_powershell", target=working, outcome="completed",
@@ -204,7 +219,8 @@ def register(mcp: MCPServer) -> None:
             env: Annotated[dict[str, str] | None, Field(max_length=100)] = None,
             delivery: Literal["inline", "file", "auto"] = output_default,
             operation_id: Annotated[str | None, Field(min_length=8, max_length=128)] = None,
-            access: Annotated[Literal["exclusive", "read"], Field(description=_ACCESS_DESCRIPTION)] = "exclusive",
+            access: Annotated[CommandAccess, Field(description=_ACCESS_DESCRIPTION)] = "auto",
+            resources: Annotated[list[JobResourceSpec] | None, Field(max_length=32)] = None,
         ) -> dict[str, Any]:
             """Run one Windows CMD command line with optional output limits and a hard timeout."""
 
@@ -215,7 +231,8 @@ def register(mcp: MCPServer) -> None:
                 working = _cwd(cwd)
                 command = [executable, "/d", "/s", "/c", command_text]
                 _audit_command("run_cmd", command, working, script_chars=len(command_text))
-                with _managed_command_claims(working, timeout_sec, cancel) as remaining:
+                claims, effective = _command_claims(working, access, resources)
+                with _managed_command_claims(working, timeout_sec, cancel, claims=claims) as remaining:
                     result = run_bounded(
                         command,
                         cwd=working,
@@ -227,7 +244,7 @@ def register(mcp: MCPServer) -> None:
                         delivery=delivery,
                         cancel_event=cancel,
                     )
-                result = _report_effective_access(result, access)
+                result = _report_effective_access(result, access, effective)
                 result["command"] = {"shell": "cmd.exe", "command_chars": len(command_text)}
                 audit_action(
                     "run_cmd",
@@ -251,7 +268,8 @@ def register(mcp: MCPServer) -> None:
             env: Annotated[dict[str, str] | None, Field(max_length=100)] = None,
             delivery: Literal["inline", "file", "auto"] = output_default,
             operation_id: Annotated[str | None, Field(min_length=8, max_length=128)] = None,
-            access: Annotated[Literal["exclusive", "read"], Field(description=_ACCESS_DESCRIPTION)] = "exclusive",
+            access: Annotated[CommandAccess, Field(description=_ACCESS_DESCRIPTION)] = "auto",
+            resources: Annotated[list[JobResourceSpec] | None, Field(max_length=32)] = None,
         ) -> dict[str, Any]:
             """Run one POSIX sh command line with explicit shell expansion and a hard timeout."""
 
@@ -262,7 +280,8 @@ def register(mcp: MCPServer) -> None:
                 working = _cwd(cwd)
                 command = [executable, "-c", command_text]
                 _audit_command("run_shell", command, working, script_chars=len(command_text))
-                with _managed_command_claims(working, timeout_sec, cancel) as remaining:
+                claims, effective = _command_claims(working, access, resources)
+                with _managed_command_claims(working, timeout_sec, cancel, claims=claims) as remaining:
                     result = run_bounded(
                         command,
                         cwd=working,
@@ -274,7 +293,7 @@ def register(mcp: MCPServer) -> None:
                         delivery=delivery,
                         cancel_event=cancel,
                     )
-                result = _report_effective_access(result, access)
+                result = _report_effective_access(result, access, effective)
                 result["command"] = {"shell": Path(executable).name, "command_chars": len(command_text)}
                 audit_action(
                     "run_shell",

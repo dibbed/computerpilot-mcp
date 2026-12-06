@@ -13,6 +13,7 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -397,7 +398,7 @@ class JobStore:
                 )
 
     def _live_external_claims(self) -> list[tuple[ResourceClaim, ...]]:
-        """Advisory snapshot of live native non-job holders; never replaces worker admission.
+        """Advisory snapshot of live native and leased workflow holders; worker admission stays authoritative.
 
         Ignore unverifiable/stale owners and inaccessible databases so authoritative
         admission can reconcile or report them. Read before the jobs write transaction
@@ -412,16 +413,22 @@ class JobStore:
                 return []
             with closing(sqlite3.connect(authority_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)) as db:
                 rows = db.execute(
-                    "SELECT r.request_id,r.owner_token,c.resource_kind,c.resource_key,c.mode,c.scope "
+                    "SELECT r.request_id,r.owner_token,c.resource_kind,c.resource_key,c.mode,c.scope,"
+                    "CASE WHEN r.category='workflow_step' AND w.state='running' AND l.expires_at>? "
+                    "THEN 1 ELSE 0 END AS leased "
                     "FROM workflow_resource_requests r JOIN workflow_resource_claims c ON r.request_id=c.request_id "
-                    "WHERE r.state='active' AND r.category<>'native.job' AND r.owner_token LIKE 'native-owner-%'"
+                    "LEFT JOIN workflows w ON w.workflow_id=r.workflow_id "
+                    "LEFT JOIN workflow_leases l ON l.workflow_id=r.workflow_id "
+                    "WHERE r.state='active' AND r.category<>'native.job' "
+                    "AND (r.owner_token LIKE 'native-owner-%' OR r.category='workflow_step')",
+                    (datetime.now(timezone.utc).isoformat(timespec="milliseconds"),),
                 ).fetchall()
             owners: dict[str, bool] = {}
             groups: dict[str, list[ResourceClaim]] = {}
-            for request_id, owner, kind, key, mode, scope in rows:
-                if owner not in owners:
+            for request_id, owner, kind, key, mode, scope, leased in rows:
+                if not leased and owner not in owners:
                     owners[owner] = native_resource_owner_alive(owner) is True
-                if owners[owner]:
+                if leased or owners.get(owner, False):
                     groups.setdefault(request_id, []).append(ResourceClaim(kind, key, mode, scope))
             return [tuple(claims) for claims in groups.values()]
         except (sqlite3.Error, OSError, ValueError):

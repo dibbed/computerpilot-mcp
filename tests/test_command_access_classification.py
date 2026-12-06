@@ -2,7 +2,7 @@
 
 Arbitrary executables and shell strings can write through arguments, environment,
 configuration, plugins or descendants, so ``access="read"`` is a compatibility
-hint only. Every terminal command takes the exclusive host claim and reports the
+hint only. Legacy read-labeled commands take the exclusive host claim and report the
 effective classification; native typed readers keep their own read claims.
 """
 

@@ -22,7 +22,7 @@ def _tool_names() -> set[str]:
 
 
 def test_terminal_access_schema_matches_conservative_runtime() -> None:
-    """The advertised hint must not promise the removed read-overlap behavior."""
+    """Expose workspace concurrency without silently trusting legacy read hints."""
 
     async def scenario() -> None:
         tools = {tool.name: tool for tool in await create_server().list_tools()}
@@ -33,9 +33,96 @@ def test_terminal_access_schema_matches_conservative_runtime() -> None:
             assert "compatibility hint" in description.casefold()
             assert "exclusive" in description.casefold()
             assert "effective_access" in description
-            assert "may overlap" not in description.casefold()
+            assert schema["properties"]["access"]["default"] == "auto"
+            assert "resources" in schema["properties"]
+            assert "cooperative" in description.casefold()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("tool", ["run_process", "run_powershell", "run_cmd" if os.name == "nt" else "run_shell"])
+def test_direct_terminal_can_run_alongside_independent_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str,
+) -> None:
+    from core import config
+    from core.resource_claims import coordination_claim, managed_resource_claims, path_claim
+    from core.workflow_store import WorkflowStore
+
+    if tool == "run_powershell" and not (shutil.which("pwsh") or shutil.which("powershell")):
+        pytest.skip("PowerShell unavailable")
+    monkeypatch.setattr(config, "SETTINGS", replace(config.SETTINGS, state_dir=tmp_path))
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    authority = WorkflowStore(config.SETTINGS.workflow_db, recover=False)
+
+    async def scenario() -> None:
+        async with Client(create_server()) as client:
+            args: dict[str, Any] = {"cwd": str(b), "timeout_sec": 3}
+            if tool == "run_process":
+                args.update(executable=sys.executable, args=["-c", "print('independent')"])
+            else:
+                args["script" if tool == "run_powershell" else "command_text"] = "echo independent"
+            result = await client.call_tool(tool, args)
+            assert result.structured_content and result.structured_content["ok"], result.structured_content
+            assert "independent" in result.structured_content["stdout"]["text"]
+            args.update(cwd=str(a), timeout_sec=0.2)
+            result = await client.call_tool(tool, args)
+            assert result.structured_content and result.structured_content["error"] == "resource_admission_timeout"
+            # A subtree writer owns the entire cwd, including its identity.
+            # Explicit resources cannot bypass that claim.
+            args.update(cwd=str(a), timeout_sec=0.2, access="declared", resources=[{"path": str(b), "scope": "subtree"}])
+            result = await client.call_tool(tool, args)
+            assert result.structured_content and result.structured_content["error"] == "resource_admission_timeout"
+            args.update(cwd=str(b), timeout_sec=3)
+            result = await client.call_tool(tool, args)
+            assert result.structured_content and result.structured_content["ok"]
+            assert result.structured_content["effective_access"] == "declared"
+            args.update(resources=[{"path": str(a), "scope": "subtree"}], timeout_sec=0.2)
+            result = await client.call_tool(tool, args)
+            assert result.structured_content and result.structured_content["error"] == "resource_admission_timeout"
+            args.pop("resources")
+            args.update(cwd=str(b), access="exclusive")
+            result = await client.call_tool(tool, args)
+            assert result.structured_content and result.structured_content["error"] == "resource_admission_timeout"
+            args.update(access="read")
+            result = await client.call_tool(tool, args)
+            assert result.structured_content and result.structured_content["error"] == "resource_admission_timeout"
+            args.update(access="declared", timeout_sec=3)
+            result = await client.call_tool(tool, args)
+            assert result.structured_content and result.structured_content["error"] == "command_resource_mode_invalid"
+
+    with managed_resource_claims(
+        (coordination_claim(), path_claim(a, "write", scope="subtree")),
+        category="native.job", store=authority, timeout_sec=10,
+    ):
+        # The independent MCP call must not inherit the holder capability.
+        from core.resource_claims import _RESOURCE_CAPABILITY
+
+        token = _RESOURCE_CAPABILITY.set(None)
+        try:
+            asyncio.run(scenario())
+        finally:
+            _RESOURCE_CAPABILITY.reset(token)
+
+
+def test_declared_terminal_cwd_is_protected_like_declared_job(tmp_path: Path) -> None:
+    from core.jobs import job_resource_claims
+    from core.resource_claims import claim_sets_conflict, path_claim
+    from tools.jobs.registry import JobResourceSpec
+    from tools.terminal.registry import _command_claims
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside.txt"
+    claims, effective = _command_claims(root, "declared", [JobResourceSpec(path=str(outside))])
+    job_claims = job_resource_claims({
+        "cwd": str(root), "parallel_resources": [path_claim(outside, "write").public()],
+    })
+    assert effective == "declared"
+    assert claim_sets_conflict(job_claims, (path_claim(root, "write"),))
+    assert claim_sets_conflict(claims, (path_claim(root, "write"),))
+    assert not claim_sets_conflict(claims, (path_claim(root / "unrelated.txt", "write"),))
 
 
 def test_platform_shell_registration_matches_host() -> None:
@@ -98,7 +185,7 @@ def test_public_command_cleanup_denial_keeps_durable_fence(tmp_path: Path, monke
 
     async def scenario() -> None:
         async with Client(create_server()) as client:
-            result = await client.call_tool("run_process", {"executable": sys.executable, "cwd": str(tmp_path)})
+            result = await client.call_tool("run_process", {"executable": sys.executable, "cwd": str(tmp_path), "access": "exclusive"})
             assert result.structured_content
             assert result.structured_content["error"] == "process_cleanup_incomplete"
 
@@ -142,7 +229,7 @@ def test_command_timeout_bounds_resource_admission(
     async def scenario() -> None:
         async with Client(create_server()) as client:
             operation_id = f"admission-test-{tool}"
-            arguments = {"cwd": str(tmp_path), "timeout_sec": 0.1, "operation_id": operation_id}
+            arguments = {"cwd": str(tmp_path), "timeout_sec": 0.1, "operation_id": operation_id, "access": "exclusive"}
             if tool == "run_process":
                 arguments["executable"] = sys.executable
             else:

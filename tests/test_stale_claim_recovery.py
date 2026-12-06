@@ -25,6 +25,95 @@ def _reserve(store: WorkflowStore, request_id: str, owner: str) -> None:
     assert result["admitted"] is True
 
 
+def test_inherited_capability_cannot_replace_parent_dispatch_identity(tmp_path: Path) -> None:
+    from core.resource_claims import RESOURCE_CAPABILITY_ENV, make_resource_capability
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = f"native-owner-{os.getpid()}-{psutil.Process().create_time():.6f}-parent"
+    _reserve(store, "parent", owner)
+    root = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert store.record_resource_dispatch(
+            "parent", owner_token=owner, process_pid=root.pid, process_created=psutil.Process(root.pid).create_time(),
+        )
+        env = os.environ.copy()
+        env[RESOURCE_CAPABILITY_ENV] = make_resource_capability("parent", owner, store.path)
+        code = (
+            "import sys; from pathlib import Path; from core.executor import run_bounded; "
+            "result=run_bounded([sys.executable,'-c','print(123)'],cwd=Path.cwd(),timeout_sec=10); "
+            "assert result['ok'],result"
+        )
+        subprocess.run(
+            [sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1], env=env,
+            timeout=20, check=True, capture_output=True,
+        )
+        assert store.resource_request("parent")["dispatch_pid"] == root.pid
+    finally:
+        root.kill()
+        root.wait(timeout=10)
+        store.release_resource_request("parent", owner_token=owner)
+
+
+@pytest.mark.parametrize("recovery", ["startup", "lazy"])
+def test_overlapping_dispatch_markers_never_prove_all_children_exited(tmp_path: Path, recovery: str) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999999-123.000000-multiple"
+    _reserve(store, "multiple", owner)
+    first = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    second = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert store.record_resource_dispatch(
+            "multiple", owner_token=owner, process_pid=first.pid, process_created=psutil.Process(first.pid).create_time(),
+        )
+        assert store.record_resource_dispatch(
+            "multiple", owner_token=owner, process_pid=second.pid, process_created=psutil.Process(second.pid).create_time(),
+        )
+        second.kill()
+        second.wait(timeout=10)
+        assert first.poll() is None
+        # The last recorded process exited, but the first one is still alive.
+        # Recovery must retain the fence, not mistake one child for the whole tree.
+        # Even another observation must not narrow previously ambiguous evidence.
+        assert store.record_resource_dispatch(
+            "multiple", owner_token=owner, process_pid=second.pid, process_created=123.0,
+        )
+        if recovery == "startup":
+            store.recover_interrupted()
+        else:
+            result = store.reserve_resource_claims(
+                request_id="contender", owner_token="contender", claims=CLAIMS, category="native.command",
+            )
+            assert result["admitted"] is False
+            assert result["reason"] == "resource_quarantined"
+        row = store.resource_request("multiple")
+        assert row["state"] == "quarantined"
+        assert row["reason"] == "stale_native_owner_dispatch_unknown"
+        assert row["dispatch_pid"] is None
+    finally:
+        for child in (first, second):
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+
+
+def test_sequential_dispatch_markers_remain_recoverable(tmp_path: Path) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999999-123.000000-sequential"
+    _reserve(store, "sequential", owner)
+    for _ in range(2):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            assert store.record_resource_dispatch(
+                "sequential", owner_token=owner, process_pid=child.pid, process_created=psutil.Process(child.pid).create_time(),
+            )
+            assert store.resource_request("sequential")["dispatch_pid"] == child.pid
+        finally:
+            child.kill()
+            child.wait(timeout=10)
+    store.recover_interrupted()
+    assert store.resource_request("sequential")["state"] == "released"
+
+
 def test_dispatch_identity_that_exited_releases_the_claim(tmp_path: Path) -> None:
     token = "native-owner-999999-123.000000-dead"
     store = WorkflowStore(tmp_path / "workflows.sqlite3")

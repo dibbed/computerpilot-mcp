@@ -20,6 +20,9 @@ if not exist "%~dp0.venv\Scripts\python.exe" (
 )
 
 :start_mcp
+rem Keep one capacity policy in the environment inherited by every runtime worker.
+if not defined MCP_MAX_RUNNING_JOBS set "MCP_MAX_RUNNING_JOBS=8"
+if not defined MCP_MAX_RUNNING_ANALYZERS set "MCP_MAX_RUNNING_ANALYZERS=4"
 if exist "%~dp0.agent_state\runtime-settings.cmd" call "%~dp0.agent_state\runtime-settings.cmd"
 rem The trailing CALL clears cmd.exe's pending Ctrl+C batch-confirmation state.
 rem Save ERRORLEVEL first because CALL intentionally resets it.
