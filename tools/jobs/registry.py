@@ -48,7 +48,7 @@ class BatchJobSpec(BaseModel):
     timeout_sec: float = Field(default=3600, gt=0, le=86400)
     encoding: str = Field(default="utf-8", min_length=1, max_length=40)
     queue_timeout_sec: float | None = Field(default=None, gt=0, le=86400)
-    execution_mode: Literal["exclusive", "declared"] = "exclusive"
+    execution_mode: Literal["auto", "exclusive", "declared"] = "auto"
     resources: list[JobResourceSpec] | None = Field(default=None, max_length=32)
 
 
@@ -61,11 +61,13 @@ class JobSnapshotSpec(BaseModel):
 
 
 def _declared_resources(
-    cwd: str, mode: Literal["exclusive", "declared"], resources: list[JobResourceSpec] | None,
+    cwd: str, mode: Literal["auto", "exclusive", "declared"], resources: list[JobResourceSpec] | None,
 ) -> tuple[ResourceClaim, ...] | None:
     if mode == "exclusive":
         if resources is not None:
-            raise ToolError("job_resource_mode_invalid", "Resources require execution_mode='declared'.")
+            raise ToolError("job_resource_mode_invalid", "Resources require execution_mode='auto' or 'declared'.")
+        return None
+    if mode == "auto" and resources is None:
         return None
     if not resources:
         raise ToolError("job_resource_mode_invalid", "Declared parallel execution requires explicit resource claims.")
@@ -97,16 +99,21 @@ def register(mcp: MCPServer, *, store_getter: Callable[[], JobStore] | None = No
         timeout_sec: Annotated[float, Field(gt=0, le=86400)] = 3600,
         encoding: Annotated[str, Field(min_length=1, max_length=40)] = "utf-8",
         queue_timeout_sec: Annotated[float | None, Field(gt=0, le=86400)] = None,
-        execution_mode: Literal["exclusive", "declared"] = "exclusive",
+        execution_mode: Literal["auto", "exclusive", "declared"] = "auto",
         resources: Annotated[list[JobResourceSpec] | None, Field(max_length=32)] = None,
     ) -> dict[str, Any]:
-        """Durable job; default exclusive. Accepted is not success; check final job_status. Parallel jobs require declared resources."""
+        """Durable job; auto locks cwd subtree or supplied resources. Independent workspaces overlap.
+
+        Use exclusive for unknown/global effects; declare all shared resources. Accepted is not success.
+        """
         working = resolve_path(cwd)
         declared = _declared_resources(str(working), execution_mode, resources)
         audit_action("submit_job", target=working, details={"executable": executable, "execution_mode": execution_mode})
         submit_options: dict[str, Any] = {"queue_timeout_sec": queue_timeout_sec}
         if declared is not None:
             submit_options["parallel_resources"] = declared
+        elif execution_mode == "auto":
+            submit_options["workspace_default"] = True
         result = get_store().submit(
             [executable, *(args or [])], working, timeout_sec, idempotency_key, encoding, **submit_options,
         )
@@ -124,7 +131,10 @@ def register(mcp: MCPServer, *, store_getter: Callable[[], JobStore] | None = No
     def submit_jobs(
         jobs: Annotated[list[BatchJobSpec], Field(min_length=1, max_length=16)],
     ) -> dict[str, Any]:
-        """Submit up to 16 independent durable jobs in one request; each has its own ID and output."""
+        """Submit up to 16 jobs; auto scopes each to cwd or supplied resources.
+
+        Same-cwd jobs need independent declared resources to overlap; use exclusive for global effects.
+        """
         keys = [job.idempotency_key for job in jobs]
         if len(set(keys)) != len(keys):
             raise ToolError("duplicate_job_request_key", "Each batch item requires a distinct idempotency key.")
@@ -142,6 +152,8 @@ def register(mcp: MCPServer, *, store_getter: Callable[[], JobStore] | None = No
             options: dict[str, Any] = {"queue_timeout_sec": job.queue_timeout_sec}
             if declared is not None:
                 options["parallel_resources"] = declared
+            elif job.execution_mode == "auto":
+                options["workspace_default"] = True
             try:
                 result = store.submit(
                     [job.executable, *job.args], working, job.timeout_sec,

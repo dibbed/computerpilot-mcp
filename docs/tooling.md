@@ -239,7 +239,7 @@ Choose execution based on intent:
 
 - `run_process`: bounded foreground executable without implicit shell expansion.
 - `run_background`: long-running process managed by the current runtime session.
-- `submit_job`: durable execution that should survive MCP runtime restarts.
+- `submit_job`: durable execution that should survive MCP runtime restarts. Default `execution_mode="auto"` scopes the job to its working-directory subtree or its supplied resource claims. Independent workspaces can run concurrently; overlapping workspace writes wait. For parallel jobs in one workspace, declare disjoint resources; for unknown or host-wide effects use `execution_mode="exclusive"`. Claims are a trusted-caller contract, not OS isolation.
 - `run_cmd`: intentional Windows CMD expansion.
 - `run_shell`: intentional POSIX shell expansion on Linux/macOS.
 - PowerShell execution: available where PowerShell/pwsh exists.

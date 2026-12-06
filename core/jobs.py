@@ -175,6 +175,7 @@ class JobStore:
         _resource_capability: str | None = None,
         _retention_retry: bool = False,
         parallel_resources: tuple[ResourceClaim, ...] | None = None,
+        workspace_default: bool = False,
     ) -> dict[str, Any]:
         if not command or not command[0] or not cwd.is_dir():
             raise ValueError("An executable and existing working directory are required.")
@@ -194,18 +195,28 @@ class JobStore:
             "timeout_sec": timeout_sec,
             "encoding": encoding,
         }
-        if parallel_resources is not None:
-            if not 1 <= len(parallel_resources) <= 32 or any(
+        if workspace_default and parallel_resources is not None:
+            raise ValueError("Implicit workspace claims and explicit resources are mutually exclusive.")
+        if queue_timeout_sec is not None:
+            spec_data["queue_timeout_sec"] = queue_timeout_sec
+        # Older callers omitted execution_mode and persisted host-exclusive specs.
+        # An identical retry after the default changes must return that job,
+        # not create a replacement or reinterpret its resource ownership.
+        legacy_fingerprint = hashlib.sha256(json.dumps(spec_data, sort_keys=True).encode()).hexdigest()
+        effective_resources = (
+            (path_claim(cwd, "write", scope="subtree"),)
+            if workspace_default else parallel_resources
+        )
+        if effective_resources is not None:
+            if not 1 <= len(effective_resources) <= 32 or any(
                 claim.kind != "fs" or not Path(claim.key).is_absolute()
-                for claim in parallel_resources
+                for claim in effective_resources
             ):
                 raise ValueError("Parallel jobs require 1..32 absolute filesystem resource claims.")
             declared = canonical_claims(tuple(
-                path_claim(claim.key, claim.mode, scope=claim.scope) for claim in parallel_resources
+                path_claim(claim.key, claim.mode, scope=claim.scope) for claim in effective_resources
             ))
             spec_data["parallel_resources"] = [claim.public() for claim in declared]
-        if queue_timeout_sec is not None:
-            spec_data["queue_timeout_sec"] = queue_timeout_sec
         fingerprint_spec = json.dumps(spec_data, sort_keys=True)
         fingerprint = hashlib.sha256(fingerprint_spec.encode()).hexdigest()
         if _resource_capability is not None:
@@ -225,7 +236,9 @@ class JobStore:
             ).rowcount
             existing = db.execute("SELECT id,fingerprint FROM jobs WHERE request_key=?", (request_key,)).fetchone()
         if not inserted:
-            if existing["fingerprint"] != fingerprint:
+            if existing["fingerprint"] != fingerprint and not (
+                workspace_default and existing["fingerprint"] == legacy_fingerprint
+            ):
                 raise ToolError("idempotency_conflict", "This request key already belongs to a different command.")
             try:
                 result = self.get(existing["id"])
@@ -246,6 +259,7 @@ class JobStore:
                     _resource_capability=_resource_capability,
                     _retention_retry=True,
                     parallel_resources=parallel_resources,
+                    workspace_default=workspace_default,
                 )
             if result["status"] == "queued":
                 from core.job_scheduler import ensure_job_scheduler

@@ -6,6 +6,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mcp import Client
@@ -52,6 +53,93 @@ def test_declared_independent_jobs_run_concurrently_in_same_cwd(
         ids.append(str(result["job_id"]))
     rows = _await_jobs(store, ids)
     assert [row["status"] for row in rows] == ["succeeded"] * 4
+
+
+def test_default_mcp_jobs_overlap_across_workspaces(tmp_path: Path) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    roots = [tmp_path / "a", tmp_path / "b"]
+    for root in roots:
+        root.mkdir()
+
+    async def scenario() -> list[str]:
+        server = MCPServer("workspace-jobs")
+        register(server, store_getter=lambda: store)
+        async with Client(server) as client:
+            code = (
+                "import sys,time; from pathlib import Path; "
+                "Path('started').touch(); "
+                "other=Path(sys.argv[1]); deadline=time.monotonic()+8; "
+                "exec('while not other.exists() and time.monotonic()<deadline:\\n time.sleep(.03)'); "
+                "sys.exit(0 if other.exists() else 5)"
+            )
+            result = await client.call_tool("submit_jobs", {"jobs": [
+                {"executable": sys.executable, "args": ["-c", code, str(roots[1-index] / "started")],
+                 "cwd": str(root), "timeout_sec": 12, "idempotency_key": f"workspace-{index}"}
+                for index, root in enumerate(roots)
+            ]})
+            assert result.structured_content is not None
+            assert result.structured_content["ok"]
+            return [entry["job_id"] for entry in result.structured_content["items"]]
+
+    rows = _await_jobs(store, asyncio.run(scenario()), timeout=30)
+    assert [row["status"] for row in rows] == ["succeeded", "succeeded"]
+
+
+def test_auto_job_scope_and_legacy_idempotency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from core import job_scheduler
+    from core.jobs import job_resource_claims
+    from core.resource_claims import claim_sets_conflict, coordination_claim
+
+    monkeypatch.setattr(job_scheduler, "ensure_job_scheduler", lambda store: None)
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    command = [sys.executable, "-V"]
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    legacy = store.submit(command, a, 5, "old-request")
+    replay = store.submit(command, a, 5, "old-request", workspace_default=True)
+    assert replay["job_id"] == legacy["job_id"] and replay["deduplicated"]
+    from core.errors import ToolError
+
+    with pytest.raises(ToolError, match="different command"):
+        store.submit([*command, "other"], a, 5, "old-request", workspace_default=True)
+
+    async def scenario() -> list[str]:
+        server = MCPServer("auto-jobs")
+        register(server, store_getter=lambda: store)
+        async with Client(server) as client:
+            items: list[dict[str, Any]] = [
+                {"cwd": str(a), "idempotency_key": "auto-a"},
+                {"cwd": str(a), "idempotency_key": "auto-b"},
+                {"cwd": str(b), "idempotency_key": "auto-c"},
+                {"cwd": str(a), "idempotency_key": "global", "execution_mode": "exclusive"},
+                {"cwd": str(a), "idempotency_key": "file-a", "resources": [{"path": "a.txt"}]},
+                {"cwd": str(a), "idempotency_key": "file-b", "resources": [{"path": "b.txt"}]},
+            ]
+            ids = []
+            for item in items:
+                result = await client.call_tool("submit_job", {"executable": sys.executable, "args": ["-V"], **item})
+                assert result.structured_content is not None
+                assert result.structured_content["ok"]
+                ids.append(result.structured_content["job_id"])
+            return ids
+
+    import json
+    from contextlib import closing
+
+    with closing(store.connect()) as db:
+        ids = asyncio.run(scenario())
+        claims = [
+            job_resource_claims(json.loads(db.execute("SELECT spec FROM jobs WHERE id=?", (job_id,)).fetchone()[0]))
+            for job_id in ids
+        ]
+    assert claim_sets_conflict(claims[0], claims[1])
+    assert not claim_sets_conflict(claims[0], claims[2])
+    assert coordination_claim(exclusive=True) in claims[3]
+    assert claim_sets_conflict(claims[3], claims[2])
+    assert not claim_sets_conflict(claims[4], claims[5])
+    assert claim_sets_conflict(claims[0], claims[4])
 
 
 def test_parallel_claims_must_be_explicit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
