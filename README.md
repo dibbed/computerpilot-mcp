@@ -85,7 +85,7 @@ python -m ruff check .
 python -m mypy core tools scripts tests
 ```
 
-The [v0.10.1 release notes](docs/V0.10.1-RELEASE-NOTES.md), [v0.10.0 release notes](docs/V0.10.0-RELEASE-NOTES.md), historical [v0.9.0 release notes](docs/V0.9.0-RELEASE-NOTES.md), [validation record](docs/V0.9.0-VALIDATION.md) and [cross-platform hardening report](docs/CROSS-PLATFORM-RUNTIME-HARDENING-REPORT.md) distinguish source changes, release scope and measured evidence. Exact-SHA CI results, platform-specific skips and test scope belong in those reports, not a universal test-count badge. See [GitHub Releases](https://github.com/dibbed/computerpilot-mcp/releases) for published artifacts.
+The [v0.11.0 release notes](docs/V0.11.0-RELEASE-NOTES.md), [v0.10.1 release notes](docs/V0.10.1-RELEASE-NOTES.md), [v0.10.0 release notes](docs/V0.10.0-RELEASE-NOTES.md), historical [v0.9.0 release notes](docs/V0.9.0-RELEASE-NOTES.md), [validation record](docs/V0.9.0-VALIDATION.md) and [cross-platform hardening report](docs/CROSS-PLATFORM-RUNTIME-HARDENING-REPORT.md) distinguish source changes, release scope and measured evidence. Exact-SHA CI results, platform-specific skips and test scope belong in those reports, not a universal test-count badge. See [GitHub Releases](https://github.com/dibbed/computerpilot-mcp/releases) for published artifacts.
 
 ## Documentation
 
