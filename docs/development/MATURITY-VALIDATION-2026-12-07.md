@@ -19,9 +19,36 @@ Hosted baseline CI: [matrix](https://github.com/dibbed/computerpilot-mcp/actions
 | Tool contracts | UIA listing returns items/count rather than an ok envelope; demonstration now handles that documented shape. API-wide normalization not attempted. |
 | Retention | Repeated failure fixtures are retained (failed workflows can be recovered). 598 rows remained after cycle 137 of the earlier soak. This is a storage-growth concern, not proof of a memory leak. Establish a safe archival policy before claiming bounded retention. |
 
-Focused Windows regressions: 75 passed for auth, soak, process ownership and profiles; 5 benchmark tests passed. Additional cancellation, lock, crash and comparison test run: 76 passed, 2 skipped. Full candidate matrix, independent security review and adversarial audit remain pending.
+Focused Windows regressions: 75 passed for auth, soak, process ownership and profiles; 5 benchmark tests passed. Additional cancellation, lock, crash and comparison test run: 76 passed, 2 skipped. Full Windows regression at f423f20: 3107 passed, 41 skipped in 832.73 seconds. Subsequent targeted authorization and actual owner-process termination checks: 14 passed, 2 platform-specific skips. The hosted dcd20ec [clean MCPB matrix](https://github.com/dibbed/computerpilot-mcp/actions/runs/47854307481), [packaging](https://github.com/dibbed/computerpilot-mcp/actions/runs/47854307398) and [platform validation](https://github.com/dibbed/computerpilot-mcp/actions/runs/47854307436) succeeded. Linux 3.10/3.12 CI passed; check the [full exact-SHA matrix](https://github.com/dibbed/computerpilot-mcp/actions/runs/47854307435) for final Windows status. Independent security review remains pending.
 
-## Benchmarks
+## Committed-source benchmark rerun
+
+The later run used clean dcd20ec81ed8909d374a05877bfe2f0629c65cb6, Windows 10/Python 3.12.8, full profile, native read batch disabled, extensions disabled, default four-job capacity, and three repetitions. Full per-run data:
+[Windows runtime benchmark JSON](../benchmarks/evidence/2026-12-07-dcd20ec/windows-benchmark.json) and
+[Filesystem comparison JSON](../benchmarks/evidence/2026-12-07-dcd20ec/filesystem-comparison.json).
+
+| Metric | Clean source result |
+| --- | ---: |
+| Cold server startup median | 2.247 s |
+| Warm server startup median | 422.9 ms |
+| Catalog median | 442.1 ms |
+| Ten-job batch median | 6.479 s |
+| Ten-job batch peak sampled tree RSS | 537.4 MiB |
+| Ten-job batch last-run throughput | 1.499 jobs/s |
+
+The three ten-job runs all succeeded. The launcher validation samples include a much slower first dependency setup, so its median is not a clean-install time. Benchmark runs are not directly comparable to the prior dirty checkout: capacity and host load differed.
+
+Equivalent 1 KiB stdio reads, same pinned reference package 1.0.0:
+
+| Concurrency | ComputerPilot reads/s | Reference Filesystem reads/s |
+| ---: | ---: | ---: |
+| 1 | 311.4 | 693.0 |
+| 4 | 436.6 | 1603.7 |
+| 8 | 523.8 | 1782.6 |
+
+Throughput is the median across three sessions. This is a narrow workload, not a feature or security comparison. Raw files contain generated-fixture metrics and platform/runtime information only; no personal paths or credentials.
+
+## Earlier exploratory benchmarks
 
 Windows Python 3.12.8; three repetitions. Raw candidate report: .agent_state/maturity-evidence/windows-benchmark.json. Candidate was dirty, and native batch was inherited enabled. These are exploratory measurements, not release gates.
 
@@ -59,7 +86,7 @@ Run only from a clean committed source checkout with disposable root:
 
     python -m scripts.duration_soak --root ABSOLUTE_DISPOSABLE_ROOT --duration-sec 3600 --interval-sec 60
 
-Use 86400 and 259200 seconds for longer gates; each requires actual elapsed time and completion evidence. Test real worker termination, tunnel interruption, process trees, external side-effect reconciliation and resource growth separately. Never kill production workers to test recovery. The new actual-owner crash regression kills a dedicated process after it fsyncs a synthetic effect, waits for natural lease expiry, and reconciles without replay. Passed on Windows. The duration harness explicitly closes only its own verified synthetic failed workflows so the 50-row retention gate does not erase real resumable failure evidence.
+Use 86400 and 259200 seconds for longer gates; each requires actual elapsed time and completion evidence. Test real worker termination, tunnel interruption, process trees, external side-effect reconciliation and resource growth separately. Never kill production workers to test recovery. The actual-owner crash regression verifies the owner PID and creation time, kills that specific process (including when Windows Python has a redirector), waits for natural lease expiry and reconciles the synthetic fsynced effect without replay. Passed on Windows. The duration harness explicitly closes only its own verified synthetic failed workflows so the 50-row retention gate does not erase real resumable failure evidence. On 123743e, a subsequent interrupted run recorded 6 successful cycles (385.516 seconds, 180 workflow fixtures, 48 jobs, 12 runtime restarts), retained 50 workflows and 48 terminal jobs, and had no orphan rows or leaked leases in the recorded cycles. The process disappeared without a completion footer; the cause is unverified. It was not a one-hour, 24-hour or 72-hour pass. Journal schema 2 now supports explicit cumulative resume only at a complete verified cycle boundary; partial cycles fail closed. See [duration-soak.md](duration-soak.md). The new harness passed a real stop/resume experiment on 390223d, completing a 40-second target with 52.125 seconds of cumulative time across two sessions and three complete cycles. The raw report distinguishes that result from uninterrupted time.
 
 ## Installation verification matrix
 
@@ -70,7 +97,7 @@ Use 86400 and 259200 seconds for longer gates; each requires actual elapsed time
 | Windows candidate | Focused regression tests only; no clean candidate package validation |
 | Linux / Python 3.10.12 WSL2 fresh UV cache and extracted MCPB | 47 locked packages, nine-tool observer catalog, synthetic file read passed |
 | Windows / Python 3.12.8 fresh UV cache and extracted MCPB | 48 locked packages, nine-tool observer catalog, synthetic file read passed |
-| Windows/Linux candidate 3.10/3.12 hosted MCPB matrix | Configured; check exact candidate run |
+| Windows/Linux dcd20ec 3.10/3.12 hosted MCPB matrix | All four clean install jobs succeeded |
 | macOS | Unsupported; not tested |
 
 Fresh source setup: create a venv, activate it, pip install -r requirements-runtime.txt, pip check, python main.py --check. Install optional Windows and browser dependencies according to installation.md. Browser/desktop tools require their own platform prerequisites. Do not reuse the production state directory for acceptance.

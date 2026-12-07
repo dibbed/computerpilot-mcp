@@ -7,6 +7,7 @@ ComputerPilot MCP connects compatible AI clients to structured local tools for s
 [![Release](https://img.shields.io/github/v/release/dibbed/computerpilot-mcp)](https://github.com/dibbed/computerpilot-mcp/releases/latest)
 [![CI](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml)
 [![Platform validation](https://github.com/dibbed/computerpilot-mcp/actions/workflows/platform-validation.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/platform-validation.yml)
+[![MCPB clean installation](https://github.com/dibbed/computerpilot-mcp/actions/workflows/mcpb-validation.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/mcpb-validation.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -29,6 +30,16 @@ ComputerPilot MCP connects compatible AI clients to structured local tools for s
 | Recover after an interruption | Inspect recorded state and reconcile uncertain effects instead of replaying blindly. |
 
 The [executable demos](docs/examples/product-demo.md) use synthetic files and a local test webpage, not a private account or a staged screenshot. Coding, browser, Word and durable-job round trips have been observed on Windows. An owned Windows UIA window-discovery demo also passed; comprehensive native desktop acceptance remains separate.
+
+## See it working
+
+Try the included real-server demos with generated fixtures:
+
+```sh
+python -m scripts.product_demo --browser --output .agent_state/demo-report.json
+```
+
+Install runtime and optional browser dependencies first. On Windows, add `--desktop` to test native window discovery. The demo asserts the actual output of each operation; the JSON report distinguishes passes, failures and skipped features. [Demo instructions](docs/examples/product-demo.md) · [Raw performance samples](docs/benchmarks/evidence/2026-12-07-dcd20ec/)
 
 ## Why this project exists
 
@@ -53,7 +64,7 @@ Use a focused tool server when you only need one domain. In a narrow 1 KiB stdio
 
 ## Quick start
 
-Python 3.10+ and Git are required. Windows and Linux are supported; macOS is experimental source compatibility only.
+Python 3.10+ and Git are required. Windows and Linux are supported release targets. macOS is not a supported release target.
 
 ```powershell
 git clone https://github.com/dibbed/computerpilot-mcp.git

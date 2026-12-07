@@ -136,7 +136,7 @@ Native cooperative resource claims fence managed edits, jobs, workflows, analyze
 
 ## Terminal command coordination
 
-Arbitrary terminal commands (`run_process`, `run_shell`, `run_cmd`, `run_powershell`) take exclusive host coordination and a working-directory write claim. The optional `access="read"` field is accepted for wire compatibility and reported as a hint only; it never lets arbitrary shell code run concurrently, because a command cannot be proven read-only from its input. Native typed readers retain their read concurrency. This is a correctness and resource-safety boundary, not an authorization boundary: any client with MCP access can still execute commands permitted by the server account.
+Arbitrary terminal commands (`run_process`, `run_shell`, `run_cmd`, `run_powershell`) use cooperative resource coordination. The explicit `exclusive` mode fences host-wide effects; workspace-scoped or declared access must include every shared effect. The optional legacy `access="read"` hint is not a proof of read-only behavior and does not confer concurrent read access. Native typed readers retain their read concurrency. This is a correctness and resource-safety boundary, not an authorization boundary: any client with MCP access can still execute commands permitted by the server account.
 
 ## Operation cancellation identity
 
