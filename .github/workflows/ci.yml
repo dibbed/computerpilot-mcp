@@ -23,7 +23,8 @@ jobs:
   validate:
     name: Test & Validate (${{ matrix.platform }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Windows full-suite runs can exceed the old 15-minute job budget.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
