@@ -286,4 +286,4 @@ Job schema 4 adds a durable pre-spawn dispatch phase. Worker identity, cancellat
 
 ## Experimental shared authority
 
-The [unified authority preview](development/UNIFIED-AUTHORITY-PREVIEW.md) provides an opt-in disposable single-file job/workflow runtime and atomic pre-dispatch barrier. The default runtime remains split; production migration, atomic admission and settlement are not yet approved.
+The [unified authority preview](development/UNIFIED-AUTHORITY-PREVIEW.md) provides an opt-in disposable single-file job/workflow runtime, atomic job admission, pre-dispatch barrier and normal fresh-job settlement. The default runtime remains split; complete crash-window validation, production migration and managed transport integration remain separate gates.
