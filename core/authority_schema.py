@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 UNIFIED_DB_NAME = "authority.sqlite3"
-UNIFIED_SCHEMA_VERSION = 1002
+UNIFIED_SCHEMA_VERSION = 1003
 COMPONENTS = {"jobs": 4, "workflows": 13}
 
 

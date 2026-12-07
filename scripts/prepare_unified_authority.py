@@ -70,6 +70,43 @@ def _promote_schema(path: Path) -> None:
                         AND a.owner_token=workflow_resource_requests.owner_token);
             END
         """)
+        db.execute("""
+            CREATE TRIGGER authority_reconcile_dead_job
+            AFTER UPDATE OF status ON jobs
+            WHEN OLD.status IN ('running','orphaned') AND NEW.status IN ('interrupted','orphaned')
+                AND OLD.status<>NEW.status
+            BEGIN
+                -- Only the explicit pre-dispatch phase with no other evidence
+                -- proves this owned resource had no external effect.
+                UPDATE workflow_resource_requests
+                SET state='released',reason='stale_job_before_dispatch',
+                    updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+                WHERE NEW.status='interrupted' AND OLD.dispatch_phase='pending'
+                    AND NEW.pid IS NULL AND dispatch_pid IS NULL AND dispatch_recorded_at IS NULL
+                    AND (state='active' OR
+                        (state='quarantined' AND reason='stale_native_owner_dispatch_unknown'))
+                    AND category='native.job'
+                    AND EXISTS (SELECT 1 FROM authority_job_admissions a WHERE a.job_id=NEW.id
+                        AND a.request_id=workflow_resource_requests.request_id
+                        AND a.owner_token=workflow_resource_requests.owner_token
+                        AND a.worker_pid=OLD.worker_pid AND a.worker_created=OLD.worker_created)
+                    AND NOT EXISTS (SELECT 1 FROM resource_dispatch_attempts d
+                        WHERE d.request_id=workflow_resource_requests.request_id)
+                    AND NOT EXISTS (SELECT 1 FROM runtime_capacity_requests c
+                        WHERE c.resource_request_id=workflow_resource_requests.request_id AND c.state!='released');
+
+                -- A lost worker after a possibly dispatched effect is not
+                -- evidence of safe cleanup; retain the fence for reconciliation.
+                UPDATE workflow_resource_requests
+                SET state='quarantined',reason='stale_native_owner_dispatch_unknown',
+                    updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+                WHERE state='active' AND category='native.job'
+                    AND EXISTS (SELECT 1 FROM authority_job_admissions a WHERE a.job_id=NEW.id
+                        AND a.request_id=workflow_resource_requests.request_id
+                        AND a.owner_token=workflow_resource_requests.owner_token
+                        AND a.worker_pid=OLD.worker_pid AND a.worker_created=OLD.worker_created);
+            END
+        """)
         db.execute(f"PRAGMA user_version={UNIFIED_SCHEMA_VERSION}")
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("Candidate database integrity failed")
