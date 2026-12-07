@@ -659,63 +659,71 @@ class JobStore:
         self._reconcile_active_rows(db)
         db.execute("BEGIN IMMEDIATE")
         try:
-            now = time.time()
-            row = db.execute(
-                "SELECT status,cancel_requested,queue_deadline,launch_token FROM jobs WHERE id=?",
-                (job_id,),
-            ).fetchone()
-            if row is None:
-                raise ToolError("job_not_found", "Unknown job_id.")
-            if row["status"] != "queued" or row["launch_token"] != launch_token:
-                db.commit()
-                return "terminal"
-            if row["cancel_requested"]:
-                db.execute(
-                    "UPDATE jobs SET status='cancelled',launch_token=NULL,launch_started=NULL,"
-                    "updated=?,version=version+1 WHERE id=? AND status='queued'",
-                    (now, job_id),
-                )
-                db.commit()
-                return "terminal"
-            queue_deadline = row["queue_deadline"]
-            if queue_deadline is not None and now >= float(queue_deadline):
-                db.execute(
-                    "UPDATE jobs SET status='timed_out',error=?,launch_token=NULL,launch_started=NULL,"
-                    "updated=?,version=version+1 WHERE id=? AND status='queued'",
-                    (QUEUE_TIMEOUT_ERROR, now, job_id),
-                )
-                db.commit()
-                return "terminal"
-            active_count = int(db.execute(
-                "SELECT count(*) FROM jobs WHERE status IN (?,?)",
-                ACTIVE_JOB_STATUSES,
-            ).fetchone()[0])
-            if active_count >= max_running:
-                db.commit()
-                return "wait"
-            claim_time = time.time()
-            claimed = db.execute(
-                "UPDATE jobs SET status='running',dispatch_phase='pending',launch_token=NULL,launch_started=NULL,worker_pid=?,"
-                "worker_created=?,updated=?,version=version+1 WHERE id=? AND status='queued' "
-                "AND launch_token IS ? AND cancel_requested=0 "
-                "AND (queue_deadline IS NULL OR queue_deadline>?)",
-                (worker_pid, worker_created, claim_time, job_id, launch_token, claim_time),
-            ).rowcount
-            if claimed:
-                db.commit()
-                return "claimed"
-            expired = db.execute(
-                "UPDATE jobs SET status='timed_out',error=?,launch_token=NULL,launch_started=NULL,"
-                "updated=?,version=version+1 WHERE id=? AND status='queued' AND launch_token IS ? "
-                "AND queue_deadline IS NOT NULL AND queue_deadline<=?",
-                (QUEUE_TIMEOUT_ERROR, claim_time, job_id, launch_token, claim_time),
-            ).rowcount
+            result = self._claim_for_execution_locked(
+                db, job_id, worker_pid=worker_pid, worker_created=worker_created,
+                max_running=max_running, launch_token=launch_token,
+            )
             db.commit()
-            return "terminal" if expired else "wait"
+            return result
         except BaseException:
             db.rollback()
             raise
 
+    def _claim_for_execution_locked(
+        self, db: sqlite3.Connection, job_id: str, *, worker_pid: int, worker_created: float,
+        max_running: int, launch_token: str | None, reserve: Callable[[], bool] | None = None,
+    ) -> ClaimResult:
+        if not db.in_transaction or max_running < 1:
+            raise RuntimeError("Job admission requires a caller-owned write transaction and positive capacity.")
+        now = time.time()
+        row = db.execute(
+            "SELECT status,cancel_requested,queue_deadline,launch_token FROM jobs WHERE id=?",
+            (job_id,),
+        ).fetchone()
+        if row is None:
+            raise ToolError("job_not_found", "Unknown job_id.")
+        if row["status"] != "queued" or row["launch_token"] != launch_token:
+            return "terminal"
+        if row["cancel_requested"]:
+            db.execute(
+                "UPDATE jobs SET status='cancelled',launch_token=NULL,launch_started=NULL,"
+                "updated=?,version=version+1 WHERE id=? AND status='queued'",
+                (now, job_id),
+            )
+            return "terminal"
+        queue_deadline = row["queue_deadline"]
+        if queue_deadline is not None and now >= float(queue_deadline):
+            db.execute(
+                "UPDATE jobs SET status='timed_out',error=?,launch_token=NULL,launch_started=NULL,"
+                "updated=?,version=version+1 WHERE id=? AND status='queued'",
+                (QUEUE_TIMEOUT_ERROR, now, job_id),
+            )
+            return "terminal"
+        active_count = int(db.execute(
+            "SELECT count(*) FROM jobs WHERE status IN (?,?)",
+            ACTIVE_JOB_STATUSES,
+        ).fetchone()[0])
+        if active_count >= max_running:
+            return "wait"
+        if reserve is not None and not reserve():
+            return "wait"
+        claim_time = time.time()
+        claimed = db.execute(
+            "UPDATE jobs SET status='running',dispatch_phase='pending',launch_token=NULL,launch_started=NULL,worker_pid=?,"
+            "worker_created=?,updated=?,version=version+1 WHERE id=? AND status='queued' "
+            "AND launch_token IS ? AND cancel_requested=0 "
+            "AND (queue_deadline IS NULL OR queue_deadline>?)",
+            (worker_pid, worker_created, claim_time, job_id, launch_token, claim_time),
+        ).rowcount
+        if claimed:
+            return "claimed"
+        expired = db.execute(
+            "UPDATE jobs SET status='timed_out',error=?,launch_token=NULL,launch_started=NULL,"
+            "updated=?,version=version+1 WHERE id=? AND status='queued' AND launch_token IS ? "
+            "AND queue_deadline IS NOT NULL AND queue_deadline<=?",
+            (QUEUE_TIMEOUT_ERROR, claim_time, job_id, launch_token, claim_time),
+        ).rowcount
+        return "terminal" if expired else "wait"
     def mark_may_dispatch(
         self, job_id: str, *, worker_pid: int, worker_created: float, db: sqlite3.Connection | None = None,
     ) -> bool:

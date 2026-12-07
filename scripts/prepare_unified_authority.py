@@ -43,6 +43,33 @@ def _promote_schema(path: Path) -> None:
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE authority_schema_versions (component TEXT PRIMARY KEY, version INTEGER NOT NULL)")
         db.executemany("INSERT INTO authority_schema_versions VALUES (?,?)", sorted(COMPONENTS.items()))
+        db.execute("""
+            CREATE TABLE authority_job_admissions (
+                job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                request_id TEXT UNIQUE NOT NULL REFERENCES workflow_resource_requests(request_id) ON DELETE CASCADE,
+                owner_token TEXT NOT NULL, worker_pid INTEGER NOT NULL, worker_created REAL NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TRIGGER authority_release_terminal_queue_request
+            AFTER UPDATE OF status ON jobs
+            WHEN OLD.status='queued' AND NEW.status NOT IN ('queued','running')
+            BEGIN
+                UPDATE workflow_resource_requests
+                SET state=CASE WHEN
+                    EXISTS (SELECT 1 FROM resource_dispatch_attempts d
+                            WHERE d.request_id=workflow_resource_requests.request_id AND d.state!='settled')
+                    OR EXISTS (SELECT 1 FROM runtime_capacity_requests c
+                            WHERE c.resource_request_id=workflow_resource_requests.request_id AND c.state!='released')
+                    THEN 'quarantined' ELSE 'released' END,
+                    reason='job_queue_terminal',
+                    updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+                WHERE state='pending' AND category='native.job'
+                    AND EXISTS (SELECT 1 FROM authority_job_admissions a WHERE a.job_id=NEW.id
+                        AND a.request_id=workflow_resource_requests.request_id
+                        AND a.owner_token=workflow_resource_requests.owner_token);
+            END
+        """)
         db.execute(f"PRAGMA user_version={UNIFIED_SCHEMA_VERSION}")
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("Candidate database integrity failed")
@@ -91,11 +118,14 @@ def _copy_job_outputs(source: Path, staged: Path) -> list[dict[str, Any]]:
     evidence = []
     for job_id in ids:
         original = jobs / job_id
-        if not unlinked_directory_tree(original) or {item.name for item in original.iterdir()} != {"stdout.bin", "stderr.bin"}:
+        if not unlinked_directory_tree(original):
+            raise ValueError("Unsafe job output directory")
+        names = {item.name for item in original.iterdir()}
+        if not {"stdout.bin", "stderr.bin"} <= names <= {"stdout.bin", "stderr.bin", "worker.log"}:
             raise ValueError("Incomplete or unexpected job output inventory")
         destination = target / job_id
         destination.mkdir(mode=0o700)
-        for name in ("stdout.bin", "stderr.bin"):
+        for name in sorted(names):
             evidence.append({"job_id": job_id, "name": name, **_copy_verified(original / name, destination / name)})
     return evidence
 

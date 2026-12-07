@@ -2144,51 +2144,55 @@ class WorkflowStore:
     def release_resource_request(self, request_id: str, *, owner_token: str) -> bool:
         """Release only an active request owned by the exact token; quarantine needs resolution."""
 
-        now = _now()
         with self._lock, closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute(
-                "SELECT state, owner_token FROM workflow_resource_requests WHERE request_id = ?", (request_id,),
-            ).fetchone()
-            if row is None:
-                connection.commit()
-                return False
-            if str(row["owner_token"]) != owner_token:
-                raise ToolError("resource_owner_mismatch", "Resource request owner token does not match.")
-            if str(row["state"]) not in {"active", "pending"}:
-                connection.commit()
-                return False
-            if connection.execute(
-                "SELECT 1 FROM resource_dispatch_attempts WHERE request_id=? AND state!='settled' LIMIT 1",
-                (request_id,),
-            ).fetchone() is not None:
-                connection.execute(
-                    "UPDATE workflow_resource_requests SET state='quarantined', "
-                    "reason='managed_effect_or_cleanup_unresolved', updated_at=? WHERE request_id=?",
-                    (now, request_id),
-                )
-                connection.commit()
-                return False
-            if connection.execute(
-                "SELECT 1 FROM runtime_capacity_requests WHERE resource_request_id=? AND state!='released' LIMIT 1",
-                (request_id,),
-            ).fetchone() is not None:
-                connection.execute(
-                    "UPDATE workflow_resource_requests SET state='quarantined', "
-                    "reason='child_capacity_cleanup_unresolved', updated_at=? WHERE request_id=?",
-                    (now, request_id),
-                )
-                connection.commit()
-                return False
-            connection.execute(
-                """
-                UPDATE workflow_resource_requests
-                SET state = 'released', reason = NULL, updated_at = ?
-                WHERE request_id = ? AND owner_token = ? AND state IN ('active', 'pending')
-                """,
-                (now, request_id, owner_token),
-            )
+            result = self._release_resource_request_locked(connection, request_id, owner_token=owner_token)
             connection.commit()
+        return result
+
+    def _release_resource_request_locked(
+        self, connection: sqlite3.Connection, request_id: str, *, owner_token: str,
+    ) -> bool:
+        if not connection.in_transaction:
+            raise RuntimeError("Resource release requires a caller-owned write transaction.")
+        now = _now()
+        row = connection.execute(
+            "SELECT state, owner_token FROM workflow_resource_requests WHERE request_id = ?", (request_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        if str(row["owner_token"]) != owner_token:
+            raise ToolError("resource_owner_mismatch", "Resource request owner token does not match.")
+        if str(row["state"]) not in {"active", "pending"}:
+            return False
+        if connection.execute(
+            "SELECT 1 FROM resource_dispatch_attempts WHERE request_id=? AND state!='settled' LIMIT 1",
+            (request_id,),
+        ).fetchone() is not None:
+            connection.execute(
+                "UPDATE workflow_resource_requests SET state='quarantined', "
+                "reason='managed_effect_or_cleanup_unresolved', updated_at=? WHERE request_id=?",
+                (now, request_id),
+            )
+            return False
+        if connection.execute(
+            "SELECT 1 FROM runtime_capacity_requests WHERE resource_request_id=? AND state!='released' LIMIT 1",
+            (request_id,),
+        ).fetchone() is not None:
+            connection.execute(
+                "UPDATE workflow_resource_requests SET state='quarantined', "
+                "reason='child_capacity_cleanup_unresolved', updated_at=? WHERE request_id=?",
+                (now, request_id),
+            )
+            return False
+        connection.execute(
+            """
+            UPDATE workflow_resource_requests
+            SET state = 'released', reason = NULL, updated_at = ?
+            WHERE request_id = ? AND owner_token = ? AND state IN ('active', 'pending')
+            """,
+            (now, request_id, owner_token),
+        )
         return True
 
     def quarantine_resource_request(self, request_id: str, *, owner_token: str, reason: str) -> dict[str, Any]:

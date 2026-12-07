@@ -11,10 +11,10 @@ from pathlib import Path
 import psutil
 import pytest
 
+from core.authority_admission import UnifiedJobAdmission
 from core.authority_dispatch import begin_unified_job_dispatch
 from core.authority_schema import UNIFIED_SCHEMA_VERSION
 from core.jobs import JobStore
-from core.resource_claims import coordination_claim, make_resource_capability, path_claim
 from core.workflows import NATIVE_ONLY_ROUTING, StepDefinition, WorkflowDefinition, WorkflowExecutor, WorkflowState, WorkflowStore
 from scripts.prepare_unified_authority import prepare_empty
 
@@ -26,12 +26,10 @@ def _seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[JobStore, Wo
     monkeypatch.setattr("core.job_scheduler.ensure_job_scheduler", lambda store: None)
     submitted = store.submit([sys.executable, "-c", "print('preview')"], tmp_path, 20, "preview-job", workspace_default=True)
     job_id = submitted["job_id"]
-    assert store.claim_for_execution(job_id, worker_pid=os.getpid(), worker_created=psutil.Process().create_time(),
-                                     max_running=4) == "claimed"
-    request, owner = "test-request", "test-owner"
-    assert authority.reserve_resource_claims(request_id=request, owner_token=owner, category="native.job",
-                                             claims=(coordination_claim(), path_claim(tmp_path, "write", scope="subtree")))["admitted"]
-    return store, authority, job_id, make_resource_capability(request, owner, path)
+    admission = UnifiedJobAdmission(store, authority, job_id, os.getpid(), psutil.Process().create_time())
+    with closing(store.connect()) as db:
+        assert admission.claim(db, launch_token=None, limit=4) == "claimed"
+    return store, authority, job_id, admission.capability
 
 
 def test_atomic_dispatch_commits_both_markers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

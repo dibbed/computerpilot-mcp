@@ -155,6 +155,7 @@ def _delete_terminal_batch(
     with RESOURCE_LOCKS.sync(*paths):
         deleted_entries: list[JobHistoryEntry] = []
         with closing(sqlite3.connect(db_path, timeout=10)) as db:
+            db.execute("PRAGMA foreign_keys=ON")
             placeholders = ",".join("?" for _ in TERMINAL_JOB_STATUSES)
             db.execute("BEGIN IMMEDIATE")
             try:
