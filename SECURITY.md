@@ -70,7 +70,15 @@ Use separate OS identities and least privilege for untrusted workloads. The curr
 
 ## Network exposure
 
-The local Streamable HTTP endpoint and control panel bind to loopback by default.
+### Opt-in direct HTTP client identity
+
+Start `python main.py --transport streamable-http --client-auth-file .secrets/clients.json` to require a separately provisioned bearer token on every direct HTTP request. This mode binds only to IPv4 loopback and rejects external extensions; it does not apply to the existing stdio Secure Tunnel path or to the separate control panel. Without the flag, the existing trusted-owner local mode is unchanged.
+
+Provision one cryptographically random 32-byte token per client (for example with `secrets.token_urlsafe(32)`), distribute each raw token privately, and put only its lowercase SHA-256 digest in the private configuration file. The file is a JSON object with a `clients` array of entries with `client_id`, `token_sha256`, and `role`. An owner has the full registered tool surface and must be trusted with the running OS account. An observer can only use an optional explicit subset of the metadata/discovery tools listed in `core/client_auth.py`; observers cannot invoke file access, command execution, workflows, jobs, cancellation, browser state, or external tools. Metadata may reveal operational information. Configure the client's `Authorization: Bearer <token>` HTTP header. Invalid, missing, or duplicate headers fail closed; duplicate identities or digests and unsupported tool grants are rejected at startup. Changing credentials requires an intentional server restart.
+
+This is authentication and tool-level authorization for direct HTTP, not cross-tenant resource isolation, OAuth token issuance, or independent certification. A trusted owner retains ordinary OS access and can interfere with other owners. Separate OS identities and runtime state are still necessary for mutually untrusted operators. No client identity is inferred from unverified MCP arguments or stdio tunnel metadata.
+
+The direct Streamable HTTP entrypoint rejects non-loopback bind addresses, including wildcard addresses and hostnames. The control panel remains loopback-only by default. Local unauthenticated access is still trusted-owner access; loopback is not client authentication.
 
 Do not directly expose:
 
