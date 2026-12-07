@@ -1,0 +1,85 @@
+{
+  "ok": true,
+  "scope": "local in-memory tunnel proxy; not hosted acceptance",
+  "binary_sha256": "db5a5320d34e958df3622c10f3c5419cc87fdfcef4d902eb242fb2649c14107d",
+  "source_commit": "bd22586655b507f92e6188058dcd884849652047",
+  "source_dirty": false,
+  "owner_tool_count": 157,
+  "concurrent_identity_matrix": [
+    {
+      "role": "missing",
+      "status": 401,
+      "tool_count": 0,
+      "observer_exact": false,
+      "denied": true
+    },
+    {
+      "role": "invalid",
+      "status": 401,
+      "tool_count": 0,
+      "observer_exact": false,
+      "denied": true
+    },
+    {
+      "role": "owner",
+      "status": 200,
+      "tool_count": 157,
+      "observer_exact": false,
+      "denied": false
+    },
+    {
+      "role": "observer",
+      "status": 200,
+      "tool_count": 1,
+      "observer_exact": true,
+      "denied": false
+    },
+    {
+      "role": "duplicate",
+      "status": 401,
+      "tool_count": 0,
+      "observer_exact": false,
+      "denied": true
+    }
+  ],
+  "reconnect_matrix": [
+    {
+      "role": "missing",
+      "status": 401,
+      "tool_count": 0,
+      "observer_exact": false,
+      "denied": true
+    },
+    {
+      "role": "invalid",
+      "status": 401,
+      "tool_count": 0,
+      "observer_exact": false,
+      "denied": true
+    },
+    {
+      "role": "owner",
+      "status": 200,
+      "tool_count": 157,
+      "observer_exact": false,
+      "denied": false
+    },
+    {
+      "role": "observer",
+      "status": 200,
+      "tool_count": 1,
+      "observer_exact": true,
+      "denied": false
+    },
+    {
+      "role": "duplicate",
+      "status": 401,
+      "tool_count": 0,
+      "observer_exact": false,
+      "denied": true
+    }
+  ],
+  "observer_mutation_denied": true,
+  "owner_effect_verified": true,
+  "observer_health_verified": true
+}

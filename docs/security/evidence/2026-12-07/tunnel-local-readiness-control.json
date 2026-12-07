@@ -1,0 +1,50 @@
+{
+  "source_commit": "1296079b9e1bf86b4d540c7112b6664469776998",
+  "tunnel_version": "0.0.22",
+  "backend": "go",
+  "results": [
+    {
+      "auth": false,
+      "direct": [
+        200,
+        9
+      ],
+      "direct_missing": [
+        200,
+        9
+      ],
+      "ready": true,
+      "fields": [
+        "tunnel_id",
+        "mcp_url",
+        "mcp_transport",
+        "control_plane_base_url",
+        "control_plane_transport",
+        "backend"
+      ],
+      "proxy_missing": [
+        200,
+        9
+      ],
+      "proxy_token": [
+        200,
+        9
+      ]
+    },
+    {
+      "auth": true,
+      "direct": [
+        200,
+        1
+      ],
+      "direct_missing": [
+        401,
+        0
+      ],
+      "ready": false,
+      "timeout": true,
+      "poll_failure": true,
+      "exit_code": 1
+    }
+  ]
+}

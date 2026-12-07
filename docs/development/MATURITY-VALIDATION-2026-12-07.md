@@ -113,3 +113,7 @@ See registry-readiness.md. A deterministic UV MCPB candidate builder and metadat
 ## Remaining release gates
 
 Full candidate Windows/Linux CI; repeated clean installs and candidate packaging; independent security review; transactional authority design; tenant ownership and tunnel identity; real crash/side-effect/fault injection; completed 24/72h soaks; failed-history retention policy; performance regression thresholds under controlled load; comprehensive native desktop action acceptance beyond discovery; Codex end-to-end and Cursor acceptance; verified MCPB distribution and publisher validation. Do not claim security isolation or macOS capabilities.
+
+## Follow-up local tunnel identity verification
+
+The original readiness failure was reproduced with an authenticated endpoint, while the otherwise equivalent unauthenticated synthetic observer control became ready. In the official local Go proxy v0.0.22, configuring discovery-only headers with a limited synthetic probe credential and disabling OAuth discovery (not using a static runtime Authorization fallback) resolved the startup barrier. A subsequent clean bd22586 acceptance passed concurrent and repeated owner/observer/missing/invalid/duplicate credential requests and verified the owner synthetic mutation and observer denial before any effect. See [client integration](../client-integration.md#verified-local-tunnel-acceptance) and [raw matrix](../security/evidence/2026-12-07/tunnel-local-identity-matrix.json). This supersedes the earlier local-only readiness gap, not the hosted acceptance gate.
