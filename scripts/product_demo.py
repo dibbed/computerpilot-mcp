@@ -140,7 +140,12 @@ async def desktop(client: Client) -> dict[str, Any]:
         return {"status": "skipped", "reason": "Windows UI Automation only"}
     title = "ComputerPilot synthetic " + uuid.uuid4().hex
     code = "import sys,tkinter as tk; w=tk.Tk(); w.title(sys.argv[1]); tk.Label(w,text='Synthetic fixture').pack(); w.mainloop()"
-    process = subprocess.Popen([sys.executable, "-c", code, title], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # On Windows the venv redirector can have a different PID from the
+    # interpreter that owns Tk's window. Tk needs only the base interpreter.
+    executable = Path(sys.base_prefix) / "python.exe"
+    if not executable.is_file():
+        raise RuntimeError("Base Windows Python interpreter is unavailable")
+    process = subprocess.Popen([str(executable), "-c", code, title], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(20):
             if process.poll() is not None:

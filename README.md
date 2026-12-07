@@ -28,7 +28,7 @@ ComputerPilot MCP connects compatible AI clients to structured local tools for s
 | Run a task that outlives a request | Submit a durable job, reconnect, inspect status and collect output. |
 | Recover after an interruption | Inspect recorded state and reconcile uncertain effects instead of replaying blindly. |
 
-The [executable demos](docs/examples/product-demo.md) use synthetic files and a local test webpage, not a private account or a staged screenshot. Coding, browser, Word and durable-job round trips have been observed on Windows. The separate native desktop acceptance gate remains open.
+The [executable demos](docs/examples/product-demo.md) use synthetic files and a local test webpage, not a private account or a staged screenshot. Coding, browser, Word and durable-job round trips have been observed on Windows. An owned Windows UIA window-discovery demo also passed; comprehensive native desktop acceptance remains separate.
 
 ## Why this project exists
 
