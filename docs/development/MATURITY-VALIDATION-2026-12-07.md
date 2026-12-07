@@ -1,0 +1,86 @@
+# Engineering and product maturity evidence (2026-12-07)
+
+## Scope and reproducibility
+
+Baseline GitHub commit: 689c0a167fa13c191d9d04b291d080bcf8e6f69d. Initial measurements: uncommitted changes in an isolated worktree based on this commit. No production restart or release. All experiments use disposable fixtures and local state. Results are not security certification.
+
+Hosted baseline CI: [matrix](https://github.com/dibbed/computerpilot-mcp/actions/runs/47828620120), [package](https://github.com/dibbed/computerpilot-mcp/actions/runs/47828620253), [native](https://github.com/dibbed/computerpilot-mcp/actions/runs/47828620238), [platform](https://github.com/dibbed/computerpilot-mcp/actions/runs/47828620037). These do not validate the candidate.
+
+## Audit findings and changes
+
+| Concern | Evidence and residual risk |
+| --- | --- |
+| Process ownership | Windows Job Objects and POSIX process groups have different guarantees. Ownership and cancellation regressions passed on Windows; do not infer Linux or detached-grandchild containment. |
+| Resource coordination | Cooperative claims and stale-claim recovery tested; OS permissions and external writers remain outside the authority. |
+| Durable execution | Jobs and workflows still use separate SQLite authorities. Cross-database atomic admission, fencing and external side effects remain unresolved. Never assume exactly-once execution after an uncertain dispatch. |
+| Direct HTTP | Previously accepted non-loopback bind; now rejects nonnumeric and nonloopback hosts. Four regression cases reproduce the old defect. |
+| Authentication | Optional locally provisioned bearer identities for direct IPv4 HTTP, owner/metadata observer roles, catalog and dispatch checks. Default unauthenticated loopback trusts local callers. No tenant isolation, tunnel identity propagation, or extension authorization in this mode. |
+| Filesystem | Existing access checks, resource claims and hash guards are not an OS sandbox. Run under a least-privilege account. |
+| Tool contracts | UIA listing returns items/count rather than an ok envelope; demonstration now handles that documented shape. API-wide normalization not attempted. |
+| Retention | Repeated failure fixtures are retained (failed workflows can be recovered). 598 rows remained after cycle 137 of the earlier soak. This is a storage-growth concern, not proof of a memory leak. Establish a safe archival policy before claiming bounded retention. |
+
+Focused Windows regressions: 75 passed for auth, soak, process ownership and profiles; 5 benchmark tests passed. Additional cancellation, lock, crash and comparison test run: 76 passed, 2 skipped. Full candidate matrix, independent security review and adversarial audit remain pending.
+
+## Benchmarks
+
+Windows Python 3.12.8; three repetitions. Raw candidate report: .agent_state/maturity-evidence/windows-benchmark.json. Candidate was dirty, and native batch was inherited enabled. These are exploratory measurements, not release gates.
+
+| Metric | Observed |
+| --- | ---: |
+| Cold startup median | 2.86 s |
+| Warm startup median | 451.9 ms |
+| Catalog median | 426.8 ms |
+| Ten-job batch median | 7.10 s |
+| Ten-job peak sampled process-tree RSS | 940 MiB |
+
+Reproduce using python -m scripts.perf_benchmark --profile quick --runs 3 --suite catalog --suite startup --suite output --suite jobs --include-jobs --output .agent_state/maturity-evidence/benchmark-new.json. Use an idle dedicated host and record environment/profile/native flags. The revised reporter preserves per-run details and source_dirty. The original report predates those fields.
+
+### Equivalent MCP filesystem comparison
+
+Same 1 KiB synthetic files, stdio transport, exact content assertion, five warmups, 32 reads per concurrency level, three alternating repetitions. Official @modelcontextprotocol/server-filesystem@1.0.0, Node 22.18.0. Version 2.4.2 requires Node >=24 and was not executed. This is a narrow read workload, not equivalent security or broad feature coverage.
+
+| Concurrent requests | ComputerPilot requests/s | Filesystem MCP requests/s |
+| ---: | ---: | ---: |
+| 1 | 313.4 | 648.3 |
+| 4 | 485.8 | 1258.2 |
+| 8 | 490.7 | 1713.5 |
+
+Raw report: .agent_state/maturity-evidence/filesystem-comparison.json. In a separate npm prefix install the exact package with --ignore-scripts --no-audit --no-fund, retain package-lock.json and use npm ci for reruns. Locate the package's declared executable entry point and run:
+
+    python -m scripts.compare_filesystem --filesystem-entry ABSOLUTE_ENTRY_PATH --runs 3 --output .agent_state/maturity-evidence/comparison-new.json
+
+No competitor browser, document, GUI or durable-job equivalence established. No claim of superiority.
+
+## Soak and interruptions
+
+Earlier clean source c600631: 1h milestone recorded at 3665.516s; last observed report 9928.86s, 137 cycles, 4110 workflow fixtures, 1096 successful jobs, 274 MCP restart checks. Last cycle had no leaked leases or orphan rows; peak sampled growth 5840896 bytes. No final completion footer and no 24h/72h evidence. Do not treat censored run as a 72h pass. It exercised runtime recreation and simulated stale leases, not every live network/desktop failure.
+
+Run only from a clean committed source checkout with disposable root:
+
+    python -m scripts.duration_soak --root ABSOLUTE_DISPOSABLE_ROOT --duration-sec 3600 --interval-sec 60
+
+Use 86400 and 259200 seconds for longer gates; each requires actual elapsed time and completion evidence. Test real worker termination, tunnel interruption, process trees, external side-effect reconciliation and resource growth separately. Never kill production workers to test recovery. The new actual-owner crash regression kills a dedicated process after it fsyncs a synthetic effect, waits for natural lease expiry, and reconciles without replay. Passed on Windows. The duration harness explicitly closes only its own verified synthetic failed workflows so the 50-row retention gate does not erase real resumable failure evidence.
+
+## Installation verification matrix
+
+| Environment | Result |
+| --- | --- |
+| Windows 10 / Python 3.12.8 fresh venv, baseline | Runtime dependencies installed, pip check, main.py --check (157 tools), stdio create/read/replace/process/delete passed |
+| Windows/Linux Python 3.10/3.12 hosted baseline | All four CI jobs succeeded |
+| Windows candidate | Focused regression tests only; no clean candidate package validation |
+| Linux candidate clean install | Not verified |
+| macOS | Unsupported; not tested |
+
+Fresh source setup: create a venv, activate it, pip install -r requirements-runtime.txt, pip check, python main.py --check. Install optional Windows and browser dependencies according to installation.md. Browser/desktop tools require their own platform prerequisites. Do not reuse the production state directory for acceptance.
+
+## Client and demonstration evidence
+
+See client-integration.md and examples/product-demo.md. Claude Code connected to an isolated local endpoint. Codex accepted and listed the configuration; tool execution not verified. Cursor was not available on PATH and was not tested.
+
+## Registry readiness
+
+See registry-readiness.md. A deterministic UV MCPB candidate builder and metadata generator are implemented; publication, ownership verification and client acceptance remain separate gates. Existing release archives are not MCPB packages.
+
+## Remaining release gates
+
+Full candidate Windows/Linux CI; repeated clean installs and candidate packaging; independent security review; transactional authority design; tenant ownership and tunnel identity; real crash/side-effect/fault injection; completed 24/72h soaks; failed-history retention policy; performance regression thresholds under controlled load; Desktop UIA acceptance in an interactive session; Codex end-to-end and Cursor acceptance; verified MCPB distribution and publisher validation. Do not claim security isolation or macOS capabilities.

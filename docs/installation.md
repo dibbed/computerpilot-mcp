@@ -28,7 +28,7 @@ The recommended launchers create/reuse `.venv` and install/validate project requ
 
 ## Try local HTTP first
 
-Local HTTP mode does not require tunnel credentials and binds to loopback.
+Local HTTP mode does not require tunnel credentials and binds to loopback. The direct entrypoint rejects non-loopback bind addresses. Local callers must still be trusted. See [client setup](client-integration.md) and [optional bearer authentication](../SECURITY.md).
 
 ### Windows
 
