@@ -20,6 +20,7 @@ from typing import Any, Literal
 import psutil
 
 from core.artifacts import Delivery, deliver_file
+from core.authority_schema import component_version, is_preview_path, require_existing_preview, require_preview
 from core.config import SETTINGS
 from core.errors import ToolError
 from core.job_policy import HostPressureSample, apply_adaptive_capacity
@@ -144,12 +145,21 @@ def lazy_job_store(factory: Callable[[], JobStore]) -> Callable[[], JobStore]:
 
 class JobStore:
     def __init__(self, path: Path | None = None, *, initialize: bool = True) -> None:
-        self.path = path or SETTINGS.state_dir / "jobs.sqlite3"
+        self.path = path or SETTINGS.job_db
+        require_existing_preview(self.path)
+        self.unified_authority = is_preview_path(self.path)
+        if self.unified_authority:
+            with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as preview:
+                require_preview(preview)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.output_dir = self.path.parent / "jobs"
         self.output_dir.mkdir(exist_ok=True)
         if initialize:
             self._initialize_schema()
+
+    @property
+    def resource_authority_path(self) -> Path:
+        return self.path if self.unified_authority else self.path.parent / "workflows.sqlite3"
 
     def _initialize_schema(self) -> None:
         with closing(self.connect()) as db:
@@ -164,7 +174,10 @@ class JobStore:
                     time.sleep(0.05)
             db.execute("BEGIN IMMEDIATE")
             try:
-                current = int(db.execute("PRAGMA user_version").fetchone()[0])
+                current = component_version(db, self.path, "jobs", JOB_SCHEMA_VERSION)
+                if self.unified_authority:
+                    db.commit()
+                    return
                 if current > JOB_SCHEMA_VERSION:
                     raise RuntimeError(
                         f"Job database schema {current} is newer than supported schema {JOB_SCHEMA_VERSION}."
@@ -205,8 +218,16 @@ class JobStore:
                 raise
 
     def connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=10)
+        target = self.path.resolve().as_uri() + "?mode=rw" if self.unified_authority else str(self.path)
+        db = sqlite3.connect(target, timeout=10, uri=self.unified_authority)
         db.row_factory = sqlite3.Row
+        if self.unified_authority:
+            try:
+                component_version(db, self.path, "jobs", JOB_SCHEMA_VERSION)
+                db.execute("PRAGMA foreign_keys=ON")
+            except BaseException:
+                db.close()
+                raise
         return db
 
     @invocation_trace()
@@ -445,7 +466,7 @@ class JobStore:
         if os.getenv(RESOURCE_CAPABILITY_ENV):
             # A nested scheduler may legitimately share its parent's authority.
             return []
-        authority_path = self.path.parent / "workflows.sqlite3"
+        authority_path = self.resource_authority_path
         try:
             if not authority_path.is_file():
                 return []
@@ -699,33 +720,42 @@ class JobStore:
         self, job_id: str, *, worker_pid: int, worker_created: float, db: sqlite3.Connection | None = None,
     ) -> bool:
         """Serialize the last no-effect boundary with cancellation and queue expiry."""
+        if self.unified_authority:
+            raise ToolError("unified_dispatch_required", "Unified jobs require the atomic resource dispatch barrier.")
         if db is None:
             with closing(self.connect()) as connection:
                 return self.mark_may_dispatch(job_id, worker_pid=worker_pid, worker_created=worker_created, db=connection)
         with db:
             if not db.in_transaction:
                 db.execute("BEGIN IMMEDIATE")
-            now = time.time()
-            admitted = db.execute(
-                "UPDATE jobs SET dispatch_phase='may_dispatch',updated=?,version=version+1 "
-                "WHERE id=? AND status='running' AND cancel_requested=0 AND dispatch_phase='pending' "
-                "AND worker_pid=? AND worker_created=? AND (queue_deadline IS NULL OR queue_deadline>?)",
-                (now, job_id, worker_pid, worker_created, now),
-            ).rowcount == 1
-            if not admitted:
-                db.execute(
-                    "UPDATE jobs SET status='cancelled',updated=?,version=version+1 "
-                    "WHERE id=? AND worker_pid=? AND worker_created=? AND status='running' "
-                    "AND dispatch_phase='pending' AND cancel_requested=1",
-                    (now, job_id, worker_pid, worker_created),
-                )
-                db.execute(
-                    "UPDATE jobs SET status='timed_out',error=?,updated=?,version=version+1 "
-                    "WHERE id=? AND worker_pid=? AND worker_created=? AND status='running' "
-                    "AND dispatch_phase='pending' AND queue_deadline IS NOT NULL AND queue_deadline<=?",
-                    (QUEUE_TIMEOUT_ERROR, now, job_id, worker_pid, worker_created, now),
-                )
-            return admitted
+            return self._mark_may_dispatch_locked(db, job_id, worker_pid=worker_pid, worker_created=worker_created)
+
+    def _mark_may_dispatch_locked(
+        self, db: sqlite3.Connection, job_id: str, *, worker_pid: int, worker_created: float,
+    ) -> bool:
+        if not db.in_transaction:
+            raise RuntimeError("Job dispatch requires a caller-owned write transaction.")
+        now = time.time()
+        admitted = db.execute(
+            "UPDATE jobs SET dispatch_phase='may_dispatch',updated=?,version=version+1 "
+            "WHERE id=? AND status='running' AND cancel_requested=0 AND dispatch_phase='pending' "
+            "AND worker_pid=? AND worker_created=? AND (queue_deadline IS NULL OR queue_deadline>?)",
+            (now, job_id, worker_pid, worker_created, now),
+        ).rowcount == 1
+        if not admitted:
+            db.execute(
+                "UPDATE jobs SET status='cancelled',updated=?,version=version+1 "
+                "WHERE id=? AND worker_pid=? AND worker_created=? AND status='running' "
+                "AND dispatch_phase='pending' AND cancel_requested=1",
+                (now, job_id, worker_pid, worker_created),
+            )
+            db.execute(
+                "UPDATE jobs SET status='timed_out',error=?,updated=?,version=version+1 "
+                "WHERE id=? AND worker_pid=? AND worker_created=? AND status='running' "
+                "AND dispatch_phase='pending' AND queue_deadline IS NOT NULL AND queue_deadline<=?",
+                (QUEUE_TIMEOUT_ERROR, now, job_id, worker_pid, worker_created, now),
+            )
+        return admitted
 
     def resource_waiting_ids(self, job_ids: Sequence[str]) -> set[str]:
         """Best-effort view of resource conflicts and oldest scoped-waiter priority.

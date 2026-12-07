@@ -16,6 +16,7 @@ from typing import Any
 import psutil
 
 from core.audit import audit_action
+from core.authority_dispatch import begin_unified_job_dispatch
 from core.config import SETTINGS
 from core.errors import ToolError
 from core.executor import _creation_flags
@@ -23,6 +24,7 @@ from core.jobs import QUEUE_TIMEOUT_ERROR, JobStore, job_resource_claims
 from core.process_ownership import OwnedProcess, spawn_owned_process, wait_for_owned_process
 from core.resource_claims import (
     RESOURCE_CAPABILITY_ENV,
+    DispatchAttempt,
     _parse_resource_capability,
     begin_owned_dispatch,
     managed_resource_claims,
@@ -32,6 +34,7 @@ from core.resource_claims import (
 )
 from core.timings import invocation_trace, timing_span
 from core.windows_job import NativeOwnershipRequiredError
+from core.workflow_store import WorkflowStore
 
 
 def _poll_interval(elapsed: float) -> float:
@@ -105,6 +108,20 @@ def _update(db: sqlite3.Connection, job_id: str, **values: Any) -> None:
         )
 
 
+def _begin_job_dispatch(
+    store: JobStore, authority: WorkflowStore, db: sqlite3.Connection, job_id: str,
+    capability: str, worker_created: float,
+) -> tuple[bool, DispatchAttempt | None]:
+    if store.unified_authority:
+        return begin_unified_job_dispatch(
+            store, authority, db, job_id, capability=capability,
+            worker_pid=os.getpid(), worker_created=worker_created,
+        )
+    dispatch = begin_owned_dispatch(authority)
+    admitted = store.mark_may_dispatch(job_id, worker_pid=os.getpid(), worker_created=worker_created, db=db)
+    return admitted, dispatch
+
+
 def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
     store = JobStore(path, initialize=False)
     process: OwnedProcess | None = None
@@ -160,7 +177,7 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                     job_resource_claims(spec),
                     category="native.job",
                     timeout_sec=admission_timeout,
-                    db_path=path.parent / "workflows.sqlite3",
+                    db_path=store.resource_authority_path,
                     quarantine_on_error=True,
                     cancel_event=_DbCancellationEvent(db, job_id),
                     active_job_limit=SETTINGS.max_running_jobs,
@@ -173,11 +190,13 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
             env[RESOURCE_CAPABILITY_ENV] = capability
             require_native = resource_requires_native_ownership(capability, resource_authority)
             with (directory / "stdout.bin").open("ab") as stdout, (directory / "stderr.bin").open("ab") as stderr:
-                dispatch = begin_owned_dispatch(resource_authority)
-                # Perform potentially blocking preflight before the last durable
-                # no-effect boundary. A cancellation or expired queue must win
-                # here, before spawning an external process.
-                if not store.mark_may_dispatch(job_id, worker_pid=os.getpid(), worker_created=worker_created, db=db):
+                # Preflight precedes the final no-effect boundary. In the
+                # shared-file preview the job phase and resource ledger commit
+                # together; the split layout keeps its established ordering.
+                admitted, dispatch = _begin_job_dispatch(
+                    store, resource_authority, db, job_id, capability, worker_created,
+                )
+                if not admitted:
                     if dispatch is not None:
                         dispatch.settle()
                     resource_stack.close()

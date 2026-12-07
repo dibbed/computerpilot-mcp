@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from core.authority_schema import component_version, is_preview_path, require_existing_preview
 from core.errors import ToolError
 from core.file_lock import exclusive_file_lock
 from core.resource_claims import ResourceClaim, canonical_claims, claim_sets_conflict, native_resource_owner_alive
@@ -224,6 +225,7 @@ class _ConnectionLease:
 class WorkflowStore:
     def __init__(self, path: Path, *, recover: bool = True, reuse_connection: bool = False) -> None:
         self.path = path
+        require_existing_preview(path)
         self._lock = threading.RLock()
         self._reuse_connection = False
         self._shared_connection: sqlite3.Connection | None = None
@@ -263,12 +265,16 @@ class WorkflowStore:
                 self._shared_connection = None
 
     def _new_connection(self, *, setup_wal: bool = False, shared: bool = False) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=10, isolation_level=None, check_same_thread=not shared)
+        preview = is_preview_path(self.path)
+        target = self.path.resolve().as_uri() + "?mode=rw" if preview else str(self.path)
+        connection = sqlite3.connect(target, timeout=10, isolation_level=None, check_same_thread=not shared, uri=preview)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA busy_timeout=10000")
+            if preview and not setup_wal:
+                component_version(connection, self.path, "workflows", SCHEMA_VERSION)
             if setup_wal:
-                version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                version = component_version(connection, self.path, "workflows", SCHEMA_VERSION)
                 if version > SCHEMA_VERSION:
                     raise ToolError(
                         "workflow_schema_too_new",
@@ -292,6 +298,8 @@ class WorkflowStore:
         # Serialize the guard before journal changes, base DDL and migrations.
         with self._lock, exclusive_file_lock(self.path.with_name(f"{self.path.name}.migration.lock")), \
                 closing(self._connect(setup_wal=True)) as connection:
+            if is_preview_path(self.path):
+                return
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS workflows (
@@ -1938,21 +1946,27 @@ class WorkflowStore:
         """Persist the no-effect boundary under a current resource authority."""
         with self._lock, closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute(
-                _RESOURCE_CAPABILITY_SQL,
-                (request_id, owner_token, _runtime_policy_fingerprint(), _now()),
-            ).fetchone() is None:
-                db.commit()
-                return False
-            changed = db.execute(
-                "INSERT INTO resource_dispatch_attempts(request_id,dispatch_id,state) "
-                "SELECT request_id,?,'pending' FROM workflow_resource_requests "
-                "WHERE request_id=? AND owner_token=? AND state='active' "
-                "ON CONFLICT(request_id,dispatch_id) DO NOTHING",
-                (dispatch_id, request_id, owner_token),
-            ).rowcount
+            changed = self._begin_resource_dispatch_locked(db, request_id, owner_token=owner_token, dispatch_id=dispatch_id)
             db.commit()
-        return changed == 1
+            return changed
+
+    def _begin_resource_dispatch_locked(
+        self, db: sqlite3.Connection, request_id: str, *, owner_token: str, dispatch_id: str,
+    ) -> bool:
+        if not db.in_transaction:
+            raise RuntimeError("Resource dispatch requires a caller-owned write transaction.")
+        if db.execute(
+            _RESOURCE_CAPABILITY_SQL,
+            (request_id, owner_token, _runtime_policy_fingerprint(), _now()),
+        ).fetchone() is None:
+            return False
+        return db.execute(
+            "INSERT INTO resource_dispatch_attempts(request_id,dispatch_id,state) "
+            "SELECT request_id,?,'pending' FROM workflow_resource_requests "
+            "WHERE request_id=? AND owner_token=? AND state='active' "
+            "ON CONFLICT(request_id,dispatch_id) DO NOTHING",
+            (dispatch_id, request_id, owner_token),
+        ).rowcount == 1
 
     def record_dispatch_root(
         self, request_id: str, *, owner_token: str, dispatch_id: str,
@@ -4085,7 +4099,7 @@ class WorkflowStore:
         bounded = min(max(sample_limit, 1), 20)
         now = _now()
         with closing(self._connect()) as connection:
-            schema_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            schema_version = component_version(connection, self.path, "workflows", SCHEMA_VERSION)
             dispatch_counts = {
                 str(row["state"]): int(row["count"])
                 for row in connection.execute(
