@@ -35,3 +35,5 @@ The first upload remains subject to final release gates. Build success is not a 
 ## Verified candidate evidence
 
 Windows/Python 3.12.8: clean wheel installation, 9 observer and 157 full tools, real stdio synthetic read, durable exclusive-create job, duplicate submission returned the same job, output retrieved. [Raw verification](security/evidence/2026-12-07/pypi-wheel-windows.json).
+
+Ubuntu 22.04 WSL2/Python 3.12.16: installed the exact same wheel (matching SHA-256), 9 observer and 142 full tools, real stdio synthetic read, durable exclusive-create job, idempotency and job output verified. Twine 7.0.0 strict check passed for both wheel and source distribution. [Raw Linux verification](security/evidence/2026-12-07/pypi-wheel-linux-wsl2.json). Native Linux hosts and Python 3.11 matrix still require hosted acceptance.
