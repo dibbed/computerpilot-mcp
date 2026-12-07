@@ -451,3 +451,21 @@ def test_windows_job_successful_native_spawn(tmp_path: Path) -> None:
         assert marker.read_text() == "success"
     finally:
         owned.close_ownership()
+
+
+def test_posix_missing_executable_preserves_lookup_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(process_ownership, "posix_process_groups_enabled", lambda: True)
+
+    def missing(*args: Any, **kwargs: Any) -> Any:
+        assert kwargs["start_new_session"] is True
+        raise FileNotFoundError("missing executable")
+
+    monkeypatch.setattr(subprocess, "Popen", missing)
+    with pytest.raises(FileNotFoundError, match="missing executable"):
+        spawn_owned_process(
+            ["missing"], cwd=tmp_path, env=None, stdin=None, stdout=None,
+            stderr=None, creationflags=0, require_native=True,
+        )

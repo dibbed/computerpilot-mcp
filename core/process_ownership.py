@@ -391,6 +391,10 @@ def spawn_owned_process(
             creationflags=creationflags,
             start_new_session=True,
         )
+    except FileNotFoundError:
+        # Exec/cwd lookup failed; no process was launched and no ownership
+        # fallback is appropriate. Preserve the same error as on Windows.
+        raise
     except Exception as exc:
         if require_native:
             raise NativeOwnershipRequiredError(
