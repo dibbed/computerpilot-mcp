@@ -110,6 +110,8 @@ def _run(command: list[str], *, timeout: float | None = None) -> subprocess.Comp
 
 
 def _mode() -> str:
+    if os.getenv("MCP_AUTHORITY_MODE", "split").strip().casefold() != "split":
+        raise BootstrapError("Managed launchers do not support the unified authority preview.", 16)
     mode = os.getenv("MCP_START_MODE", "tunnel").strip().casefold()
     if mode not in {"tunnel", "local-http"}:
         raise BootstrapError(f"Unsupported MCP_START_MODE: {mode!r}", 16)

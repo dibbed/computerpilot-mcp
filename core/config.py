@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from core.authority_schema import state_database
+
 if TYPE_CHECKING:
     from core.extensions.models import ExtensionLimits
 
@@ -47,6 +49,7 @@ class Settings:
     server_name: str = "ali_windows_agent_mcp"
     version: str = "0.11.0"
     tool_profile: str = os.getenv("MCP_TOOL_PROFILE", "full")
+    authority_mode: str = os.getenv("MCP_AUTHORITY_MODE", "split").strip().casefold()
     native_read_batch_enabled: bool = os.getenv("MCP_NATIVE_READ_BATCH_ENABLED", "").strip().casefold() in {"1", "true", "yes", "on"}
     extensions_enabled: bool = os.getenv("MCP_EXTENSIONS_ENABLED", "").strip().casefold() in {"1", "true", "yes", "on"}
     extensions_config: str | None = os.getenv("MCP_EXTENSIONS_CONFIG")
@@ -150,7 +153,11 @@ class Settings:
 
     @property
     def workflow_db(self) -> Path:
-        return self.state_dir / "workflows.sqlite3"
+        return state_database(self.state_dir, self.authority_mode, "workflows")
+
+    @property
+    def job_db(self) -> Path:
+        return state_database(self.state_dir, self.authority_mode, "jobs")
 
     def resource_budgets(self) -> dict[str, int]:
         """Expose configured resource ceilings from one immutable source of truth."""
@@ -199,6 +206,8 @@ SETTINGS = Settings()
 def ensure_runtime_dirs() -> None:
     """Create local state directories without touching user project paths."""
 
+    # Reject mixed or unprepared layouts before creating runtime state.
+    _ = SETTINGS.job_db, SETTINGS.workflow_db
     for path in (
         SETTINGS.state_dir,
         SETTINGS.backup_dir,

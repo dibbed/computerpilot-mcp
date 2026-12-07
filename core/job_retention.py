@@ -350,7 +350,7 @@ def schedule_job_history_retention(
     *,
     settings: Settings = SETTINGS,
 ) -> None:
-    database = db_path or settings.state_dir / "jobs.sqlite3"
+    database = db_path or settings.job_db
     outputs = output_dir or database.parent / "jobs"
     policy = policy_from_settings(settings)
     key = (str(database.resolve(strict=False)).casefold(), str(outputs.resolve(strict=False)).casefold(), policy)

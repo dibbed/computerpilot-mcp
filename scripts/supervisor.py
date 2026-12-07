@@ -1955,6 +1955,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", default=_default_profile())
     parser.add_argument("--panel-port", type=int, default=8766)
     args = parser.parse_args(argv)
+    if os.getenv("MCP_AUTHORITY_MODE", "split").strip().casefold() != "split":
+        parser.error("Managed supervision does not support the unified authority preview.")
     local_http_port = None
     if args.mode == "tunnel":
         try:

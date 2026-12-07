@@ -53,6 +53,10 @@ async def _check() -> dict[str, object]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if SETTINGS.authority_mode != "split" and (
+        SETTINGS.authority_mode != "unified-preview" or args.transport != "stdio" or SETTINGS.extensions_enabled
+    ):
+        parser.error("Unified authority preview supports isolated stdio only, without external extensions.")
     if args.transport == "streamable-http":
         try:
             loopback = ipaddress.ip_address(args.host).is_loopback
