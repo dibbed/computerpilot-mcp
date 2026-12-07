@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import re
+import stat
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +16,8 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+from core.state_paths import unlinked_regular_file
 
 # Deliberately exclude file reads, process control, jobs, workflows, browser
 # sessions and external dispatch from limited clients. Those require a
@@ -50,8 +54,7 @@ class ClientAuthPolicy:
     @classmethod
     def load(cls, path: Path) -> ClientAuthPolicy:
         try:
-            with path.open("rb") as source:
-                raw = source.read(65537)
+            raw = _read_policy_file(path)
             if len(raw) > 65536:
                 raise ValueError
             data = json.loads(raw, object_pairs_hook=_unique_keys)
@@ -66,7 +69,7 @@ class ClientAuthPolicy:
             if len({item.digest for item in credentials}) != len(credentials):
                 raise ValueError
             return cls(credentials)
-        except (OSError, ValueError, TypeError, UnicodeError):
+        except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
             # Do not expose malformed file contents or credentials.
             raise ValueError("Invalid client authorization configuration.") from None
 
@@ -83,6 +86,26 @@ class ClientAuthPolicy:
             if hmac.compare_digest(digest, item.digest):
                 match = item.identity
         return match
+
+
+def _read_policy_file(path: Path) -> bytes:
+    """Bound reads to a regular, nonlinked file; POSIX writers must be trusted.
+
+    The containing directory must also be protected by the operator. Windows
+    ACLs are not inferred from POSIX mode bits.
+    """
+    if not unlinked_regular_file(path):
+        raise ValueError
+    before = path.lstat()
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not stat.S_ISREG(opened.st_mode) or (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+            raise ValueError
+        if os.name == "posix" and opened.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise ValueError
+        return source.read(65537)
 
 
 def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

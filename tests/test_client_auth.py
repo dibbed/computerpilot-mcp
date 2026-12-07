@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -149,3 +150,37 @@ def test_direct_http_rejects_non_loopback_before_launch(host: str, monkeypatch: 
     with pytest.raises(SystemExit) as exc:
         main.main(["--transport", "streamable-http", "--host", host])
     assert exc.value.code == 2
+
+def test_deeply_nested_policy_is_a_controlled_configuration_error(tmp_path: Path) -> None:
+    path = tmp_path / "clients.json"
+    path.write_text("[" * 4000 + "]" * 4000, encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid client authorization configuration"):
+        ClientAuthPolicy.load(path)
+
+
+def test_policy_rejects_non_regular_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Invalid client authorization configuration"):
+        ClientAuthPolicy.load(tmp_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits")
+def test_policy_rejects_group_or_world_writable_credentials(tmp_path: Path) -> None:
+    path = tmp_path / "clients.json"
+    path.write_text(json.dumps({"clients": [_entry("owner", "A" * 43, "owner")]}), encoding="utf-8")
+    path.chmod(0o666)
+    with pytest.raises(ValueError, match="Invalid client authorization configuration"):
+        ClientAuthPolicy.load(path)
+    path.chmod(0o600)
+    assert ClientAuthPolicy.load(path).credentials
+
+
+def test_policy_rejects_linked_credentials(tmp_path: Path) -> None:
+    target = tmp_path / "target.json"
+    target.write_text(json.dumps({"clients": [_entry("owner", "A" * 43, "owner")]}), encoding="utf-8")
+    link = tmp_path / "clients.json"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation unavailable")
+    with pytest.raises(ValueError, match="Invalid client authorization configuration"):
+        ClientAuthPolicy.load(link)
