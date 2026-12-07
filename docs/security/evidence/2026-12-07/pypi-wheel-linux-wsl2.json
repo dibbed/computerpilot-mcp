@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "counts": {
+    "observer": 9,
+    "full": 142
+  },
+  "durable_job": true,
+  "idempotency": true,
+  "python": "3.12.16",
+  "version": "0.11.0",
+  "pillow": "13.0.0",
+  "mcp": "2.2.0",
+  "source_commit": "daac896e2180b10f1f7df509aa77f4b6fb17d089",
+  "wheel_sha256": "63a632ce64a040ab42ab27c7ea207a42eef951315388d58274a514d5368f02dc",
+  "platform": "linux",
+  "transport": "stdio",
+  "clean_environment": true
+}

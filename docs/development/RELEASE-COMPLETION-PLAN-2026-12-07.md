@@ -84,5 +84,5 @@ First land and verify the SDK catalogue fix. In parallel prepare isolated durati
 ## PyPI distribution follow-up
 
 - [x] Pending publisher registered by maintainer and dedicated GitHub pypi environment restricted to main.
-- [x] Staged wheel/sdist with Python >=3.11, Pillow >=13, explicit state and observer default; clean Windows stdio read and real durable-job acceptance.
+- [x] Staged wheel/sdist with Python >=3.11, Pillow >=13, explicit state and observer default; clean Windows and Ubuntu WSL2 Python 3.12 stdio read and real durable-job acceptance using the same wheel; Twine strict metadata passed for both artifacts.
 - [ ] Complete clean Windows/Linux package CI, same-SHA release gates and first OIDC upload; verify package metadata and digests on PyPI before advertising an install link. The existing source Python 3.10 compatibility risk is not cleared by the separate wheel policy.
