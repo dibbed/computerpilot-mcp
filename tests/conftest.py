@@ -25,7 +25,7 @@ for _name in list(os.environ):
 # Set before importing config, including modules that cache SETTINGS.
 # Subprocesses running application code inherit this isolated authority.
 # Keep the directory for post-failure diagnosis; never clean up live state.
-_TEST_ROOT = Path(tempfile.mkdtemp(prefix="computerpilot-pytest-"))
+_TEST_ROOT = Path(tempfile.mkdtemp(prefix="computerpilot-pytest-")).resolve()
 os.environ["MCP_RUNTIME_STATE_DIR"] = str(_TEST_ROOT / "state")
 os.environ["MCP_RUNTIME_MEMORY_DIR"] = str(_TEST_ROOT / "memory")
 # Tunnel resolution has its own existing state override.

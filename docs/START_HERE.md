@@ -1,34 +1,36 @@
 # Start here: ComputerPilot MCP
 
-## Who this is for
+ComputerPilot connects AI agents to an operator-controlled computer using typed MCP tools. It is intended for coding, computer use and general local automation, not exclusively an IDE integration.
 
-Developers using local coding agents who need inspectable file changes and recoverable long-running jobs.
+## Choose a workflow
 
-## Three practical use cases
+| Goal | Start with | Requirements and limits |
+| --- | --- | --- |
+| Understand a checkout | Read-only fixture, file search, project summary | Observer or appropriate coding profile; no confidentiality boundary |
+| Implement and verify a change | Git diff, guarded edits, test tools | Coding/full profile, explicit operator authorization |
+| Inspect a browser workflow | Playwright and semantic page actions | Browser dependencies and authorized site access |
+| Operate a desktop application | Native Windows UI Automation and screenshot tools | Interactive Windows host; not native Linux/macOS desktop support |
+| Work with a document | DOCX, XLSX, PDF tool domains | Documents/full profile; supported formats and operations vary |
+| Run long tasks | Durable jobs, resource claims, status and cancellation | Appropriate profile; recovery depends on evidence and process ownership |
 
-1. Review a repository with read-only tools before modifying anything.
-2. Apply a narrowly scoped edit and inspect the resulting Git diff before tests.
-3. Run a long test suite as a durable job and collect its recorded outcome.
+## First experience without credentials
 
-## First experience
+Follow [local HTTP setup](installation.md#try-local-http-first) with `MCP_TOOL_PROFILE=observer` and extensions disabled. The observer catalog allows observation; it is not an OS sandbox. Keep the listener on loopback and use a disposable checkout or separate restricted account when isolation is required.
 
-Follow the [installation guide](installation.md), explicitly choose local HTTP, connect a compatible MCP client and read the synthetic fixture in the [recorded example](examples/read-only-demo.md). No tunnel or API key is required for this mode. Windows and Linux are supported; macOS is experimental.
+From a second terminal in the checkout:
 
-## Where it fits
+```powershell
+.\.venv\Scripts\python.exe -m scripts.read_only_demo
+```
 
-ComputerPilot combines local code intelligence, guarded mutations and durable jobs. Prefer a narrower file-only server when that is all you need. This is not a security certification or a performance comparison. Never expose the local HTTP endpoint publicly.
+On Linux use `.venv/bin/python -m scripts.read_only_demo`. The example reads only the included synthetic fixture and checks its bounded result. It does not start a tunnel, make an arbitrary shell call or modify a project file. See [the recorded workflow](examples/read-only-demo.md).
 
-| Reference project | Scope stated in its documentation |
-| --- | --- |
-| [MCP Filesystem server](https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem) | Focused file operations |
-| [Remote Desktop Commander](https://github.com/desktop-commander/remote-desktop-commander) | Hosted remote MCP relay to a user's computer |
+## Why a unified runtime?
 
-Documentation-based comparison, reviewed 2026-12-07; no comparative latency, quality or security tests were run.
+The same tool catalog can combine development, browser, document and process operations. Explicit resource claims and durable state help coordinate work, recover interruptions and avoid blind replay after uncertain effects. They do not provide isolation or a universal safety guarantee. Choose narrower servers when you only need a file reader or browser automation.
 
-## Inspectable evidence
-
-[Recorded tool responses](examples/read-only-demo.md) and [release validation](../README.md#validation-and-releases).
+[Detailed comparison and trade-offs](COMPARISON.md) · [Tool profiles](tooling.md#profiles) · [Platform support](platform-support.md) · [Security](../SECURITY.md)
 
 ## Feedback
 
-[Report installation friction or a reproducible issue](https://github.com/dibbed/computerpilot-mcp/issues/new/choose). Include OS, version, minimal reproduction and expected versus actual behavior. Never include API keys, personal data or production backups.
+[Report actual first-use friction](https://github.com/dibbed/computerpilot-mcp/issues/new/choose). Include OS, Python version, published release or commit, profile, exact command and redacted output. Never include API keys, private files, cookies, or confidential documents. Independent usability feedback is not yet a controlled onboarding study.

@@ -327,6 +327,27 @@ def test_posix_groups_disabled_with_default_require_native_preserves_fallback(
     assert called == ["psutil"]
 
 
+def test_posix_missing_executable_preserves_launch_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(process_ownership, "posix_process_groups_enabled", lambda: True)
+    calls: list[bool] = []
+
+    def missing_executable(*args: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs["start_new_session"])
+        raise FileNotFoundError("missing executable")
+
+    monkeypatch.setattr(subprocess, "Popen", missing_executable)
+    with pytest.raises(FileNotFoundError, match="missing executable"):
+        spawn_owned_process(
+            ["missing-executable"], cwd=tmp_path, env=None,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, creationflags=0, require_native=True,
+        )
+    assert calls == [True]
+
+
 def test_posix_spawn_failure_with_require_native_raises_native_ownership_required(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

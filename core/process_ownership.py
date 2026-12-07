@@ -391,6 +391,10 @@ def spawn_owned_process(
             creationflags=creationflags,
             start_new_session=True,
         )
+    except FileNotFoundError:
+        # A missing executable/cwd is a launch error, not an ownership failure.
+        # Popen has not returned a child to manage; never retry unowned.
+        raise
     except Exception as exc:
         if require_native:
             raise NativeOwnershipRequiredError(

@@ -1,6 +1,6 @@
 # ComputerPilot MCP
 
-Give an AI coding agent a supervised local workspace: inspect code, make guarded edits, run tests, and recover interrupted jobs through MCP. Windows and Linux are supported; macOS source execution is experimental.
+**Give AI agents structured access to your computer, not just a shell.** ComputerPilot is a local-first Model Context Protocol (MCP) runtime for computer use, software development and general-purpose automation. Work with files, terminal processes, browsers, native Windows desktop interfaces and documents; coordinate durable jobs and recover uncertain operations. Windows and Linux are supported release targets; macOS source execution is experimental.
 
 [![Release](https://img.shields.io/github/v/release/dibbed/computerpilot-mcp)](https://github.com/dibbed/computerpilot-mcp/releases/latest)
 [![CI](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml)
@@ -10,13 +10,21 @@ Give an AI coding agent a supervised local workspace: inspect code, make guarded
 
 [Get started locally](docs/installation.md) · [Recorded read-only demo](docs/examples/read-only-demo.md) · [Downloads](https://github.com/dibbed/computerpilot-mcp/releases/latest) · [Glama directory listing](https://glama.ai/mcp/servers/dibbed/computerpilot-mcp)
 
-![ComputerPilot project overview card](docs/media/social-preview.png)
+![ComputerPilot product capability overview (diagram, not a screenshot)](docs/media/product-overview.svg)
 
-**Try without a tunnel or private files.** Start local HTTP, connect a compatible MCP client, then read the included synthetic fixture. The [recorded response](docs/examples/read-only-demo.md) includes actual bounded file-read output. This is not a public remote endpoint.
+[Explore use cases](docs/START_HERE.md) · [Compare the design with other MCP tools](docs/COMPARISON.md) · [Platform capabilities](docs/platform-support.md)
+
+**Try without a tunnel or private files.** Start local HTTP in the observer profile, then run the included read-only example against the synthetic fixture. See the [walkthrough](docs/examples/read-only-demo.md). The observer profile limits the tool catalog; it is not a filesystem sandbox or a confidentiality boundary.
 
 ## Why this project exists
 
-A shell command alone does not provide structured edits, bounded output, reliable cancellation or recovery after an interrupted mutation. ComputerPilot exposes these operations as typed tools, with explicit resource ownership and execution evidence. Agents can inspect, change and verify a project without treating every task as arbitrary shell execution.
+ComputerPilot brings development and everyday computer automation into one MCP runtime. Its design emphasizes typed tool calls, explicit cooperative resource coordination, bounded output and recorded job outcomes. Durable work can be inspected after a client disconnects; uncertain effects are reconciled rather than blindly replayed. These are execution-correctness controls, not security isolation.
+
+- **Software development:** inspect code, edit with explicit contracts, review diffs and run tests.
+- **Computer use:** inspect authorized browser pages and Windows accessibility trees, interact with applications and work with documents.
+- **Automation:** coordinate long-running local tasks, collect outputs and inspect cancellation or recovery status.
+
+Use a focused tool server when you only need one domain. See the [documentation-based comparison](docs/COMPARISON.md) for the trade-offs.
 
 ## Capabilities
 
@@ -37,6 +45,8 @@ Python 3.10+ and Git are required. Windows and Linux are supported; macOS is exp
 git clone https://github.com/dibbed/computerpilot-mcp.git
 cd computerpilot-mcp
 $env:MCP_START_MODE = "local-http"
+$env:MCP_TOOL_PROFILE = "observer"
+$env:MCP_EXTENSIONS_ENABLED = "0"
 .\START_MCP.bat
 ```
 
@@ -45,12 +55,18 @@ On Linux:
 ```sh
 git clone https://github.com/dibbed/computerpilot-mcp.git
 cd computerpilot-mcp
-MCP_START_MODE=local-http ./start_mcp.sh
+MCP_START_MODE=local-http MCP_TOOL_PROFILE=observer MCP_EXTENSIONS_ENABLED=0 ./start_mcp.sh
 ```
 
-Connect a compatible MCP client to `http://127.0.0.1:8765/mcp`. The local control panel is at `http://127.0.0.1:8766/`. Local HTTP mode requires no tunnel credentials. For optional browser dependencies, LSP, remote access and release archives, use the [installation guide](docs/installation.md).
+Connect a compatible MCP client to `http://127.0.0.1:8765/mcp`. The local control panel is at `http://127.0.0.1:8766/`. Local HTTP mode requires no tunnel credentials. In another terminal, with the launcher-created environment, run:
 
-## Example workflow
+```powershell
+.\.venv\Scripts\python.exe -m scripts.read_only_demo
+```
+
+On Linux use `.venv/bin/python -m scripts.read_only_demo`. The example verifies a bounded read of the included public fixture. For additional capabilities, stop the demo instance and choose the appropriate [tool profile](docs/tooling.md#profiles); the default full profile grants broad account-level access. For browser dependencies, LSP, remote access and release archives, use the [installation guide](docs/installation.md).
+
+## Example development workflow
 
 1. Inspect a project with `project_summary` and `git_status`.
 2. Read the affected source with `read_file` or `code_context`.
@@ -58,7 +74,7 @@ Connect a compatible MCP client to `http://127.0.0.1:8765/mcp`. The local contro
 4. Check the diff and run `verify_changes` or the project's test runner.
 5. For a longer task, use `submit_job`, then collect its actual terminal status and output.
 
-Try the [recorded read-only MCP demo](docs/examples/read-only-demo.md) with a synthetic file. See [tooling](docs/tooling.md) for request semantics and [engineering decisions](docs/engineering-decisions.md) for the reasoning behind the design.
+Try the [read-only MCP demo](docs/examples/read-only-demo.md) with a synthetic file. The development workflow above requires the appropriate tool profile and optional platform dependencies. See [tooling](docs/tooling.md) for request semantics and [engineering decisions](docs/engineering-decisions.md) for the reasoning behind the design.
 
 ## Architecture
 
@@ -91,11 +107,11 @@ python -m ruff check .
 python -m mypy core tools scripts tests
 ```
 
-The [v0.11.0 release notes](docs/V0.11.0-RELEASE-NOTES.md), [v0.10.1 release notes](docs/V0.10.1-RELEASE-NOTES.md), [v0.10.0 release notes](docs/V0.10.0-RELEASE-NOTES.md), historical [v0.9.0 release notes](docs/V0.9.0-RELEASE-NOTES.md), [validation record](docs/V0.9.0-VALIDATION.md) and [cross-platform hardening report](docs/CROSS-PLATFORM-RUNTIME-HARDENING-REPORT.md) distinguish source changes, release scope and measured evidence. Exact-SHA CI results, platform-specific skips and test scope belong in those reports, not a universal test-count badge. See [GitHub Releases](https://github.com/dibbed/computerpilot-mcp/releases) for published artifacts.
+The [v0.11.0 source release notes](docs/V0.11.0-RELEASE-NOTES.md), [v0.10.1 release notes](docs/V0.10.1-RELEASE-NOTES.md), [v0.10.0 release notes](docs/V0.10.0-RELEASE-NOTES.md), historical [v0.9.0 release notes](docs/V0.9.0-RELEASE-NOTES.md), [validation record](docs/V0.9.0-VALIDATION.md) and [cross-platform hardening report](docs/CROSS-PLATFORM-RUNTIME-HARDENING-REPORT.md) distinguish source changes, release scope and measured evidence. Exact-SHA CI results, platform-specific skips and test scope belong in those reports, not a universal test-count badge. See [GitHub Releases](https://github.com/dibbed/computerpilot-mcp/releases) for published artifacts; source version and published release may differ. The live CI badges report actual workflow status and are not replaced by static claims.
 
 ## Documentation
 
-[Installation](docs/installation.md) · [Architecture](docs/architecture.md) · [Tooling](docs/tooling.md) · [Configuration](docs/configuration.md) · [Platform support](docs/platform-support.md) · [Troubleshooting](docs/troubleshooting.md) · [Documentation index](docs/README.md) · [Contributing](CONTRIBUTING.md)
+[Start here](docs/START_HERE.md) · [Installation](docs/installation.md) · [Comparison](docs/COMPARISON.md) · [Architecture](docs/architecture.md) · [Tooling](docs/tooling.md) · [Configuration](docs/configuration.md) · [Platform support](docs/platform-support.md) · [Troubleshooting](docs/troubleshooting.md) · [Documentation index](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
 Licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) and [binary provenance](BINARY_PROVENANCE.md).
 

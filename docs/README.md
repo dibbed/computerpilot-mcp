@@ -4,6 +4,9 @@ This directory contains the public technical documentation and release evidence 
 
 ## Start here
 
+- [First-use workflows](START_HERE.md) — choose a suitable profile and a read-only smoke check.
+- [Choosing an MCP server](COMPARISON.md) — documentation-based design trade-offs.
+
 - [Installation](installation.md) — source/release setup, local HTTP, Secure Tunnel, browser prerequisites.
 - [Engineering decisions](engineering-decisions.md) — design trade-offs and verification.
 - [Detailed historical reference](reference-guide.md) — previous README, retained for compatibility details and historical evidence.

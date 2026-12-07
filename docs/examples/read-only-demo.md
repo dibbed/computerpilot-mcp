@@ -4,6 +4,10 @@ This example uses a synthetic [text fixture](demo.txt). It does not require a re
 
 Start the server using the [local HTTP instructions](../installation.md) and connect an MCP client. Replace `<checkout>` with the actual absolute checkout path in the requests.
 
+## Runnable check
+
+Start the local HTTP server in the observer profile (extensions disabled). In a second terminal in the checkout, run `python -m scripts.read_only_demo` using the server environment. Use `--port` for a non-default loopback port. The script only verifies a bounded read of the public fixture; it does not benchmark the runtime or prove filesystem confinement.
+
 ## Read a single line
 
 Request to `read_file`:

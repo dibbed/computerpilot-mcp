@@ -1,5 +1,6 @@
 # Changelog
 
+
 All notable project-level changes are documented here.
 
 Project releases do not bundle upstream tunnel-client/Cloudflared executables; managed runtime provenance and verification rules are documented in BINARY_PROVENANCE.md.
@@ -7,6 +8,9 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 ## [Unreleased]
 
 ### Fixed
+- Preserve missing-executable errors on POSIX without an unowned retry.
+- Canonicalize isolated pytest paths before subprocess imports, including Windows short-path aliases.
+- Clarify product scope, first-use workflow, competitor trade-offs and platform/security limitations.
 - Share monotonic execution deadline observation between durable workers and bounded commands, including spawn/bookkeeping time and late completion. Move the durable dispatch gate after ownership preflight.
 - Recheck cancellation and deadlines after resource admission; release late capacity permits before dispatch. Preserve redacted blocker diagnostics and avoid quarantining claims when no operation was dispatched.
 - Prevent newer competing scoped jobs from repeatedly bypassing the oldest known resource-blocked scoped job while independent jobs progress. Exclude host-exclusive and inherited-capability waiters from the new priority fence.

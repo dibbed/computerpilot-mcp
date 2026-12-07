@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+  <title id="title">ComputerPilot MCP</title>
+  <desc id="desc">Local-first computer use, development and automation with durable jobs and recovery.</desc>
+  <rect width="1280" height="640" rx="0" fill="#101827"/>
+  <rect x="28" y="28" width="1224" height="584" rx="20" fill="none" stroke="#334155"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="78" y="101" font-size="21" font-weight="700" letter-spacing="3" fill="#7dd3fc">LOCAL-FIRST MCP RUNTIME</text>
+    <text x="78" y="195" font-size="78" font-weight="700" fill="#f1f5f9">ComputerPilot MCP</text>
+    <text x="78" y="248" font-size="32" fill="#dbeafe">Computer use · Developer tools · Automation</text>
+    <g fill="#18263a" stroke="#475569">
+      <rect x="78" y="300" width="542" height="78" rx="12"/>
+      <rect x="636" y="300" width="566" height="78" rx="12"/>
+      <rect x="78" y="396" width="542" height="78" rx="12"/>
+      <rect x="636" y="396" width="566" height="78" rx="12"/>
+    </g>
+    <g font-size="24" font-weight="700" fill="#e2e8f0">
+      <text x="100" y="348">Files, code and terminal</text>
+      <text x="658" y="348">Browser and Windows desktop</text>
+      <text x="100" y="444">Document operations</text>
+      <text x="658" y="444">Durable jobs and recovery</text>
+    </g>
+    <line x1="78" x2="1202" y1="516" y2="516" stroke="#475569"/>
+    <text x="78" y="560" fill="#cbd5e1" font-size="21">Windows / Linux release targets</text>
+    <text x="1202" y="560" text-anchor="end" fill="#94a3b8" font-size="21">github.com/dibbed/computerpilot-mcp</text>
+  </g>
+</svg>
