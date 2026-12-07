@@ -43,3 +43,9 @@ P95 uses nearest-rank observations from persisted creation/terminal timestamps a
 - Managed process roots and verified descendants are tracked; arbitrary escaped/unobservable descendants cannot be asserted dead. Control-thread isolation does not guarantee latency under database/OS saturation.
 - Long-running soak, statistically repeated performance comparison and Linux acceptance of the final commit require separate observed results. CI includes the short recovery soak and complexity regression gate.
 - No release tag, version bump, production profile change or supervisor restart is implied by these source changes.
+
+## Duration soak harness
+
+The opt-in development command `python -m scripts.duration_soak --root <new-empty-directory> --duration-sec 259200 --interval-sec 60` repeats real recovery cycles against the same disposable workflow/job databases. It strips ambient runtime configuration before importing the engine, uses unique per-cycle idempotency keys, checks retained workflow counts after runtime restart, validates job settlement and retention, and records sample-based cumulative RSS growth. The JSONL report includes the source commit, completed cycles and actual elapsed milestones at one, 24 and 72 hours. A missing milestone or terminal success is not a pass. Run from a clean Git checkout; do not point at live state.
+
+This exercises workflow/job recovery with repeated MCP restarts, not 72 hours of uninterrupted GUI, browser or tunnel traffic. It does not merge the two SQLite authorities or establish a multi-client security boundary. Long-duration results must be recorded separately from smoke evidence.
