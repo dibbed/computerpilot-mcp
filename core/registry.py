@@ -69,7 +69,7 @@ REGISTRARS = {
 }
 
 
-def create_server() -> ExtensionMCPServer:
+def create_server() -> MCPServer:
     install_sdk_timing_hooks()
     ArgModelBase.model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
     ArgModelBase.model_rebuild(force=True)

@@ -14,6 +14,7 @@ from starlette.responses import Response
 
 from core.client_auth import ClientAuthMiddleware, ClientAuthPolicy
 from core.config import SETTINGS, ensure_runtime_dirs
+from core.extensions.bridge import ExtensionMCPServer
 from core.registry import create_server
 
 mcp = create_server()
@@ -78,6 +79,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if policy is not None:
             import uvicorn
 
+            if not isinstance(mcp, ExtensionMCPServer):
+                raise RuntimeError("Client authorization requires the ComputerPilot MCP server.")
             mcp.client_auth_required = True
             app = mcp.streamable_http_app(
                 host=args.host, streamable_http_path=args.path,
