@@ -140,7 +140,7 @@ asyncio.run(run())
     return payload
 
 
-def _run_jobs(root: Path, count: int) -> dict[str, Any]:
+def _run_jobs(root: Path, count: int, *, cycle: int = 0) -> dict[str, Any]:
     if count <= 0:
         return {"submitted": 0, "succeeded": 0, "active": 0}
     store = JobStore(root / "jobs.sqlite3")
@@ -152,7 +152,7 @@ def _run_jobs(root: Path, count: int) -> dict[str, Any]:
                  str(root / f"result-{index}.txt")],
                 root,
                 30,
-                f"workflow-soak-{index}",
+                f"workflow-soak-{cycle}-{index}",
                 "utf-8",
                 queue_timeout_sec=max(60, count * 5),
                 parallel_resources=(path_claim(root / f"result-{index}.txt", "write"),),
@@ -216,11 +216,24 @@ def run_soak(
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise ValueError("Soak requires a dedicated empty root; existing state will not be modified.")
+    return _run_soak_cycle(
+        root, workflows=workflows, failures=failures, uncertain=uncertain,
+        restarts=restarts, durable_jobs=durable_jobs, cycle=0,
+    )
+
+
+def _run_soak_cycle(
+    root: Path, *, workflows: int, failures: int, uncertain: int,
+    restarts: int, durable_jobs: int, cycle: int,
+) -> dict[str, Any]:
+    """Internal cycle; callers must own a dedicated disposable root."""
     database = root / "workflows.sqlite3"
 
     process = psutil.Process()
     rss_before = process.memory_info().rss
     store = WorkflowStore(database)
+    prior_count = store.health_summary()["workflow_total"]
+    expected_count = prior_count + workflows
     success_target = root / "ready.txt"
     success_target.write_text("ready\n", encoding="utf-8")
     success_count = workflows - failures - uncertain
@@ -232,7 +245,7 @@ def run_soak(
     for index in range(success_count):
         created = store.create(
             success_definition,
-            idempotency_key=f"soak-success-{index}",
+            idempotency_key=f"soak-success-{cycle}-{index}",
             initial_state=WorkflowState.QUEUED,
         )
         result = WorkflowExecutor(store, route_planner=NATIVE_ONLY_ROUTING).execute(
@@ -249,7 +262,7 @@ def run_soak(
                 "soak-failure",
                 (StepDefinition("check", "check_file", {"path": str(missing), "exists": True}),),
             ),
-            idempotency_key=f"soak-failure-{index}",
+            idempotency_key=f"soak-failure-{cycle}-{index}",
             initial_state=WorkflowState.QUEUED,
         )
         result = WorkflowExecutor(store, route_planner=NATIVE_ONLY_ROUTING).execute(
@@ -276,7 +289,7 @@ def run_soak(
                     ),
                 ),
             ),
-            idempotency_key=f"soak-uncertain-{index}",
+            idempotency_key=f"soak-uncertain-{cycle}-{index}",
             initial_state=WorkflowState.QUEUED,
         )
         workflow_id = str(created["workflow_id"])
@@ -321,7 +334,9 @@ def run_soak(
     # Restart the actual MCP runtime against the same disposable workflow
     # authority, not a new empty database that only tests the catalog.
     mcp_restart_checks = [_process_mcp_restart(root) for _ in range(restarts)]
-    if any(check["workflow_total"] != workflows for check in mcp_restart_checks):
+    if any(count != expected_count for count in reopen_counts) or any(
+        check["workflow_total"] != expected_count for check in mcp_restart_checks
+    ):
         raise RuntimeError("MCP restart did not observe the retained workflow database")
     store = WorkflowStore(database)
     before_cleanup = store.health_summary()
@@ -353,13 +368,15 @@ def run_soak(
             ).fetchone()[0]
         )
         connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    job_result = _run_jobs(root / "jobs", durable_jobs)
+    job_result = _run_jobs(root, durable_jobs, cycle=cycle)
     gc.collect()
     rss_after = process.memory_info().rss
     rss_growth = max(rss_after - rss_before, 0)
     storage_after_cleanup = _storage_breakdown(database)
     bytes_after_cleanup = storage_after_cleanup["total"]
 
+    if cleanup.errors:
+        raise RuntimeError("workflow history retention failed during soak")
     if before_cleanup["unresolved_operation_count"] != 0:
         raise RuntimeError("soak left unresolved workflow operations")
     if leaked_leases != 0:
@@ -392,7 +409,7 @@ def run_soak(
         "workflow_wal_bytes_after_cleanup": storage_after_cleanup["wal"],
         "workflow_shm_bytes_after_cleanup": storage_after_cleanup["shm"],
         "workflow_wal_bytes_delta": storage_after_cleanup["wal"] - storage_before_cleanup["wal"],
-        "workflow_db_bytes_per_created_workflow": round(bytes_before_cleanup / workflows, 3),
+        "workflow_db_bytes_per_created_workflow": round(bytes_before_cleanup / expected_count, 3),
         "leaked_leases": leaked_leases,
         "orphan_operations": orphan_operations,
         "orphan_events": orphan_events,
