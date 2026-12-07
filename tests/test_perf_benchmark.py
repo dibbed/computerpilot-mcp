@@ -660,6 +660,21 @@ def test_measure_reports_success_skip_and_error() -> None:
     assert failed_result["message"] == "boom"
 
 
+
+def test_measure_preserves_per_run_details() -> None:
+    values = iter([1, 2, 3])
+    report = measure("per-run", lambda: {"count": next(values)}, 3)
+    assert report["sample_details"] == [{"count": 1}, {"count": 2}, {"count": 3}]
+    assert report["details"] == {"count": 3}
+
+
+def test_git_dirty_reports_untracked_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.setattr(perf_benchmark, "PROJECT_ROOT", tmp_path)
+    assert perf_benchmark._git_dirty() is False
+    (tmp_path / "new.py").write_text("pass", encoding="utf-8")
+    assert perf_benchmark._git_dirty() is True
+
 def test_catalog_benchmark_smoke() -> None:
     report = run_benchmarks(
         profile="quick",

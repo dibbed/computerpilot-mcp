@@ -232,6 +232,7 @@ def measure(name: str, fn: Callable[[], dict[str, Any] | None], runs: int) -> di
     writes: list[int] = []
     process_counts: list[int] = []
     details: dict[str, Any] = {}
+    sample_details_all: list[dict[str, Any]] = []
     for _ in range(runs):
         sampler = PeakRSSSampler()
         sampler.start()
@@ -257,6 +258,7 @@ def measure(name: str, fn: Callable[[], dict[str, Any] | None], runs: int) -> di
         writes.append(resources.write_bytes)
         process_counts.append(resources.peak_processes)
         details = sample_details
+        sample_details_all.append(sample_details)
     return {
         "name": name,
         "status": "ok",
@@ -269,6 +271,7 @@ def measure(name: str, fn: Callable[[], dict[str, Any] | None], runs: int) -> di
         "read_bytes": max(reads, default=0),
         "write_bytes": max(writes, default=0),
         "details": details,
+        "sample_details": sample_details_all,
     }
 
 
@@ -284,6 +287,18 @@ def _git_commit() -> str | None:
             timeout=5,
         )
         return result.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _git_dirty() -> bool | None:
+    """Distinguish a measured checkout from the commit used as its base."""
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=normal"],
+            cwd=PROJECT_ROOT, check=True, capture_output=True, text=True, timeout=5,
+        )
+        return bool(result.stdout.strip())
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -3383,6 +3398,7 @@ def run_benchmarks(
         "profile": profile,
         "runs": runs,
         "git_commit": _git_commit(),
+        "source_dirty": _git_dirty(),
         "stale_temp_dirs_removed": stale_temp_dirs_removed,
         "host": {
             "platform": platform.platform(),
