@@ -39,7 +39,7 @@ Try the included real-server demos with generated fixtures:
 python -m scripts.product_demo --browser --output .agent_state/demo-report.json
 ```
 
-Install runtime and optional browser dependencies first. On Windows, add `--desktop` to test native window discovery. The demo asserts the actual output of each operation; the JSON report distinguishes passes, failures and skipped features. [Demo instructions](docs/examples/product-demo.md) · [Raw performance samples](docs/benchmarks/evidence/2026-12-07-dcd20ec/)
+Install runtime and optional browser dependencies first. On Windows, add `--desktop` to test native window discovery. The demo asserts the actual output of each operation; the JSON report distinguishes passes, failures and skipped features. [Demo instructions](docs/examples/product-demo.md) · [Windows performance samples](docs/benchmarks/evidence/2026-12-07-dcd20ec/) · [Linux WSL2 samples](docs/benchmarks/evidence/2026-12-07-69bd5bc/linux-wsl2-benchmark.json)
 
 ## Why this project exists
 

@@ -24,7 +24,7 @@ git clone https://github.com/dibbed/computerpilot-mcp.git
 cd computerpilot-mcp
 ```
 
-The recommended launchers create/reuse `.venv` and install/validate project requirements.
+The recommended launchers create/reuse `.venv` and install/validate project requirements. If pre-creating the environment with UV and then using these launchers, seed pip (for example, `uv venv --seed`); a bare UV environment may not contain pip. Do not recreate an active environment just to seed it.
 
 ## Try local HTTP first
 

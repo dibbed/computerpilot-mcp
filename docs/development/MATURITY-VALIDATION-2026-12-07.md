@@ -78,6 +78,27 @@ Raw report: .agent_state/maturity-evidence/filesystem-comparison.json. In a sepa
 
 No competitor browser, document, GUI or durable-job equivalence established. No claim of superiority.
 
+## Linux WSL2 benchmark (clean 69bd5bc)
+
+Ubuntu 22.04 WSL2, Python 3.10.12, four logical CPUs, 7944.5 MiB RAM. Three repetitions, quick profile, catalog/startup/output/jobs suites. Native acceleration is not required. The initial UV environment lacked pip, so launcher validation failed while the other nine cases completed. The complete rerun used verified UV 0.13.13, `uv venv --seed --python /usr/bin/python3` followed by `uv sync --locked --no-dev --inexact`. All ten benchmark cases completed. The launcher can refresh dependencies using pip, so this is not a claim that the entire launcher run remained locked.
+
+| Metric | Median |
+| --- | ---: |
+| Catalog (142 tools) | 536.192 ms |
+| Launcher validation | 1144.863 ms |
+| Cold server startup | 1478.952 ms |
+| Warm server startup | 432.718 ms |
+| Inline output, 1 KiB | 16.411 ms |
+| Inline output, 1 MiB | 18.214 ms |
+| One job | 1196.395 ms |
+| Ten jobs, capacity four | 4002.101 ms |
+
+Peak sampled process-tree RSS for the ten-job batch was 479.844 MiB. All 30 jobs across the three ten-job repetitions succeeded. [Raw complete report](../benchmarks/evidence/2026-12-07-69bd5bc/linux-wsl2-benchmark.json). WSL2 is not a native bare-metal Linux performance baseline. Different host resources, Python versions, tool counts and source commits prevent a controlled Windows/Linux speed comparison.
+
+## Tunnel identity acceptance (local)
+
+The direct HTTP bearer-policy acceptance passed against a disposable full-profile server: no credentials were rejected, the owner obtained the catalog, and the limited observer obtained exactly server_health. The official upstream tunnel-client v0.0.22 Windows amd64 CLI release archive was verified against its published SHA-256 (20dc25781971fdb99e6fe60fcdd154f1f1b49f4159438f5f63bb0e5e685727b1). Its in-memory local dev proxy was then launched against the authenticated loopback endpoint. Readiness failed with `wait for tunnel-client poll: context deadline exceeded`. No tunneled identity matrix was completed; no hosted tunnel credentials were used, and production was not changed. Do not treat this as proof of the reason for readiness failure or a hosted authentication pass. Upstream discovery/forwarding behavior needs separate acceptance before offering independent Secure Tunnel identities. No unauthenticated exception was introduced.
+
 ## Soak and interruptions
 
 Earlier clean source c600631: 1h milestone recorded at 3665.516s; last observed report 9928.86s, 137 cycles, 4110 workflow fixtures, 1096 successful jobs, 274 MCP restart checks. Last cycle had no leaked leases or orphan rows; peak sampled growth 5840896 bytes. No final completion footer and no 24h/72h evidence. Do not treat censored run as a 72h pass. It exercised runtime recreation and simulated stale leases, not every live network/desktop failure.
