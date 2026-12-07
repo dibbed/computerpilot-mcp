@@ -44,7 +44,7 @@ from core.job_retention import JobHistoryPolicy, cleanup_job_history
 from core.jobs import JobStore, same_process
 from core.recovery import OperationRecoveryJournal
 from core.registry import create_server
-from core.resource_claims import RESOURCE_CAPABILITY_ENV
+from core.resource_claims import RESOURCE_CAPABILITY_ENV, path_claim
 from core.state_paths import unlinked_directory_tree, unlinked_regular_file
 from core.timings import suppress_timings
 from core.workflows import NATIVE_ONLY_ROUTING, StepDefinition, WorkflowDefinition, WorkflowExecutor, WorkflowState, WorkflowStore
@@ -1294,48 +1294,95 @@ def _search_snapshot_page_fixture(
     }
 
 
+def _job_latency_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    def p95(values: list[float]) -> float | None:
+        return round(sorted(values)[math.ceil(.95 * len(values)) - 1] * 1000, 3) if values else None
+
+    # Wall-clock anomalies and fast exits without captured PID identity are
+    # excluded rather than fabricating a queue-to-dispatch observation.
+    end_to_end = [float(row["updated"]) - float(row["created"]) for row in rows
+                  if float(row["updated"]) >= float(row["created"])]
+    queue_to_spawn = [float(row["pid_created"]) - float(row["created"]) for row in rows
+                      if row["pid_created"] is not None and float(row["pid_created"]) >= float(row["created"])]
+    return {
+        "p95_end_to_end_ms": p95(end_to_end), "end_to_end_samples": len(end_to_end),
+        "p95_queue_to_spawn_ms": p95(queue_to_spawn), "queue_to_spawn_samples": len(queue_to_spawn),
+    }
+
+
 def _job_batch_once(store: JobStore, count: int, run_key: int) -> dict[str, Any]:
     job_ids: list[str] = []
-    for index in range(count):
-        submitted = store.submit(
-            [sys.executable, "-c", "import time; time.sleep(0.1)"],
-            PROJECT_ROOT,
-            30.0,
-            f"benchmark-{run_key}-{count}-{index}",
-        )
-        job_ids.append(str(submitted["job_id"]))
-    deadline = time.monotonic() + 60
+    started = time.monotonic()
     states: list[str] = []
     peak_active = 0
     peak_queued = 0
-    while time.monotonic() < deadline:
-        states = [str(store.get(job_id)["status"]) for job_id in job_ids]
-        active = sum(state in {"running", "orphaned"} for state in states)
-        queued = sum(state == "queued" for state in states)
-        peak_active = max(peak_active, active)
-        peak_queued = max(peak_queued, queued)
-        if all(state in FINAL_JOB_STATES for state in states):
-            break
-        time.sleep(0.02)
-    else:
-        raise RuntimeError(f"Timed out waiting for {count} benchmark jobs.")
-    if any(state != "succeeded" for state in states):
-        raise RuntimeError(f"Benchmark jobs ended in unexpected states: {states}")
-    worker_deadline = time.monotonic() + 10
-    while time.monotonic() < worker_deadline:
-        workers = [store.raw(job_id) for job_id in job_ids]
-        if all(not same_process(row["worker_pid"], row["worker_created"]) for row in workers):
-            break
-        time.sleep(0.02)
-    else:
-        raise RuntimeError(f"Timed out waiting for {count} benchmark workers to exit.")
-    return {
-        "jobs": count,
-        "states": states,
-        "max_running_jobs": SETTINGS.max_running_jobs,
-        "peak_active_jobs": peak_active,
-        "peak_queued_jobs": peak_queued,
-    }
+    peak_dispatched = 0
+    minimum_available = psutil.virtual_memory().available
+    try:
+        for index in range(count):
+            target = store.path.parent / f"benchmark-{run_key}-{count}-{index}.txt"
+            submitted = store.submit(
+                [sys.executable, "-c",
+                 "import sys,time;from pathlib import Path;time.sleep(.5);Path(sys.argv[1]).write_text('ok')", str(target)],
+                store.path.parent,
+                30.0,
+                f"benchmark-{run_key}-{count}-{index}",
+                queue_timeout_sec=max(90, count * 5),
+                parallel_resources=(path_claim(target, "write"),),
+            )
+            job_ids.append(str(submitted["job_id"]))
+        deadline = time.monotonic() + max(90, count * 5)
+        while time.monotonic() < deadline:
+            minimum_available = min(minimum_available, psutil.virtual_memory().available)
+            states = [str(store.get(job_id)["status"]) for job_id in job_ids]
+            active = sum(state in {"running", "orphaned"} for state in states)
+            queued = sum(state == "queued" for state in states)
+            peak_active = max(peak_active, active)
+            peak_queued = max(peak_queued, queued)
+            rows = [store.raw(job_id) for job_id in job_ids]
+            peak_dispatched = max(peak_dispatched, sum(
+                row["status"] == "running" and row["pid"] is not None and row["dispatch_phase"] == "may_dispatch"
+                for row in rows
+            ))
+            if all(state in FINAL_JOB_STATES for state in states):
+                break
+            time.sleep(0.02)
+        else:
+            raise RuntimeError(f"Timed out waiting for {count} benchmark jobs.")
+        if any(state != "succeeded" for state in states):
+            raise RuntimeError(f"Benchmark jobs ended in unexpected states: {states}")
+        worker_deadline = time.monotonic() + 10
+        while time.monotonic() < worker_deadline:
+            workers = [store.raw(job_id) for job_id in job_ids]
+            if all(not same_process(row["worker_pid"], row["worker_created"]) for row in workers):
+                break
+            time.sleep(0.02)
+        else:
+            raise RuntimeError(f"Timed out waiting for {count} benchmark workers to exit.")
+        for index in range(count):
+            if (store.path.parent / f"benchmark-{run_key}-{count}-{index}.txt").read_text() != "ok":
+                raise RuntimeError("Benchmark job output evidence is missing.")
+        health = WorkflowStore(store.path.parent / "workflows.sqlite3", recover=False).health_summary()
+        if any(health[key] for key in ("active_resource_request_count", "pending_resource_request_count",
+                                       "quarantined_resource_request_count")):
+            raise RuntimeError("Benchmark left unresolved resource claims.")
+        elapsed = time.monotonic() - started
+        return {
+            "jobs": count,
+            "states": states,
+            "execution_mode": "declared_independent",
+            "max_running_jobs": SETTINGS.max_running_jobs,
+            "peak_active_jobs": peak_active,
+            "peak_queued_jobs": peak_queued,
+            "peak_observed_dispatched_jobs": peak_dispatched,
+            "jobs_per_second": round(count / max(elapsed, .001), 3),
+            "sampled_host_available_min_mb": round(minimum_available / 1048576, 3),
+            **_job_latency_metrics([store.raw(job_id) for job_id in job_ids]),
+        }
+    finally:
+        for job_id in job_ids:
+            if store.get(job_id)["status"] not in FINAL_JOB_STATES:
+                store.cancel(job_id)
 
 
 def _job_wait_seed(store: JobStore) -> str:

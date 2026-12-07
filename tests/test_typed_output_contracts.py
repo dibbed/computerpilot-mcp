@@ -1020,6 +1020,17 @@ def test_p08_catalogue_budget_and_non_output_metadata_are_preserved() -> None:
                         properties.pop("resources")
                         definitions = item["inputSchema"].pop("$defs")
                         assert set(definitions) == {"JobResourceSpec"}
+                    if item["name"] == "run_background":
+                        properties = item["inputSchema"]["properties"]
+                        assert {"access", "resources", "admission_timeout_sec"} <= properties.keys()
+                        for field in ("access", "resources", "admission_timeout_sec"):
+                            properties.pop(field)
+                        assert set(item["inputSchema"].pop("$defs")) == {"JobResourceSpec"}
+                    if item["name"] in {"git_stage", "git_commit", "git_restore_file", "git_create_branch"}:
+                        properties = item["inputSchema"]["properties"]
+                        assert {"access", "admission_timeout_sec"} <= properties.keys()
+                        properties.pop("access")
+                        properties.pop("admission_timeout_sec")
                     # The new HTML/CSS language IDs extend the input enum
                     # without changing the frozen historical wire contract.
                     language = item.get("inputSchema", {}).get("properties", {}).get("language_id")
@@ -1059,7 +1070,21 @@ def test_p08_catalogue_budget_and_non_output_metadata_are_preserved() -> None:
                     }))
                     assert extension_bytes <= 1_024, (item["name"], extension_bytes)
                     terminal_resource_bytes += extension_bytes
-                historical_budget = 34_623 + terminal_resource_bytes
+                background = next((item for item in catalogue if item["name"] == "run_background"), None)
+                background_bytes = 0
+                if background:
+                    schema = background["inputSchema"]
+                    extension = {key: schema["properties"][key] for key in ("access", "resources", "admission_timeout_sec")}
+                    extension["$defs"] = schema["$defs"]
+                    background_bytes = len(encode(extension))
+                    assert background_bytes <= 1_600
+                git_bytes = sum(
+                    len(encode({key: item["inputSchema"]["properties"][key] for key in ("access", "admission_timeout_sec")}))
+                    for item in catalogue
+                    if item["name"] in {"git_stage", "git_commit", "git_restore_file", "git_create_branch"}
+                )
+                assert git_bytes <= 2_000
+                historical_budget = 34_623 + terminal_resource_bytes + background_bytes + git_bytes
                 assert 0 < len(encode(catalogue)) - before_bytes <= historical_budget + sum(
                     descriptor_budgets[item["name"]] for item in extra_descriptors
                 )

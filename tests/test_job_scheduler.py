@@ -37,6 +37,80 @@ def _seed(store: JobStore, count: int) -> list[str]:
     return ids
 
 
+def test_adaptive_capacity_reduces_immediately_and_recovers_gradually() -> None:
+    from core.job_policy import AdaptiveJobCapacity
+
+    limiter = AdaptiveJobCapacity()
+    gib = 1024 ** 3
+    assert limiter.observe(8, cpu_percent=20, available_bytes=8*gib, total_bytes=16*gib) == 8
+    assert limiter.observe(8, cpu_percent=95, available_bytes=8*gib, total_bytes=16*gib) == 4
+    assert limiter.observe(8, cpu_percent=30, available_bytes=128*1024**2, total_bytes=16*gib) == 1
+    for _ in range(2):
+        assert limiter.observe(8, cpu_percent=20, available_bytes=8*gib, total_bytes=16*gib) == 1
+    assert limiter.observe(8, cpu_percent=20, available_bytes=8*gib, total_bytes=16*gib) == 2
+    assert limiter.observe(8, cpu_percent=85, available_bytes=8*gib, total_bytes=16*gib) == 2
+    assert limiter.observe(1, cpu_percent=99, available_bytes=1, total_bytes=16*gib) == 1
+
+
+def test_adaptive_scheduler_does_not_evict_existing_workers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    ids = _seed(store, 10)
+    reservations, _ = store.reserve_worker_launches(max_running=4)
+    assert len(reservations) == 4
+    scheduler = job_scheduler.JobScheduler(store)
+    monkeypatch.setattr(job_scheduler, "SETTINGS", replace(
+        job_scheduler.SETTINGS, max_running_jobs=8, adaptive_job_capacity=True,
+    ))
+    from core.job_policy import HostPressureSample
+
+    monkeypatch.setattr(job_scheduler, "_sample_host_pressure", lambda: HostPressureSample(time.monotonic(), 10, 128*1024**2, 16*1024**3))
+    launched: list[str] = []
+    monkeypatch.setattr(scheduler, "_launch_worker", lambda job_id, token: launched.append(job_id))
+    scheduler.launch_once()
+    assert launched == []
+    assert all(store.raw(job_id)["status"] == "queued" for job_id in ids)
+    assert all(store.raw(job_id)["launch_token"] == token for job_id, token in reservations)
+    for job_id, _ in reservations:
+        store.cancel(job_id)
+    scheduler.launch_once()
+    assert len(launched) == 1
+
+
+def test_shared_adaptive_limit_is_not_reset_by_other_scheduler_instances(tmp_path: Path) -> None:
+    from core.job_policy import HostPressureSample
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    _seed(store, 12)
+    now = time.monotonic() - 10
+    gib = 1024**3
+
+    def sample(offset: float, cpu: float, available: int = 8*gib) -> HostPressureSample:
+        return HostPressureSample(now + offset, cpu, available, 16*gib)
+
+    first, _ = store.reserve_worker_launches(max_running=8, pressure=sample(0, 95))
+    assert len(first) == 4
+    other = JobStore(store.path, initialize=False)
+    assert other.reserve_worker_launches(max_running=8, pressure=sample(.5, 10))[0] == []
+    for job_id, _ in first:
+        store.cancel(job_id)
+    critical, _ = other.reserve_worker_launches(max_running=8, pressure=sample(1, 10, 128*1024**2))
+    assert len(critical) == 1
+    for _ in range(4):
+        # Repeated observation of one healthy sample must not multiply recovery
+        # across processes. Nor may a stale sample overwrite critical pressure.
+        assert store.reserve_worker_launches(max_running=8, pressure=sample(2, 20))[0] == []
+        assert other.reserve_worker_launches(max_running=8, pressure=sample(0, 20))[0] == []
+    assert store.reserve_worker_launches(max_running=8, pressure=sample(3, 20))[0] == []
+    recovered, _ = other.reserve_worker_launches(max_running=8, pressure=sample(4, 20))
+    assert len(recovered) == 1
+    from core.job_policy import adaptive_capacity_snapshot
+
+    snapshot = adaptive_capacity_snapshot(store.path, 8, True)
+    assert snapshot["effective_limit"] == 2 and snapshot["healthy_samples"] == 0
+
+
 def test_concurrent_reservation_never_launches_above_capacity(tmp_path: Path) -> None:
     store = JobStore(tmp_path / "jobs.sqlite3")
     _seed(store, 20)
@@ -58,6 +132,16 @@ def test_concurrent_reservation_never_launches_above_capacity(tmp_path: Path) ->
     assert running == 0
 
 
+def test_equal_timestamps_preserve_enqueue_order(tmp_path: Path) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    ids = _seed(store, 2)
+    with closing(store.connect()) as db, db:
+        db.execute("UPDATE jobs SET id=? WHERE id=?", ("f"*32, ids[0]))
+        db.execute("UPDATE jobs SET id=? WHERE id=?", ("0"*32, ids[1]))
+    reservations, _ = store.reserve_worker_launches(max_running=2)
+    assert [job_id for job_id, _ in reservations] == ["f"*32, "0"*32]
+
+
 def test_scheduler_queries_use_status_and_ordered_queue_indexes(tmp_path: Path) -> None:
     store = JobStore(tmp_path / "jobs.sqlite3")
     _seed(store, 20)
@@ -65,7 +149,7 @@ def test_scheduler_queries_use_status_and_ordered_queue_indexes(tmp_path: Path) 
         "SELECT count(*) FROM jobs WHERE status IN ('running','orphaned')",
         "SELECT count(*) FROM jobs WHERE status='queued' AND launch_token IS NOT NULL",
         "SELECT id FROM jobs WHERE status='queued' AND launch_token IS NULL AND cancel_requested=0 "
-        "AND (queue_deadline IS NULL OR queue_deadline>0) ORDER BY created,id LIMIT 4",
+        "AND (queue_deadline IS NULL OR queue_deadline>0) ORDER BY created,rowid LIMIT 4",
     )
     with closing(store.connect()) as db:
         plans = [[str(row[3]) for row in db.execute("EXPLAIN QUERY PLAN " + query)] for query in queries]
@@ -156,6 +240,41 @@ def test_live_launch_reservation_is_not_duplicated(tmp_path: Path) -> None:
     assert queued == 1
     row = store.raw(job_id)
     assert row["launch_token"] == "live"
+
+
+def test_unverifiable_launch_reservation_is_not_replaced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    job_id = _seed(store, 1)[0]
+    with closing(store.connect()) as db, db:
+        db.execute(
+            "UPDATE jobs SET launch_token='unknown',launch_started=?,worker_pid=12345,worker_created=1 WHERE id=?",
+            (time.time() - 60, job_id),
+        )
+    monkeypatch.setattr(jobs_module, "_process_identity_alive", lambda pid, created: None)
+    assert store.reserve_worker_launches(max_running=1)[0] == []
+    assert store.raw(job_id)["launch_token"] == "unknown"
+
+
+def test_stale_launch_recovery_preserves_concurrent_worker_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    job_id = _seed(store, 1)[0]
+    with closing(store.connect()) as db, db:
+        db.execute(
+            "UPDATE jobs SET launch_token='original',launch_started=?,worker_pid=999999,worker_created=1 WHERE id=?",
+            (time.time() - 60, job_id),
+        )
+
+    def observe(pid: int | None, created: float | None) -> bool:
+        if pid == 999999:
+            store.record_worker_launch(job_id, "original", worker_pid=os.getpid(), worker_created=psutil.Process().create_time())
+            return False
+        return True
+
+    monkeypatch.setattr(jobs_module, "_process_identity_alive", observe)
+    assert store.reserve_worker_launches(max_running=1)[0] == []
+    row = store.raw(job_id)
+    assert row["launch_token"] == "original"
+    assert row["worker_pid"] == os.getpid()
 
 
 def test_stale_launch_reservation_is_recovered_and_replaced(tmp_path: Path) -> None:

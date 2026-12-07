@@ -289,6 +289,84 @@ def test_dag_failure_stops_new_descendant_admission(tmp_path: Path, monkeypatch:
     assert status["steps"][2]["readiness"] == "blocked_dependencies"
 
 
+@pytest.mark.parametrize("failure", ["admission", "binding"])
+def test_dag_combined_admission_rolls_back_every_side_on_storage_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    from core.resource_claims import path_claim
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    current, lease = _running_workflow(store, _single_dag("atomic"), "owner")
+    operation = store.list_operations(current["workflow_id"])["items"][0]
+    connect = store._connect
+
+    def denied_connect(*, setup_wal: bool = False) -> sqlite3.Connection:
+        db = connect(setup_wal=setup_wal)
+
+        def authorizer(action: int, table: str | None, column: str | None,
+                       database: str | None, trigger: str | None) -> int:
+            if failure == "admission" and action == sqlite3.SQLITE_INSERT and table == "workflow_execution_admissions":
+                return sqlite3.SQLITE_DENY
+            if (failure == "binding" and action == sqlite3.SQLITE_UPDATE
+                    and table == "workflow_resource_requests" and column == "attempt_token"):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(authorizer)
+        return db
+
+    monkeypatch.setattr(store, "_connect", denied_connect)
+    with pytest.raises(sqlite3.DatabaseError):
+        store.claim_ready_operation_with_resources(
+            operation["operation_id"], lease_token=lease, owner_id="owner", execution_id="exec",
+            global_limit=1, request_id="atomic", resource_owner_token="resource-owner-atomic",
+            claims=(path_claim(tmp_path / "target", "write"),),
+        )
+    with sqlite3.connect(store.path) as db:
+        for table in ("workflow_resource_requests", "workflow_resource_claims", "workflow_execution_admissions"):
+            assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        assert db.execute("SELECT attempt_token,attempt_generation FROM workflow_operations").fetchone() == (None, 0)
+
+
+def test_combined_admission_does_not_hold_resource_when_capacity_is_full(tmp_path: Path) -> None:
+    from core.resource_claims import path_claim
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    first, first_lease = _running_workflow(store, _single_dag("first"), "owner-1")
+    second, second_lease = _running_workflow(store, _single_dag("second"), "owner-2")
+    first_op = store.list_operations(first["workflow_id"])["items"][0]
+    second_op = store.list_operations(second["workflow_id"])["items"][0]
+    a, b = path_claim(tmp_path / "a", "write"), path_claim(tmp_path / "b", "write")
+
+    def admit(operation: dict[str, Any], lease: str, suffix: str, claim: Any) -> dict[str, Any] | None:
+        return store.claim_ready_operation_with_resources(
+            operation["operation_id"], lease_token=lease, owner_id="owner-"+suffix, execution_id="exec-"+suffix,
+            global_limit=1, request_id="resource-"+suffix, resource_owner_token="resource-owner-"+suffix,
+            claims=(claim,),
+        )
+
+    reserved = admit(first_op, first_lease, "1", a)
+    assert reserved is not None
+    resource = store.resource_request("resource-1")
+    assert resource["state"] == "active" and resource["attempt_token"] == reserved["attempt_token"]
+    assert admit(second_op, second_lease, "2", b) is None
+    assert store.health_summary()["active_resource_request_count"] == 1
+    assert store.health_summary()["pending_resource_request_count"] == 0
+    assert store.reserve_resource_claims(
+        request_id="independent", owner_token="owner", claims=(b,), category="test",
+    )["admitted"] is True
+    assert store.release_resource_request("independent", owner_token="owner")
+    store.complete_operation_attempt(
+        first_op["operation_id"], expected_version=int(reserved["version"]),
+        attempt_token=str(reserved["attempt_token"]), lease_token=first_lease,
+        final_state=OperationState.CANCELLED, error="fixture cleanup",
+    )
+    assert store.release_resource_request("resource-1", owner_token="resource-owner-1")
+    second_reserved = admit(second_op, second_lease, "2", b)
+    assert second_reserved is not None
+    assert store.resource_request("resource-2")["attempt_token"] == second_reserved["attempt_token"]
+
+
 def test_global_admission_limit_is_atomic_across_workflows(tmp_path: Path) -> None:
     store = WorkflowStore(tmp_path / "workflows.sqlite3")
     first, first_lease = _running_workflow(store, _single_dag("first"), "owner-1")
@@ -330,6 +408,66 @@ def test_global_admission_limit_is_atomic_across_workflows(tmp_path: Path) -> No
         global_limit=1,
     )
     assert claimed_second is not None
+
+
+@pytest.mark.parametrize("phase", ["reserve", "prepare", "dispatch"])
+def test_lease_deadline_is_sampled_after_acquiring_sqlite_writer_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str,
+) -> None:
+    from core import workflow_store
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    current, lease_token = _running_workflow(store, _single_dag("lease"), "owner")
+    operation = store.list_operations(current["workflow_id"])["items"][0]
+    reserved = None
+    prepared = None
+    if phase != "reserve":
+        reserved = store.claim_ready_operation(
+            operation["operation_id"], lease_token=lease_token, owner_id="owner", execution_id="exec", global_limit=1,
+        )
+        assert reserved is not None
+    if phase == "dispatch":
+        assert reserved is not None
+        prepared = store.prepare_operation_attempt(
+            operation["operation_id"], expected_version=int(reserved["version"]), attempt_token=str(reserved["attempt_token"]),
+            lease_token=lease_token, intent_evidence=None, postcondition=None,
+        )
+
+    now = ["2000-01-01T00:00:00.000+00:00"]
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE workflow_leases SET expires_at='2000-01-01T00:00:01.000+00:00'")
+    monkeypatch.setattr(workflow_store, "_now", lambda: now[0])
+    original_connect = store._connect
+
+    def connection(*, setup_wal: bool = False) -> sqlite3.Connection:
+        db = original_connect(setup_wal=setup_wal)
+
+        def trace(sql: str) -> None:
+            if sql == "BEGIN IMMEDIATE":
+                now[0] = "2000-01-01T00:00:02.000+00:00"
+
+        db.set_trace_callback(trace)
+        return db
+
+    monkeypatch.setattr(store, "_connect", connection)
+    with pytest.raises(ToolError) as raised:
+        if phase == "reserve":
+            store.claim_ready_operation(operation["operation_id"], lease_token=lease_token,
+                                        owner_id="owner", execution_id="exec", global_limit=1)
+        elif phase == "prepare":
+            assert reserved is not None
+            store.prepare_operation_attempt(
+                operation["operation_id"], expected_version=int(reserved["version"]), attempt_token=str(reserved["attempt_token"]),
+                lease_token=lease_token, intent_evidence=None, postcondition=None,
+            )
+        else:
+            assert prepared is not None
+            store.mark_operation_may_dispatch(
+                operation["operation_id"], expected_version=int(prepared["version"]),
+                attempt_token=str(prepared["attempt_token"]), lease_token=lease_token,
+            )
+    assert raised.value.code == "workflow_lease_expired"
+    assert store.get_operation(operation["operation_id"])["dispatch_phase"] != "may_dispatch"
 
 
 def test_late_attempt_result_cannot_overwrite_settled_operation(tmp_path: Path) -> None:

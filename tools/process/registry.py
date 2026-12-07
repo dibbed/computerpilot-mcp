@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timezone
+from functools import partial
 from typing import Annotated, Any, Literal
 
+import anyio
 import psutil
 from mcp.server import MCPServer
 from pydantic import Field
@@ -14,8 +16,10 @@ from core.artifacts import default_delivery
 from core.audit import audit_action
 from core.config import PROJECT_ROOT, resolve_path
 from core.executor import background_output, start_background, terminate_process_tree
+from core.operation_control import command_worker_limiter
 from core.response import page
 from core.tooling import DESTRUCTIVE, MUTATING, READ_ONLY, compact_errors
+from tools.jobs.registry import CommandAccess, JobResourceSpec, command_claims
 
 
 def _process_row(process: psutil.Process) -> dict[str, Any] | None:
@@ -111,13 +115,18 @@ def register(mcp: MCPServer) -> None:
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     @compact_errors("run_background")
-    def run_background(
+    async def run_background(
         executable: Annotated[str, Field(min_length=1, max_length=32_767)],
         args: Annotated[list[str] | None, Field(max_length=200)] = None,
         cwd: Annotated[str | None, Field(max_length=32_767)] = None,
         env: Annotated[dict[str, str] | None, Field(max_length=100)] = None,
         capture_limit: Annotated[int | None, Field(ge=0)] = None,
         output_mode: Literal["head", "tail", "both"] = "tail",
+        access: Annotated[CommandAccess, Field(
+            description="Auto claims cwd; declared claims explicit paths; exclusive/read fence the host. Cooperative, not isolation.",
+        )] = "auto",
+        resources: Annotated[list[JobResourceSpec] | None, Field(max_length=32)] = None,
+        admission_timeout_sec: Annotated[float, Field(gt=0, le=300)] = 10,
     ) -> dict[str, Any]:
         """Start a background process with optional output limits and disk-backed capture."""
 
@@ -130,13 +139,12 @@ def register(mcp: MCPServer) -> None:
             target=working,
             details={"executable": executable, "argument_count": len(process_args), "command_sha256": command_hash},
         )
-        result = start_background(
-            command,
-            cwd=working,
-            capture_limit=capture_limit,
-            output_mode=output_mode,
-            env=env,
-        )
+        claims, effective = command_claims(working, access, resources)
+        result = await anyio.to_thread.run_sync(partial(
+            start_background, command, cwd=working, capture_limit=capture_limit, output_mode=output_mode,
+            env=env, claims=claims, admission_timeout_sec=admission_timeout_sec,
+        ), limiter=command_worker_limiter())
+        result["effective_access"] = effective
         audit_action("run_background", target=working, outcome="started", details={"pid": result["pid"]})
         return result
 

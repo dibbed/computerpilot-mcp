@@ -57,6 +57,36 @@ def test_cleanup_denial_fences_parent_even_if_quarantine_storage_fails(
     assert counts["analyzer:active" if storage_failure else "analyzer:quarantined"] == 1
 
 
+def test_capacity_admitted_after_deadline_is_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    from typing import Any
+
+    from core import runtime_capacity
+    from core.workflow_store import WorkflowStore
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    now = [0.0]
+    monkeypatch.setattr(runtime_capacity, "time", SimpleNamespace(
+        monotonic=lambda: now[0], sleep=time.sleep,
+    ))
+    original = store.reserve_capacity
+
+    def delayed(**kwargs: Any) -> Any:
+        result = original(**kwargs)
+        assert result["admitted"] is True
+        now[0] = 2.0
+        return result
+
+    monkeypatch.setattr(store, "reserve_capacity", delayed)
+    permit = runtime_capacity.acquire_runtime_capacity(
+        store.path, category="analyzer", limit=1, deadline=1, store=store,
+    )
+    assert permit is None
+    assert store.health_summary()["active_analyzer_capacity_weight"] == 0
+
+
 def test_parent_cannot_release_while_analyzer_permit_is_still_active(tmp_path: Path) -> None:
     from core.errors import ToolError
     from core.resource_claims import managed_resource_claims, path_claim
@@ -149,6 +179,44 @@ print(json.dumps({'pid':os.getpid(),'created':psutil.Process().create_time()}))
         request_id, owner_token=owner, resolution="released", evidence="owned child exited; fixture only changed admission metadata",
     )
     assert store.health_summary()["quarantined_resource_request_count"] == 0
+
+
+@pytest.mark.parametrize("kind", ["terminal", "background"])
+def test_owned_process_reclaims_dead_active_child_permit(
+    tmp_path: Path, kind: str,
+) -> None:
+    from core.executor import background_output, close_background_captures, run_bounded, start_background
+    from core.resource_claims import managed_resource_claims, path_claim
+    from core.workflow_store import WorkflowStore
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    repo = Path(__file__).resolve().parents[1]
+    command = [sys.executable, "-c", """
+import os,time
+from pathlib import Path
+from core.runtime_capacity import acquire_runtime_capacity
+permit=acquire_runtime_capacity(Path('unused.sqlite3'),category='analyzer',limit=1,deadline=time.monotonic()+5)
+assert permit is not None
+os._exit(0)
+"""]
+    claims = (path_claim(tmp_path / "target", "write"),)
+    if kind == "terminal":
+        with managed_resource_claims(claims, category="parent", store=store):
+            assert run_bounded(command, cwd=repo, timeout_sec=15)["ok"]
+            assert store.health_summary()["active_analyzer_capacity_weight"] == 0
+    else:
+        result = start_background(command, cwd=repo, output_mode="tail", claims=claims, resource_db=store.path)
+        try:
+            deadline = time.monotonic() + 15
+            while store.health_summary()["active_resource_request_count"] and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert background_output(result["pid"])["exit_code"] == 0
+        finally:
+            close_background_captures()
+    health = store.health_summary()
+    assert health["active_analyzer_capacity_weight"] == 0
+    assert health["active_resource_request_count"] == 0
+    assert health["quarantined_resource_request_count"] == 0
 
 
 def test_analyzer_capacity_uses_parent_resource_authority(tmp_path: Path) -> None:

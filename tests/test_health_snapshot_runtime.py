@@ -9,6 +9,39 @@ from typing import Any, ClassVar
 from core.health_snapshot import _lsp_snapshot, collect_server_health
 
 
+def test_cached_store_schema_change_is_reported_as_unhealthy(tmp_path: Any) -> None:
+    import sqlite3
+
+    from core.workflow_store import SCHEMA_VERSION, WorkflowStore
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    with sqlite3.connect(store.path) as db:
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
+
+    class Server:
+        async def list_tools(self) -> list[Any]:
+            return []
+
+    class Browser:
+        async def stats(self) -> dict[str, int]:
+            return {}
+
+    class Recovery:
+        def summary(self, **kwargs: Any) -> dict[str, int]:
+            return {"uncertain_count": 0, "pending_count": 0}
+
+    result = asyncio.run(collect_server_health(
+        Server(), browser_manager=Browser(), resource_collector=lambda _: {"budgets": {}},
+        recovery=Recovery(), workflow_store_factory=lambda _: store,
+    ))
+    assert result["health_status"] == "unhealthy"
+    assert "workflow_schema_incompatible" in result["degraded_reasons"]
+    assert result["workflow_health"]["workflow_schema_version"] == SCHEMA_VERSION + 1
+    assert result["workflow_health"]["workflow_schema_compatible"] is False
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION + 1
+
+
 def test_lsp_reuse_health_publishes_only_bounded_numeric_counters() -> None:
     class Manager:
         def snapshot(self) -> dict[str, Any]:

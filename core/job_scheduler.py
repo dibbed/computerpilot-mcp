@@ -6,11 +6,13 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import psutil
 
 from core.config import PROJECT_ROOT, SETTINGS
+from core.job_policy import HostPressureSample
 from core.jobs import JobStore
 from core.timings import invocation_trace, timing_span
 
@@ -40,6 +42,25 @@ def _start_worker_reaper(process: subprocess.Popen[bytes]) -> None:
 
 def _scheduler_key(path: Path) -> str:
     return os.path.normcase(str(path.resolve()))
+
+
+_PRESSURE_LOCK = threading.Lock()
+_LAST_PRESSURE: HostPressureSample | None = None
+
+
+def _sample_host_pressure() -> HostPressureSample:
+    global _LAST_PRESSURE
+    with _PRESSURE_LOCK:
+        now = time.monotonic()
+        if _LAST_PRESSURE is None or now - _LAST_PRESSURE.observed_monotonic >= 1.0:
+            try:
+                cpu = psutil.cpu_percent(interval=.1)
+                memory = psutil.virtual_memory()
+                _LAST_PRESSURE = HostPressureSample(time.monotonic(), cpu, memory.available, memory.total)
+            except (OSError, psutil.Error):
+                _LAST_PRESSURE = HostPressureSample(time.monotonic(), float("nan"), 0, 0)
+        return _LAST_PRESSURE
+
 
 
 class JobScheduler:
@@ -121,7 +142,8 @@ class JobScheduler:
 
     def launch_once(self) -> int:
         """Synchronously fill currently available worker slots and return queued count."""
-        reservations, queued = self.store.reserve_worker_launches(max_running=SETTINGS.max_running_jobs)
+        pressure = _sample_host_pressure() if SETTINGS.adaptive_job_capacity else None
+        reservations, queued = self.store.reserve_worker_launches(max_running=SETTINGS.max_running_jobs, pressure=pressure)
         for job_id, launch_token in reservations:
             self._launch_worker(job_id, launch_token)
         return queued

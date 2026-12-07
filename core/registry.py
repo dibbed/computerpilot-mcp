@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 from hashlib import sha256
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, cast
 from uuid import uuid4
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 from core.config import SETTINGS
 from core.errors import ToolError
@@ -27,7 +27,7 @@ from core.response_models import HealthResult, RouteRecommendation, validate_too
 from core.timings import ToolRequestTimingMiddleware, install_sdk_timing_hooks
 from core.tool_catalog import ToolExecutionMetadata, external_tool_execution_metadata, tool_execution_metadata
 from core.tool_profiles import ALL_DOMAINS, PREFERRED_USE, PROFILE_DOMAINS, resolve_profile
-from core.tooling import READ_ONLY, compact_errors
+from core.tooling import MUTATING, READ_ONLY, compact_errors
 from core.workflow_store import workflow_store
 from tools.browser import register as register_browser
 from tools.browser.manager import MANAGER as BROWSER_MANAGER
@@ -74,6 +74,8 @@ def create_server() -> MCPServer:
     ArgModelBase.model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
     ArgModelBase.model_rebuild(force=True)
     profile = resolve_profile(SETTINGS.tool_profile)
+    if profile.name in {"observer", "sandbox"} and SETTINGS.extensions_enabled:
+        raise ToolError(f"{profile.name}_extensions_forbidden", "Restricted mode cannot activate external extensions.")
     if SETTINGS.native_read_batch_enabled and profile.name not in {"full", "read_batch"}:
         raise ToolError("batch_profile_unsupported", "Native read batching requires the full or read_batch profile.")
     batch_enabled = profile.name == "read_batch" or SETTINGS.native_read_batch_enabled
@@ -119,6 +121,17 @@ def create_server() -> MCPServer:
                 register_language(server, manager=manager)
             else:
                 registrar(server)
+
+    if profile.name == "sandbox":
+        from core.sandbox import launch_windows_sandbox, sandbox_status
+
+        server.add_tool(sandbox_status, annotations=READ_ONLY, structured_output=True)
+
+        @server.tool(annotations=MUTATING, structured_output=True)
+        @compact_errors("sandbox_launch")
+        def sandbox_launch(script: Annotated[str, Field(min_length=1, max_length=6000)]) -> dict[str, Any]:
+            """Launch an offline Windows Sandbox guest script; acceptance is not execution success."""
+            return launch_windows_sandbox(script, state_dir=SETTINGS.state_dir)
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     @compact_errors("discover_tool_domains")

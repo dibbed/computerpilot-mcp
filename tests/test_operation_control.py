@@ -205,6 +205,78 @@ def test_run_cancellable_operation_signals_worker_and_settles_state() -> None:
     assert OPERATIONS.request_cancel("registry-worker-0001")["state"] == "cancelled"
 
 
+def test_command_worker_does_not_consume_default_control_thread_capacity() -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    operation_id = f"op-pool-{uuid.uuid4().hex}"
+
+    def action(cancel: threading.Event) -> dict[str, Any]:
+        entered.set()
+        if not release.wait(5):
+            raise AssertionError("fixture command was not released")
+        return {"ok": True}
+
+    async def scenario() -> None:
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        original = limiter.total_tokens
+        limiter.total_tokens = 1
+        task = asyncio.create_task(run_cancellable_operation(operation_id, "run_process", action))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            with anyio.fail_after(1):
+                assert await anyio.to_thread.run_sync(lambda: "control-ready") == "control-ready"
+            assert not task.done()
+        finally:
+            release.set()
+            await task
+            limiter.total_tokens = original
+
+    asyncio.run(scenario())
+
+
+def test_public_control_tools_respond_when_default_worker_pool_is_full(tmp_path: Path) -> None:
+    from mcp.server import MCPServer
+
+    from core.jobs import JobStore
+    from tools.jobs.registry import register as register_jobs
+    from tools.terminal.registry import register as register_terminal
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    server = MCPServer("control-isolation")
+    register_jobs(server, store_getter=lambda: store)
+    register_terminal(server)
+    handle = OPERATIONS.reserve("control-pool-fixture", "run_process")
+    entered, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        entered.set()
+        release.wait(10)
+
+    async def scenario() -> None:
+        async with Client(server) as client:
+            limiter = anyio.to_thread.current_default_thread_limiter()
+            previous = limiter.total_tokens
+            limiter.total_tokens = 1
+            occupied = asyncio.create_task(anyio.to_thread.run_sync(hold))
+            try:
+                assert await asyncio.to_thread(entered.wait, 3)
+                with anyio.fail_after(2):
+                    status = await client.call_tool("job_status", {"job_id": "f"*32})
+                    assert status.structured_content and status.structured_content["error"] == "job_not_found"
+                    cancellation = await client.call_tool("cancel_operation", {"operation_id": handle.operation_id})
+                    assert cancellation.structured_content and cancellation.structured_content["cancel_requested"]
+                assert handle.cancel_event.is_set() and not occupied.done()
+            finally:
+                release.set()
+                await occupied
+                limiter.total_tokens = previous
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        OPERATIONS.finish(handle, "cancelled")
+
+
 def test_lost_request_keeps_command_cancelling_until_worker_settles() -> None:
     operation_id = f"op-lost-{uuid.uuid4().hex}"
     entered = threading.Event()

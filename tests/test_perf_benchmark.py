@@ -65,6 +65,32 @@ def _symlink_or_skip(link: Path, target: Path, *, target_is_directory: bool = Fa
         pytest.skip("Symlink creation is unavailable in this test environment")
 
 
+def test_job_benchmark_uses_real_independent_claims(tmp_path: Path) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    result = perf_benchmark._job_batch_once(store, 3, 1)
+    assert result["execution_mode"] == "declared_independent"
+    assert result["states"] == ["succeeded"] * 3
+    assert 0 < result["jobs_per_second"]
+    assert result["peak_active_jobs"] <= result["max_running_jobs"]
+    assert result["end_to_end_samples"] == 3 and result["p95_end_to_end_ms"] > 0
+    assert 0 <= result["queue_to_spawn_samples"] <= 3
+    assert result["sampled_host_available_min_mb"] > 0
+    assert len(list(tmp_path.glob("benchmark-1-3-*.txt"))) == 3
+    assert all(path.read_text() == "ok" for path in tmp_path.glob("benchmark-1-3-*.txt"))
+
+
+def test_job_latency_metrics_do_not_invent_missing_dispatch_samples() -> None:
+    result = perf_benchmark._job_latency_metrics([
+        {"created": 10, "updated": 11, "pid_created": 10.1},
+        {"created": 20, "updated": 22, "pid_created": None},
+        {"created": 30, "updated": 29, "pid_created": 29},
+    ])
+    assert result == {
+        "p95_end_to_end_ms": 2000, "end_to_end_samples": 2,
+        "p95_queue_to_spawn_ms": 100, "queue_to_spawn_samples": 1,
+    }
+
+
 def test_benchmark_profiles_cover_planned_scale_points() -> None:
     full = PROFILE_LIMITS["full"]
     assert full["output_sizes"] == [1_024, 1_048_576, 100 * 1_048_576]

@@ -599,35 +599,18 @@ class WorkflowExecutor:
                                 )
                                 stop_admission_reason = "workflow resource footprint preflight failed"
                                 break
-                            resource_admission = self.store.reserve_resource_claims(
-                                request_id=resource_request_id,
-                                owner_token=resource_owner_token,
-                                claims=footprint,
-                                category="workflow_step",
-                                workflow_id=workflow_id,
-                                operation_id=str(operation["operation_id"]),
-                            )
-                            if resource_admission["admitted"] is not True:
-                                continue
-                            reserved = self.store.claim_ready_operation(
+                            reserved = self.store.claim_ready_operation_with_resources(
                                 str(operation["operation_id"]),
                                 lease_token=lease.lease_token,
                                 owner_id=owner_id,
                                 execution_id=execution_id,
                                 global_limit=SETTINGS.max_running_workflow_steps,
+                                request_id=resource_request_id,
+                                resource_owner_token=resource_owner_token,
+                                claims=footprint,
                             )
                             if reserved is None:
-                                self.store.release_resource_request(
-                                    resource_request_id,
-                                    owner_token=resource_owner_token,
-                                )
-                                resource_waits.pop(index, None)
                                 continue
-                            self.store.bind_resource_request_attempt(
-                                resource_request_id,
-                                owner_token=resource_owner_token,
-                                attempt_token=str(reserved["attempt_token"]),
-                            )
                             future = pool.submit(copy_context().run, bind_operation_recovery(partial(
                                 self._run_dag_attempt,
                                 workflow_id,

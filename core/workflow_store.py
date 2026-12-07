@@ -30,7 +30,7 @@ from core.workflow_models import (
     workflow_topological_order,
 )
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 GRAPH_CONTRACT_VERSION = 1
 _RESOURCE_CAPABILITY_SQL = """
 SELECT r.* FROM workflow_resource_requests r
@@ -79,13 +79,14 @@ _STEP_OPERATION_STATES = {
     "cancelled": "cancelled",
 }
 _PUBLIC_RESOURCE_CATEGORIES = frozenset({
-    "native.command", "native.document", "native.filesystem", "native.filesystem.patch",
+    "native.background", "native.command", "native.document", "native.filesystem", "native.filesystem.patch",
     "native.git", "native.job", "native.read_batch", "native.safe_refactor",
     "native.testing.diagnostics", "native.testing.project", "native.testing.verify",
     "native.workspace_edit", "workflow.git", "workflow.verify_changes", "workflow_step",
 })
 _RESOURCE_WAIT_REASONS = {
     "resource_conflict", "older_conflicting_request", "resource_policy_incompatible", "resource_quarantined",
+    "job_capacity_exhausted",
 }
 _RESOURCE_QUARANTINE_REASONS = {
     "child_capacity_cleanup_unresolved", "legacy_resource_policy_unknown",
@@ -230,6 +231,7 @@ class WorkflowStore:
         self.last_native_recovery: dict[str, int] = {"released": 0, "quarantined": 0}
         self.runtime_native_recovery: dict[str, int] = {"released": 0, "quarantined": 0, "examined": 0}
         self._last_runtime_reconcile = 0.0
+        self._last_job_capacity_reconcile = 0.0
         path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
         self._reuse_connection = reuse_connection
@@ -360,6 +362,9 @@ class WorkflowStore:
                 if version < 12:
                     self._migrate_v12(connection)
                     version = 12
+                if version < 13:
+                    self._migrate_v13(connection)
+                    version = 13
             if version > SCHEMA_VERSION:
                 raise ToolError(
                     "workflow_schema_too_new",
@@ -704,6 +709,29 @@ class WorkflowStore:
             ALTER TABLE workflow_resource_requests ADD COLUMN dispatch_process_created REAL;
             ALTER TABLE workflow_resource_requests ADD COLUMN dispatch_recorded_at TEXT;
             PRAGMA user_version = 12;
+            COMMIT;
+            """
+        )
+
+    @staticmethod
+    def _migrate_v13(connection: sqlite3.Connection) -> None:
+        """Add a per-dispatch ledger without rewriting legacy evidence."""
+        connection.executescript(
+            """
+            BEGIN IMMEDIATE;
+            CREATE TABLE resource_dispatch_attempts (
+                request_id TEXT NOT NULL REFERENCES workflow_resource_requests(request_id) ON DELETE CASCADE,
+                dispatch_id TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','recorded','settled')),
+                pid INTEGER,
+                process_created REAL,
+                backend TEXT,
+                PRIMARY KEY(request_id,dispatch_id)
+            );
+            UPDATE workflow_resource_requests SET dispatch_recorded_at=updated_at
+            WHERE state='active' AND dispatch_recorded_at IS NULL
+              AND (dispatch_pid IS NULL OR dispatch_process_created IS NULL);
+            PRAGMA user_version=13;
             COMMIT;
             """
         )
@@ -1667,12 +1695,40 @@ class WorkflowStore:
         workflow_id: str | None = None,
         operation_id: str | None = None,
         attempt_token: str | None = None,
+        active_job_limit: int | None = None,
     ) -> dict[str, Any]:
         """Persist one fair, all-or-none resource request and activate it when conflict-free."""
+
+        with self._lock, closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            result = self._reserve_resource_claims(
+                connection, request_id=request_id, owner_token=owner_token, claims=claims,
+                category=category, workflow_id=workflow_id, operation_id=operation_id, attempt_token=attempt_token,
+                active_job_limit=active_job_limit,
+            )
+            connection.commit()
+        return result
+
+    def _reserve_resource_claims(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        request_id: str,
+        owner_token: str,
+        claims: Sequence[ResourceClaim],
+        category: str,
+        workflow_id: str | None = None,
+        operation_id: str | None = None,
+        attempt_token: str | None = None,
+        active_job_limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Arbitrate resources within the caller-owned write transaction."""
 
         request_id = request_id.strip()
         owner_token = owner_token.strip()
         category = category.strip()
+        if active_job_limit is not None and (category != "native.job" or not 1 <= active_job_limit <= 256):
+            raise ToolError("invalid_job_capacity", "Job capacity requires a native.job request and a limit of 1..256.")
         if not request_id or len(request_id) > 200:
             raise ToolError("invalid_resource_request", "Resource request id must contain 1..200 characters.")
         if not owner_token or len(owner_token) > 200:
@@ -1689,75 +1745,114 @@ class WorkflowStore:
         now = _now()
         policy_fingerprint = _runtime_policy_fingerprint()
 
-        with self._lock, closing(self._connect()) as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT * FROM workflow_resource_requests WHERE request_id = ?", (request_id,),
+        ).fetchone()
+        if row is None:
+            self._make_admission_room(connection, "workflow_resource_requests")
+            connection.execute(
+                """
+                INSERT INTO workflow_resource_requests(
+                    request_id, workflow_id, operation_id, attempt_token, owner_token,
+                    category, state, reason, created_at, updated_at, policy_fingerprint
+                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?)
+                """,
+                (
+                    request_id,
+                    workflow_id,
+                    operation_id,
+                    attempt_token,
+                    owner_token,
+                    category,
+                    now,
+                    now,
+                    policy_fingerprint,
+                ),
+            )
+            connection.executemany(
+                """
+                INSERT INTO workflow_resource_claims(
+                    request_id, resource_kind, resource_key, mode, scope
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                [(request_id, claim.kind, claim.key, claim.mode, claim.scope) for claim in canonical],
+            )
             row = connection.execute(
                 "SELECT * FROM workflow_resource_requests WHERE request_id = ?", (request_id,),
             ).fetchone()
-            if row is None:
-                self._make_admission_room(connection, "workflow_resource_requests")
-                connection.execute(
-                    """
-                    INSERT INTO workflow_resource_requests(
-                        request_id, workflow_id, operation_id, attempt_token, owner_token,
-                        category, state, reason, created_at, updated_at, policy_fingerprint
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?)
-                    """,
-                    (
-                        request_id,
-                        workflow_id,
-                        operation_id,
-                        attempt_token,
-                        owner_token,
-                        category,
-                        now,
-                        now,
-                        policy_fingerprint,
-                    ),
-                )
-                connection.executemany(
-                    """
-                    INSERT INTO workflow_resource_claims(
-                        request_id, resource_kind, resource_key, mode, scope
-                    ) VALUES (?, ?, ?, ?, ?)
-                    """,
-                    [(request_id, claim.kind, claim.key, claim.mode, claim.scope) for claim in canonical],
-                )
-                row = connection.execute(
-                    "SELECT * FROM workflow_resource_requests WHERE request_id = ?", (request_id,),
-                ).fetchone()
-            if row is None:  # pragma: no cover - guarded by insert/read above
-                raise ToolError("resource_request_missing", "Resource request could not be persisted.")
-            if str(row["owner_token"]) != owner_token or str(row["category"]) != category:
-                raise ToolError("resource_request_conflict", "Resource request id is already owned by another request.")
-            persisted_claims = self._resource_claims_for_request(connection, request_id)
-            if persisted_claims != canonical:
-                raise ToolError("resource_request_conflict", "Resource request id was reused with different claims.")
-            state = str(row["state"])
-            if row["policy_fingerprint"] != policy_fingerprint:
-                connection.commit()
-                return {"admitted": False, "request_id": request_id, "state": state, "reason": "resource_policy_incompatible"}
-            if state == "active":
-                connection.commit()
-                return {"admitted": True, "request_id": request_id, "state": state, "reason": None}
-            if state == "quarantined":
-                connection.commit()
-                return {
-                    "admitted": False,
-                    "request_id": request_id,
-                    "state": state,
-                    "reason": "resource_quarantined",
-                }
-            if state == "released":
-                connection.commit()
-                return {
-                    "admitted": False,
-                    "request_id": request_id,
-                    "state": state,
-                    "reason": "resource_request_terminal",
-                }
+        if row is None:  # pragma: no cover - guarded by insert/read above
+            raise ToolError("resource_request_missing", "Resource request could not be persisted.")
+        if str(row["owner_token"]) != owner_token or str(row["category"]) != category:
+            raise ToolError("resource_request_conflict", "Resource request id is already owned by another request.")
+        persisted_claims = self._resource_claims_for_request(connection, request_id)
+        if persisted_claims != canonical:
+            raise ToolError("resource_request_conflict", "Resource request id was reused with different claims.")
+        state = str(row["state"])
+        if row["policy_fingerprint"] != policy_fingerprint:
+            return {"admitted": False, "request_id": request_id, "state": state, "reason": "resource_policy_incompatible"}
+        if state == "active":
+            return {"admitted": True, "request_id": request_id, "state": state, "reason": None}
+        if state == "quarantined":
+            return {
+                "admitted": False,
+                "request_id": request_id,
+                "state": state,
+                "reason": "resource_quarantined",
+            }
+        if state == "released":
+            return {
+                "admitted": False,
+                "request_id": request_id,
+                "state": state,
+                "reason": "resource_request_terminal",
+            }
 
-            current_ticket = int(row["ticket"])
+        current_ticket = int(row["ticket"])
+        other_rows = connection.execute(
+            """
+            SELECT request_id, ticket, state, policy_fingerprint, category, created_at
+            FROM workflow_resource_requests
+            WHERE request_id <> ? AND state IN ('pending', 'active', 'quarantined')
+            ORDER BY ticket
+            """,
+            (request_id,),
+        ).fetchall()
+        conflict_reason: str | None = None
+        blocker: sqlite3.Row | None = None
+        reconciled = False
+        for _ in range(2):
+            conflict_reason = None
+            blocker = None
+            for other in other_rows:
+                other_state = str(other["state"])
+                if other_state == "pending" and int(other["ticket"]) > current_ticket:
+                    continue
+                if other_state in {"active", "pending"} and other["policy_fingerprint"] != policy_fingerprint:
+                    conflict_reason = "resource_policy_incompatible"
+                    blocker = other
+                    break
+                other_claims = self._resource_claims_for_request(connection, str(other["request_id"]))
+                if not claim_sets_conflict(canonical, other_claims):
+                    continue
+                blocker = other
+                if other_state == "quarantined":
+                    conflict_reason = "resource_quarantined"
+                    break
+                if other_state == "active":
+                    conflict_reason = "resource_conflict"
+                    break
+                conflict_reason = "older_conflicting_request"
+                break
+            if conflict_reason is None or reconciled:
+                break
+            reconciled = True
+            if time.monotonic() - self._last_runtime_reconcile < 1.0:
+                break
+            self._last_runtime_reconcile = time.monotonic()
+            if not self._reconcile_conflicting_native_claims(
+                connection, canonical, now, request_id=request_id,
+            ):
+                break
             other_rows = connection.execute(
                 """
                 SELECT request_id, ticket, state, policy_fingerprint, category, created_at
@@ -1767,75 +1862,52 @@ class WorkflowStore:
                 """,
                 (request_id,),
             ).fetchall()
-            conflict_reason: str | None = None
-            blocker: sqlite3.Row | None = None
-            reconciled = False
-            for _ in range(2):
-                conflict_reason = None
-                blocker = None
-                for other in other_rows:
-                    other_state = str(other["state"])
-                    if other_state == "pending" and int(other["ticket"]) > current_ticket:
-                        continue
-                    if other_state in {"active", "pending"} and other["policy_fingerprint"] != policy_fingerprint:
-                        conflict_reason = "resource_policy_incompatible"
-                        blocker = other
-                        break
-                    other_claims = self._resource_claims_for_request(connection, str(other["request_id"]))
-                    if not claim_sets_conflict(canonical, other_claims):
-                        continue
-                    blocker = other
-                    if other_state == "quarantined":
-                        conflict_reason = "resource_quarantined"
-                        break
-                    if other_state == "active":
-                        conflict_reason = "resource_conflict"
-                        break
-                    conflict_reason = "older_conflicting_request"
-                    break
-                if conflict_reason is None or reconciled:
-                    break
-                reconciled = True
-                if time.monotonic() - self._last_runtime_reconcile < 1.0:
-                    break
-                self._last_runtime_reconcile = time.monotonic()
-                if not self._reconcile_conflicting_native_claims(
-                    connection, canonical, now, request_id=request_id,
-                ):
-                    break
-                other_rows = connection.execute(
-                    """
-                    SELECT request_id, ticket, state, policy_fingerprint, category, created_at
-                    FROM workflow_resource_requests
-                    WHERE request_id <> ? AND state IN ('pending', 'active', 'quarantined')
-                    ORDER BY ticket
-                    """,
-                    (request_id,),
-                ).fetchall()
 
-            if conflict_reason is not None:
-                connection.execute(
-                    "UPDATE workflow_resource_requests SET reason = ?, updated_at = ? WHERE request_id = ?",
-                    (conflict_reason, now, request_id),
-                )
-                connection.commit()
-                return {
-                    "admitted": False,
-                    "request_id": request_id,
-                    "state": "pending",
-                    "reason": conflict_reason,
-                    "blocker": _resource_observation(blocker, now) if blocker is not None else None,
-                }
-
+        if conflict_reason is not None:
             connection.execute(
-                """
-                UPDATE workflow_resource_requests
-                SET state = 'active', reason = NULL, updated_at = ?
-                WHERE request_id = ? AND state = 'pending'
-                """,
-                (now, request_id),
+                "UPDATE workflow_resource_requests SET reason = ?, updated_at = ? WHERE request_id = ?",
+                (conflict_reason, now, request_id),
             )
-            connection.commit()
+            return {
+                "admitted": False,
+                "request_id": request_id,
+                "state": "pending",
+                "reason": conflict_reason,
+                "blocker": _resource_observation(blocker, now) if blocker is not None else None,
+            }
+
+        # For fresh durable jobs the active resource request is itself an
+        # execution-capacity permit. No cross-database commit is needed here.
+        if active_job_limit is not None:
+            occupied = int(connection.execute(
+                "SELECT COUNT(*) FROM workflow_resource_requests "
+                "WHERE category='native.job' AND state IN ('active','quarantined')",
+            ).fetchone()[0])
+            if occupied >= active_job_limit and time.monotonic() - self._last_job_capacity_reconcile >= 1.0:
+                self._last_job_capacity_reconcile = time.monotonic()
+                self._reconcile_conflicting_native_claims(
+                    connection, None, now, request_id=request_id, category="native.job",
+                    max_conflicts=256, scan_limit=256,
+                )
+                occupied = int(connection.execute(
+                    "SELECT COUNT(*) FROM workflow_resource_requests "
+                    "WHERE category='native.job' AND state IN ('active','quarantined')",
+                ).fetchone()[0])
+            if occupied >= active_job_limit:
+                connection.execute(
+                    "UPDATE workflow_resource_requests SET reason='job_capacity_exhausted',updated_at=? WHERE request_id=?",
+                    (now, request_id),
+                )
+                return {"admitted": False, "request_id": request_id, "state": "pending", "reason": "job_capacity_exhausted"}
+
+        connection.execute(
+            """
+            UPDATE workflow_resource_requests
+            SET state = 'active', reason = NULL, updated_at = ?
+            WHERE request_id = ? AND state = 'pending'
+            """,
+            (now, request_id),
+        )
         return {"admitted": True, "request_id": request_id, "state": "active", "reason": None}
 
     def resource_request(self, request_id: str, *, expected_owner_token: str | None = None) -> dict[str, Any]:
@@ -1861,6 +1933,116 @@ class WorkflowStore:
                 raise ToolError("resource_request_not_found", "Resource request was not found.")
             claims = self._resource_claims_for_request(connection, request_id)
         return {**dict(row), "claims": [claim.public() for claim in claims]}
+
+    def begin_resource_dispatch(self, request_id: str, *, owner_token: str, dispatch_id: str) -> bool:
+        """Persist the no-effect boundary under a current resource authority."""
+        with self._lock, closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                _RESOURCE_CAPABILITY_SQL,
+                (request_id, owner_token, _runtime_policy_fingerprint(), _now()),
+            ).fetchone() is None:
+                db.commit()
+                return False
+            changed = db.execute(
+                "INSERT INTO resource_dispatch_attempts(request_id,dispatch_id,state) "
+                "SELECT request_id,?,'pending' FROM workflow_resource_requests "
+                "WHERE request_id=? AND owner_token=? AND state='active' "
+                "ON CONFLICT(request_id,dispatch_id) DO NOTHING",
+                (dispatch_id, request_id, owner_token),
+            ).rowcount
+            db.commit()
+        return changed == 1
+
+    def record_dispatch_root(
+        self, request_id: str, *, owner_token: str, dispatch_id: str,
+        process_pid: int, process_created: float, backend: str,
+    ) -> bool:
+        if process_pid <= 0 or not 0 < process_created < float("inf"):
+            return False
+        with self._lock, closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                "UPDATE resource_dispatch_attempts SET state='recorded',pid=?,process_created=?,backend=? "
+                "WHERE request_id=? AND dispatch_id=? AND state='pending' AND EXISTS ("
+                "SELECT 1 FROM workflow_resource_requests WHERE request_id=? AND owner_token=? AND "
+                "(state='active' OR (state='quarantined' AND reason='child_capacity_cleanup_unresolved')))",
+                (process_pid, process_created, backend, request_id, dispatch_id, request_id, owner_token),
+            ).rowcount
+            db.commit()
+        return changed == 1
+
+    def settle_resource_dispatch(self, request_id: str, *, owner_token: str, dispatch_id: str) -> bool:
+        """Call only after verified owned cleanup or a proven no-spawn failure."""
+        with self._lock, closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                "UPDATE resource_dispatch_attempts SET state='settled' WHERE request_id=? AND dispatch_id=? "
+                "AND EXISTS (SELECT 1 FROM workflow_resource_requests "
+                "WHERE request_id=? AND owner_token=? AND (state='active' OR "
+                "(state='quarantined' AND reason='child_capacity_cleanup_unresolved')))",
+                (request_id, dispatch_id, request_id, owner_token),
+            ).rowcount
+            db.commit()
+        return changed == 1
+
+    def settle_owned_descendant_dispatches(
+        self, request_id: str, *, owner_token: str, identities: Sequence[tuple[int, float]],
+    ) -> int:
+        """After owned tree cleanup, settle only recorded, identity-verified dead descendants.
+
+        A pending spawn, an unmatched sibling or an inaccessible process is
+        never narrowed to settled evidence. This does not lift quarantine.
+        """
+        if not identities:
+            return 0
+        known = dict(identities)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT d.dispatch_id,d.pid,d.process_created,d.backend FROM resource_dispatch_attempts d "
+                "JOIN workflow_resource_requests r ON r.request_id=d.request_id "
+                "WHERE d.request_id=? AND r.owner_token=? AND d.state='recorded'",
+                (request_id, owner_token),
+            ).fetchall()
+        settled = 0
+        for row in rows:
+            pid, created = row["pid"], row["process_created"]
+            if pid is None or created is None or row["backend"] not in {"windows_job", "posix_process_group"}:
+                continue
+            if pid not in known or abs(float(created) - known[pid]) >= .01:
+                continue
+            if not self._process_identity_alive(int(pid), float(created)):
+                settled += self.settle_resource_dispatch(
+                    request_id, owner_token=owner_token, dispatch_id=str(row["dispatch_id"]),
+                )
+        return settled
+
+    def _dispatch_recovery_evidence(
+        self, db: sqlite3.Connection, request_id: str, pid: int | None,
+        created: float | None, recorded_at: str | None,
+    ) -> Literal["unknown", "alive", "exited"]:
+        rows = db.execute(
+            "SELECT state,pid,process_created,backend FROM resource_dispatch_attempts WHERE request_id=?",
+            (request_id,),
+        ).fetchall()
+        # Never narrow ambiguous pre-v13 evidence. A ledger is authoritative
+        # only for spawns that crossed its own persistent boundary.
+        if recorded_at is not None and (pid is None or created is None):
+            return "unknown"
+        if not rows and (pid is None or created is None):
+            return "unknown"
+        alive = pid is not None and created is not None and self._process_identity_alive(pid, created)
+        for row in rows:
+            if row["state"] == "settled":
+                continue
+            if (
+                row["state"] != "recorded" or row["pid"] is None or row["process_created"] is None
+                or row["backend"] not in {"windows_job", "posix_process_group"}
+            ):
+                return "unknown"
+            if self._process_identity_alive(int(row["pid"]), float(row["process_created"])):
+                alive = True
+        return "alive" if alive else "exited"
 
     def record_resource_dispatch(
         self, request_id: str, *, owner_token: str, process_pid: int, process_created: float,
@@ -1963,6 +2145,17 @@ class WorkflowStore:
                 connection.commit()
                 return False
             if connection.execute(
+                "SELECT 1 FROM resource_dispatch_attempts WHERE request_id=? AND state!='settled' LIMIT 1",
+                (request_id,),
+            ).fetchone() is not None:
+                connection.execute(
+                    "UPDATE workflow_resource_requests SET state='quarantined', "
+                    "reason='managed_effect_or_cleanup_unresolved', updated_at=? WHERE request_id=?",
+                    (now, request_id),
+                )
+                connection.commit()
+                return False
+            if connection.execute(
                 "SELECT 1 FROM runtime_capacity_requests WHERE resource_request_id=? AND state!='released' LIMIT 1",
                 (request_id,),
             ).fetchone() is not None:
@@ -2022,7 +2215,8 @@ class WorkflowStore:
         with self._lock, closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT state, owner_token,workflow_id FROM workflow_resource_requests WHERE request_id = ?", (request_id,),
+                "SELECT state,owner_token,workflow_id,dispatch_pid,dispatch_process_created "
+                "FROM workflow_resource_requests WHERE request_id=?", (request_id,),
             ).fetchone()
             if row is None:
                 raise ToolError("resource_request_not_found", "Resource request was not found.")
@@ -2030,6 +2224,20 @@ class WorkflowStore:
                 raise ToolError("resource_owner_mismatch", "Resource request owner token does not match.")
             if str(row["state"]) != "quarantined":
                 raise ToolError("resource_request_not_quarantined", "Resource request is not quarantined.")
+            roots = connection.execute(
+                "SELECT pid,process_created FROM resource_dispatch_attempts "
+                "WHERE request_id=? AND state='recorded'", (request_id,),
+            ).fetchall()
+            legacy_pid, legacy_created = row["dispatch_pid"], row["dispatch_process_created"]
+            if (
+                legacy_pid is not None and legacy_created is not None
+                and self._process_identity_alive(int(legacy_pid), float(legacy_created))
+            ) or any(
+                root["pid"] is not None and root["process_created"] is not None
+                and self._process_identity_alive(int(root["pid"]), float(root["process_created"]))
+                for root in roots
+            ):
+                raise ToolError("resource_children_unresolved", "A recorded dispatch root may still be alive.")
             if connection.execute(
                 "SELECT 1 FROM runtime_capacity_requests WHERE resource_request_id=? AND state!='released' LIMIT 1",
                 (request_id,),
@@ -2448,15 +2656,16 @@ class WorkflowStore:
         global_limit: int,
         category: str = "workflow_step",
         weight: int = 1,
+        _resource_request: tuple[str, str, Sequence[ResourceClaim]] | None = None,
     ) -> dict[str, Any] | None:
         """Atomically reserve one dependency-ready operation without dispatching it."""
 
         if global_limit < 1 or weight < 1:
             raise ToolError("invalid_workflow_admission_limit", "Workflow admission limits must be positive.")
-        now = _now()
         attempt_token = uuid.uuid4().hex
         with self._lock, closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            now = _now()
             operation = connection.execute(
                 "SELECT * FROM workflow_operations WHERE operation_id = ?", (operation_id,),
             ).fetchone()
@@ -2523,6 +2732,29 @@ class WorkflowStore:
                 connection.commit()
                 return None
 
+            if _resource_request is not None:
+                request_id, resource_owner_token, claims = _resource_request
+                prior = connection.execute(
+                    "SELECT workflow_id,operation_id,state,attempt_token FROM workflow_resource_requests WHERE request_id=?",
+                    (request_id,),
+                ).fetchone()
+                if prior is not None and (
+                    prior["workflow_id"] != workflow_id or prior["operation_id"] != operation_id
+                    or prior["state"] != "pending" or prior["attempt_token"] is not None
+                ):
+                    raise ToolError("resource_attempt_conflict", "Resource request cannot be reused for a different attempt.")
+                resource = self._reserve_resource_claims(
+                    connection, request_id=request_id, owner_token=resource_owner_token,
+                    claims=claims, category=category, workflow_id=workflow_id, operation_id=operation_id,
+                )
+                if resource["admitted"] is not True:
+                    connection.commit()
+                    return None
+                # Arbitration may reconcile stale owners or wait on SQLite.
+                # An expired lease must never create a new execution attempt.
+                now = _now()
+                self._require_current_lease_row(connection, workflow_id, lease_token, now)
+
             connection.execute(
                 """
                 INSERT INTO workflow_execution_admissions(
@@ -2565,12 +2797,45 @@ class WorkflowStore:
                     now,
                 ),
             )
+            if _resource_request is not None:
+                request_id, resource_owner_token, _ = _resource_request
+                bound = connection.execute(
+                    "UPDATE workflow_resource_requests SET attempt_token=?,updated_at=? "
+                    "WHERE request_id=? AND owner_token=? AND workflow_id=? AND operation_id=? "
+                    "AND state='active' AND attempt_token IS NULL",
+                    (attempt_token, now, request_id, resource_owner_token, workflow_id, operation_id),
+                ).rowcount
+                if bound != 1:
+                    raise ToolError("resource_attempt_conflict", "Could not bind resources to the reserved attempt.")
             row = connection.execute(
                 "SELECT * FROM workflow_operations WHERE operation_id = ?", (operation_id,),
             ).fetchone()
             connection.commit()
         assert row is not None
         return self.get_operation(operation_id)
+
+    def claim_ready_operation_with_resources(
+        self,
+        operation_id: str,
+        *,
+        lease_token: str,
+        owner_id: str,
+        execution_id: str,
+        global_limit: int,
+        request_id: str,
+        resource_owner_token: str,
+        claims: Sequence[ResourceClaim],
+    ) -> dict[str, Any] | None:
+        """Reserve workflow capacity, all resource claims and the attempt in one transaction.
+
+        Capacity denial does not activate or create a claim. A resource conflict
+        retains its pending ticket without consuming execution capacity.
+        """
+        return self.claim_ready_operation(
+            operation_id, lease_token=lease_token, owner_id=owner_id,
+            execution_id=execution_id, global_limit=global_limit,
+            _resource_request=(request_id, resource_owner_token, claims),
+        )
 
     def prepare_operation_attempt(
         self,
@@ -2584,9 +2849,9 @@ class WorkflowStore:
     ) -> dict[str, Any]:
         """Persist prepared intent under the active fenced attempt."""
 
-        now = _now()
         with self._lock, closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            now = _now()
             operation = connection.execute(
                 "SELECT * FROM workflow_operations WHERE operation_id = ?", (operation_id,),
             ).fetchone()
@@ -2654,9 +2919,9 @@ class WorkflowStore:
     ) -> dict[str, Any]:
         """Cross the durable side-effect barrier for exactly one current attempt."""
 
-        now = _now()
         with self._lock, closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            now = _now()
             operation = connection.execute(
                 "SELECT * FROM workflow_operations WHERE operation_id = ?", (operation_id,),
             ).fetchone()
@@ -2728,9 +2993,9 @@ class WorkflowStore:
             OperationState.CANCELLED,
         }:
             raise ToolError("invalid_operation_resolution", "Unsupported workflow attempt result.")
-        now = _now()
         with self._lock, closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            now = _now()
             operation = connection.execute(
                 "SELECT * FROM workflow_operations WHERE operation_id = ?", (operation_id,),
             ).fetchone()
@@ -2761,6 +3026,9 @@ class WorkflowStore:
                   AND (r.state='quarantined' OR EXISTS (
                       SELECT 1 FROM runtime_capacity_requests c
                       WHERE c.resource_request_id=r.request_id AND c.state!='released'
+                  ) OR EXISTS (
+                      SELECT 1 FROM resource_dispatch_attempts d
+                      WHERE d.request_id=r.request_id AND d.state!='settled'
                   )) LIMIT 1
                 """,
                 (operation_id, attempt_token),
@@ -2823,8 +3091,11 @@ class WorkflowStore:
                 ),
             )
             connection.execute(
-                "DELETE FROM workflow_execution_admissions WHERE operation_id = ? AND attempt_token = ?",
-                (operation_id, attempt_token),
+                "DELETE FROM workflow_execution_admissions WHERE operation_id = ? AND attempt_token = ? "
+                "AND NOT EXISTS (SELECT 1 FROM workflow_resource_requests r "
+                "JOIN resource_dispatch_attempts d ON d.request_id=r.request_id "
+                "WHERE r.operation_id=? AND r.attempt_token=? AND r.state!='released' AND d.state!='settled')",
+                (operation_id, attempt_token, operation_id, attempt_token),
             )
             row = connection.execute("SELECT * FROM workflow_operations WHERE operation_id = ?", (operation_id,)).fetchone()
             connection.commit()
@@ -3344,6 +3615,10 @@ class WorkflowStore:
                 "SELECT 1 FROM runtime_capacity_requests c JOIN workflow_resource_requests r "
                 "ON r.request_id=c.resource_request_id WHERE r.operation_id=? AND c.state!='released' LIMIT 1",
                 (operation_id,),
+            ).fetchone() is not None or connection.execute(
+                "SELECT 1 FROM resource_dispatch_attempts d JOIN workflow_resource_requests r "
+                "ON r.request_id=d.request_id WHERE r.operation_id=? AND d.state!='settled' LIMIT 1",
+                (operation_id,),
             ).fetchone() is not None
             safe = state == "created" and not has_child and (
                 phase in {"reserved", "prepared"} or
@@ -3437,14 +3712,15 @@ class WorkflowStore:
     def _reconcile_conflicting_native_claims(
         self,
         connection: sqlite3.Connection,
-        claims: Sequence[ResourceClaim],
+        claims: Sequence[ResourceClaim] | None,
         now: str,
         *,
         request_id: str,
         max_conflicts: int = 8,
         scan_limit: int = 64,
+        category: str | None = None,
     ) -> int:
-        """Release only conclusively stale native claims that block admission.
+        """Release only conclusively stale native claims that block admission or job capacity.
 
         Runtime reconciliation is lazy and bounded: it runs inside the admission
         transaction for claims that conflict with the incoming request, belong to
@@ -3455,14 +3731,15 @@ class WorkflowStore:
         """
 
         rows = connection.execute(
-            "SELECT request_id,owner_token,state,dispatch_pid,dispatch_process_created "
+            "SELECT request_id,owner_token,state,dispatch_pid,dispatch_process_created,dispatch_recorded_at "
             "FROM workflow_resource_requests "
             "WHERE workflow_id IS NULL AND owner_token LIKE 'native-owner-%' "
             "AND request_id <> ? "
+            "AND (? IS NULL OR (category=? AND state<>'pending')) "
             "AND (state='pending' OR state='active' "
             "OR (state='quarantined' AND reason='stale_native_owner_command_alive')) "
             "ORDER BY ticket LIMIT ?",
-            (request_id, max(1, scan_limit)),
+            (request_id, category, category, max(1, scan_limit)),
         ).fetchall()
         self.runtime_native_recovery["examined"] += len(rows)
         reconciled = 0
@@ -3472,7 +3749,7 @@ class WorkflowStore:
                 break
             request_id = str(row["request_id"])
             owner_token = str(row["owner_token"])
-            if not claim_sets_conflict(claims, self._resource_claims_for_request(connection, request_id)):
+            if claims is not None and not claim_sets_conflict(claims, self._resource_claims_for_request(connection, request_id)):
                 continue
             conflicts += 1
             if native_resource_owner_alive(owner_token) is not False:
@@ -3480,10 +3757,12 @@ class WorkflowStore:
             if str(row["state"]) == "pending":
                 reason, target = "stale_native_owner_never_dispatched", "released"
             else:
-                raw_pid, raw_created = row["dispatch_pid"], row["dispatch_process_created"]
-                if raw_pid is None or raw_created is None:
+                evidence = self._dispatch_recovery_evidence(
+                    connection, request_id, row["dispatch_pid"], row["dispatch_process_created"], row["dispatch_recorded_at"],
+                )
+                if evidence == "unknown":
                     reason, target = "stale_native_owner_dispatch_unknown", "quarantined"
-                elif self._process_identity_alive(int(raw_pid), float(raw_created)):
+                elif evidence == "alive":
                     reason, target = "stale_native_owner_command_alive", "quarantined"
                 elif connection.execute(
                     "SELECT 1 FROM runtime_capacity_requests WHERE resource_request_id=? AND state!='released' LIMIT 1",
@@ -3536,7 +3815,7 @@ class WorkflowStore:
                 # process probe ran outside the transaction. Re-read dispatch
                 # evidence and eligibility under the write lock.
                 row = connection.execute(
-                    "SELECT state,dispatch_pid,dispatch_process_created FROM workflow_resource_requests "
+                    "SELECT state,dispatch_pid,dispatch_process_created,dispatch_recorded_at FROM workflow_resource_requests "
                     "WHERE request_id=? AND owner_token=? AND workflow_id IS NULL "
                     "AND (state IN ('active','pending') "
                     "OR (state='quarantined' AND reason='stale_native_owner_command_alive'))",
@@ -3545,13 +3824,14 @@ class WorkflowStore:
                 if row is None:
                     continue
                 current_state = str(row["state"])
-                dispatch_pid = row["dispatch_pid"]
-                dispatch_created = row["dispatch_process_created"]
+                evidence = self._dispatch_recovery_evidence(
+                    connection, request_id, row["dispatch_pid"], row["dispatch_process_created"], row["dispatch_recorded_at"],
+                ) if current_state != "pending" else "exited"
                 if current_state == "pending":
                     reason, target_state = "stale_native_owner_never_dispatched", "released"
-                elif dispatch_pid is None or dispatch_created is None:
+                elif evidence == "unknown":
                     reason, target_state = "stale_native_owner_dispatch_unknown", "quarantined"
-                elif self._process_identity_alive(int(dispatch_pid), float(dispatch_created)):
+                elif evidence == "alive":
                     reason, target_state = "stale_native_owner_command_alive", "quarantined"
                 elif connection.execute(
                     "SELECT 1 FROM runtime_capacity_requests WHERE resource_request_id=? AND state!='released' LIMIT 1",
@@ -3805,6 +4085,15 @@ class WorkflowStore:
         bounded = min(max(sample_limit, 1), 20)
         now = _now()
         with closing(self._connect()) as connection:
+            schema_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            dispatch_counts = {
+                str(row["state"]): int(row["count"])
+                for row in connection.execute(
+                    "SELECT d.state,COUNT(*) AS count FROM resource_dispatch_attempts d "
+                    "JOIN workflow_resource_requests r ON r.request_id=d.request_id "
+                    "WHERE r.state IN ('active','quarantined') GROUP BY d.state",
+                )
+            } if schema_version == SCHEMA_VERSION else {}
             workflow_counts = {
                 str(row["state"]): int(row["count"])
                 for row in connection.execute(
@@ -3894,6 +4183,10 @@ class WorkflowStore:
         operation_total = sum(operation_counts.values())
         workflow_total = sum(workflow_counts.values())
         return {
+            "workflow_schema_version": schema_version,
+            "supported_workflow_schema_version": SCHEMA_VERSION,
+            "workflow_schema_compatible": schema_version == SCHEMA_VERSION,
+            "dispatch_attempt_counts": dispatch_counts,
             "workflow_counts": workflow_counts,
             "workflow_total": workflow_total,
             "operation_counts": operation_counts,

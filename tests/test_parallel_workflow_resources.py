@@ -14,7 +14,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 
@@ -32,6 +32,37 @@ from core.resource_claims import (
 )
 from core.workflow_models import StepDefinition, WorkflowDefinition, WorkflowState
 from core.workflow_store import WorkflowStore
+
+
+def test_native_job_capacity_and_resources_are_atomic_across_store_instances(tmp_path: Path) -> None:
+    db_path = tmp_path / "workflows.sqlite3"
+    store = WorkflowStore(db_path, recover=False)
+
+    def reserve(index: int) -> dict[str, Any]:
+        return WorkflowStore(db_path, recover=False).reserve_resource_claims(
+            request_id=f"job-{index}", owner_token=f"owner-{index}", category="native.job",
+            claims=(path_claim(tmp_path / f"target-{index}", "write"),), active_job_limit=2,
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(reserve, range(8)))
+    admitted = [i for i, result in enumerate(results) if result["admitted"]]
+    pending = [i for i, result in enumerate(results) if not result["admitted"]]
+    assert len(admitted) == 2 and len(pending) == 6
+    assert {results[i]["reason"] for i in pending} == {"job_capacity_exhausted"}
+    assert store.health_summary()["active_resource_request_count"] == 2
+    # A capacity wait has no active resource footprint, but an older pending
+    # request still has its ordinary per-resource fairness ticket.
+    free = path_claim(tmp_path / "independent", "write")
+    assert store.reserve_resource_claims(
+        request_id="terminal", owner_token="terminal", category="native.command", claims=(free,),
+    )["admitted"]
+    store.quarantine_resource_request(
+        f"job-{admitted[0]}", owner_token=f"owner-{admitted[0]}", reason="cleanup unknown",
+    )
+    assert not reserve(pending[0])["admitted"]
+    assert store.release_resource_request(f"job-{admitted[1]}", owner_token=f"owner-{admitted[1]}")
+    assert reserve(pending[0])["admitted"]
 
 
 def test_sequential_verifier_deducts_admission_wait_from_deadline(
@@ -95,6 +126,16 @@ def test_sequential_workflow_verification_obeys_repository_claims(
         return {"ok": True}
 
     monkeypatch.setattr(workflow_actions, "verify_changed_repository", fake_verify)
+    # Observe a real conflicting transaction, then advance only admission's
+    # clock. This tests diagnostic preservation, not the host's scheduling speed.
+    now = [0.0]
+
+    def advance(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(resource_claims, "time", SimpleNamespace(
+        monotonic=lambda: now[0], perf_counter=lambda: now[0], sleep=advance,
+    ))
     with pytest.raises(ToolError) as error:
         workflow_actions._verify_changes(
             {"cwd": str(repo), "ruff_fix": True}, timeout_sec=0.06,
@@ -718,6 +759,42 @@ def test_quarantined_resource_request_blocks_conflicts_until_explicit_resolution
         claims=(claim,),
         category="workflow_step",
     )["admitted"] is True
+
+
+@pytest.mark.parametrize("reason", ["timeout", "cancelled"])
+def test_admission_checks_deadline_and_cancel_after_authority_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str,
+) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    claim = path_claim(tmp_path / "target", "write")
+    cancelled = threading.Event()
+    now = [0.0]
+    monkeypatch.setattr(resource_claims, "time", SimpleNamespace(
+        monotonic=lambda: now[0], perf_counter=time.perf_counter, sleep=time.sleep,
+    ))
+    original = store.reserve_resource_claims
+
+    def delayed(**kwargs: Any) -> Any:
+        result = original(**kwargs)
+        assert result["admitted"] is True
+        if reason == "timeout":
+            now[0] = 2.0
+        else:
+            cancelled.set()
+        return result
+
+    monkeypatch.setattr(store, "reserve_resource_claims", delayed)
+    with pytest.raises(ToolError) as raised:
+        with managed_resource_claims(
+            (claim,), category="test", store=store, timeout_sec=1,
+            cancel_event=cancelled, quarantine_on_error=True,
+        ):
+            pytest.fail("No-effect boundary was crossed after expiry/cancellation")
+    assert raised.value.code == f"resource_admission_{reason}"
+    health = store.health_summary()
+    assert health["active_resource_request_count"] == 0
+    assert health["pending_resource_request_count"] == 0
+    assert health["quarantined_resource_request_count"] == 0
 
 
 def test_failed_quarantine_does_not_release_unknown_effect(

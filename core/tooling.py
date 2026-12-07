@@ -37,6 +37,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 _TARGET_FIELDS = ("path", "source", "destination", "cwd", "job_id", "workflow_id", "operation_id", "pid", "session_id", "project_name")
 _PRIVATE_COMMAND_ID_TOOLS = frozenset({"run_process", "run_powershell", "run_cmd", "run_shell", "cancel_operation"})
+_CONTROL_PLANE_SYNC = frozenset({"job_status", "cancel_job", "cancel_operation", "workflow_status", "workflow_cancel"})
 
 MUTATING_TOOL_OPERATIONS = frozenset(
     {
@@ -58,6 +59,7 @@ MUTATING_TOOL_OPERATIONS = frozenset(
         "cancel_operation",
         "kill_process",
         "run_background",
+        "sandbox_launch",
         "run_pytest",
         "run_ruff",
         "run_mypy",
@@ -221,6 +223,19 @@ def compact_errors(operation: str) -> Callable[[F], F]:
             except Exception as exc:  # boundary: errors become MCP data
                 return failure(operation, exc)
 
+        if operation in _CONTROL_PLANE_SYNC or operation == "job_wait":
+            @functools.wraps(fn)
+            async def isolated_wrapper(*args: Any, **kwargs: Any) -> Any:
+                import anyio.to_thread
+
+                from core.operation_control import control_worker_limiter, wait_worker_limiter
+
+                limiter = wait_worker_limiter() if operation == "job_wait" else control_worker_limiter()
+                # Keep the complete sync activity/recovery scope in its worker;
+                # a cancelled request must not abandon its mutation bookkeeping.
+                return await anyio.to_thread.run_sync(functools.partial(sync_wrapper, *args, **kwargs), limiter=limiter)
+
+            return isolated_wrapper  # type: ignore[return-value]
         return sync_wrapper  # type: ignore[return-value]
 
     return decorate

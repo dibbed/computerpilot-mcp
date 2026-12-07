@@ -3,7 +3,17 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from scripts.workflow_soak import run_soak
+
+
+def test_soak_refuses_existing_state_without_modifying_it(tmp_path: Path) -> None:
+    marker = tmp_path / "workflows.sqlite3"
+    marker.write_bytes(b"existing state")
+    with pytest.raises(ValueError, match="empty"):
+        run_soak(tmp_path, workflows=12, failures=2, uncertain=2, restarts=1, durable_jobs=0)
+    assert marker.read_bytes() == b"existing state"
 
 
 def test_workflow_soak_smoke_covers_restarts_reconciliation_retention_and_leaks(tmp_path: Path) -> None:
@@ -13,7 +23,7 @@ def test_workflow_soak_smoke_covers_restarts_reconciliation_retention_and_leaks(
         failures=2,
         uncertain=2,
         restarts=1,
-        durable_jobs=0,
+        durable_jobs=4,
     )
 
     assert result["ok"] is True
@@ -25,7 +35,7 @@ def test_workflow_soak_smoke_covers_restarts_reconciliation_retention_and_leaks(
     assert len(result["mcp_restart_checks"]) == 1
     restart = result["mcp_restart_checks"][0]
     assert restart["health_status"] == "healthy"
-    assert restart["workflow_total"] == 0
+    assert restart["workflow_total"] == 12
     assert restart["unique_tool_names"] is True
     assert isinstance(restart["tool_count"], int) and restart["tool_count"] > 0
     if os.name == "nt":
@@ -39,5 +49,5 @@ def test_workflow_soak_smoke_covers_restarts_reconciliation_retention_and_leaks(
     assert result["workflow_main_db_bytes_after_cleanup"] > 0
     assert result["workflow_wal_bytes_after_cleanup"] >= 0
     assert result["workflow_wal_bytes_delta"] <= result["workflow_wal_bytes_after_cleanup"]
-    assert result["durable_jobs"] == {"submitted": 0, "succeeded": 0, "active": 0}
+    assert result["durable_jobs"] == {"submitted": 4, "succeeded": 4, "active": 0}
     assert result["rss_growth_mb"] >= 0

@@ -10,13 +10,15 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import psutil
 
-from core.jobs import JobStore
+from core.jobs import JobStore, same_process
+from core.resource_claims import path_claim
 from core.workflow_models import OperationState
 from core.workflow_reconciliation import reconcile_operation
 from core.workflow_retention import WorkflowHistoryPolicy, cleanup_workflow_history
@@ -146,33 +148,46 @@ def _run_jobs(root: Path, count: int) -> dict[str, Any]:
     for index in range(count):
         jobs.append(
             store.submit(
-                [sys.executable, "-c", "print('workflow-soak-job')"],
+                [sys.executable, "-c", "from pathlib import Path;import sys;Path(sys.argv[1]).write_text('ok')",
+                 str(root / f"result-{index}.txt")],
                 root,
                 30,
                 f"workflow-soak-{index}",
                 "utf-8",
+                queue_timeout_sec=max(60, count * 5),
+                parallel_resources=(path_claim(root / f"result-{index}.txt", "write"),),
             )
         )
     succeeded = 0
-    worker_pids: set[int] = set()
-    for job in jobs:
-        current = job
-        job_id = str(current["job_id"])
-        while str(current["status"]) not in _TERMINAL_JOBS:
-            current = store.wait(job_id, int(current["version"]), 5)
-            pid = current.get("pid")
-            if isinstance(pid, int) and pid > 0:
-                worker_pids.add(pid)
-        if current["status"] == "succeeded":
-            succeeded += 1
-    processes = []
-    for pid in worker_pids:
-        try:
-            processes.append(psutil.Process(pid))
-        except psutil.NoSuchProcess:
-            continue
-    if processes:
-        psutil.wait_procs(processes, timeout=5)
+    deadline = time.monotonic() + max(90, count * 10)
+    ids = [str(job["job_id"]) for job in jobs]
+    try:
+        for job in jobs:
+            current = job
+            job_id = str(current["job_id"])
+            while str(current["status"]) not in _TERMINAL_JOBS:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("Soak durable job deadline expired")
+                current = store.wait(job_id, int(current["version"]), min(5, remaining))
+            if current["status"] == "succeeded":
+                succeeded += 1
+        # Terminal DB state may precede the worker's final bookkeeping.
+        while time.monotonic() < deadline:
+            rows = [store.raw(job_id) for job_id in ids]
+            if all(not same_process(row["worker_pid"], row["worker_created"]) for row in rows):
+                break
+            time.sleep(.05)
+        else:
+            raise RuntimeError("Soak durable workers did not settle")
+        health = WorkflowStore(root / "workflows.sqlite3", recover=False).health_summary()
+        if any(health[key] for key in ("active_resource_request_count", "pending_resource_request_count",
+                                       "quarantined_resource_request_count")):
+            raise RuntimeError("Soak left unresolved resource claims")
+    finally:
+        for job_id in ids:
+            if store.get(job_id)["status"] not in _TERMINAL_JOBS:
+                store.cancel(job_id)
     with sqlite3.connect(store.path) as connection:
         active = int(
             connection.execute(
@@ -199,9 +214,9 @@ def run_soak(
         raise ValueError("restarts must be positive")
 
     root.mkdir(parents=True, exist_ok=True)
+    if any(root.iterdir()):
+        raise ValueError("Soak requires a dedicated empty root; existing state will not be modified.")
     database = root / "workflows.sqlite3"
-    for path in (database, Path(f"{database}-wal"), Path(f"{database}-shm")):
-        path.unlink(missing_ok=True)
 
     process = psutil.Process()
     rss_before = process.memory_info().rss
@@ -303,10 +318,11 @@ def run_soak(
         reconciled += 1
 
     reopen_counts = [_process_reopen(database) for _ in range(restarts)]
-    mcp_restart_checks = [
-        _process_mcp_restart(root / f"mcp-restart-{index}")
-        for index in range(restarts)
-    ]
+    # Restart the actual MCP runtime against the same disposable workflow
+    # authority, not a new empty database that only tests the catalog.
+    mcp_restart_checks = [_process_mcp_restart(root) for _ in range(restarts)]
+    if any(check["workflow_total"] != workflows for check in mcp_restart_checks):
+        raise RuntimeError("MCP restart did not observe the retained workflow database")
     store = WorkflowStore(database)
     before_cleanup = store.health_summary()
     storage_before_cleanup = _storage_breakdown(database)

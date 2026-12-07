@@ -24,11 +24,20 @@ def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
     return min(max(value, minimum), maximum)
 
 
+def _env_path(name: str, default: Path) -> Path:
+    raw = os.getenv(name)
+    return Path(raw).resolve() if raw else default
+
+
 def _env_bool(name: str, default: bool) -> bool:
     raw = os.getenv(name)
     if raw is None:
         return default
     return raw.strip().casefold() not in {"0", "false", "no", "off", ""}
+
+
+_DEFAULT_STATE_DIR = _env_path("MCP_RUNTIME_STATE_DIR", PROJECT_ROOT / ".agent_state")
+_DEFAULT_MEMORY_DIR = _env_path("MCP_RUNTIME_MEMORY_DIR", PROJECT_ROOT / "memory")
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +78,8 @@ class Settings:
     vision_max_bytes: int = _env_int("MCP_VISION_MAX_BYTES", 8 * 1_024 * 1_024, 262_144, 64 * 1_024 * 1_024)
     vision_jpeg_quality: int = _env_int("MCP_VISION_JPEG_QUALITY", 88, 40, 95)
     max_running_jobs: int = _env_int("MCP_MAX_RUNNING_JOBS", 4, 1, 256)
+    adaptive_job_capacity: bool = _env_bool("MCP_ADAPTIVE_JOB_CAPACITY", False)
+    max_command_workers: int = _env_int("MCP_MAX_COMMAND_WORKERS", 40, 1, 256)
     workflow_dag_enabled: bool = _env_bool("MCP_WORKFLOW_DAG_ENABLED", False)
     workflow_max_parallel_steps: int = _env_int("MCP_WORKFLOW_MAX_PARALLEL_STEPS", 16, 1, 16)
     max_running_workflow_steps: int = _env_int("MCP_MAX_RUNNING_WORKFLOW_STEPS", 16, 1, 256)
@@ -104,8 +115,8 @@ class Settings:
     workflow_history_max_age_days: int = _env_int("MCP_WORKFLOW_HISTORY_MAX_AGE_DAYS", 30, 0, 3_650)
     workflow_db_warn_bytes: int = _env_int("MCP_WORKFLOW_DB_WARN_BYTES", 256 * 1_024 * 1_024, 1_024, 100 * 1_024 * 1_024 * 1_024)
     workflow_cleanup_interval_sec: int = _env_int("MCP_WORKFLOW_CLEANUP_INTERVAL_SEC", 300, 1, 86_400)
-    state_dir: Path = PROJECT_ROOT / ".agent_state"
-    memory_dir: Path = PROJECT_ROOT / "memory"
+    state_dir: Path = _DEFAULT_STATE_DIR
+    memory_dir: Path = _DEFAULT_MEMORY_DIR
 
     @property
     def extension_limits(self) -> ExtensionLimits:
@@ -159,6 +170,7 @@ class Settings:
             "browser_download_max_bytes": self.browser_download_max_bytes,
             "vision_max_bytes": self.vision_max_bytes,
             "max_running_jobs": self.max_running_jobs,
+            "max_command_workers": self.max_command_workers,
             "workflow_dag_enabled": self.workflow_dag_enabled,
             "workflow_max_parallel_steps": self.workflow_max_parallel_steps,
             "max_running_workflow_steps": self.max_running_workflow_steps,

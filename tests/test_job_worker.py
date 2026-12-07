@@ -61,6 +61,37 @@ def test_pre_spawn_missing_executable_releases_exclusive_job_claim(
     assert admitted["admitted"] is True
 
 
+def test_execution_deadline_includes_spawn_and_post_spawn_bookkeeping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    job_id = "d" * 32
+    _seed(store, job_id, tmp_path)
+    with closing(store.connect()) as db, db:
+        spec = json.loads(store.raw(job_id)["spec"])
+        spec["timeout_sec"] = 10
+        db.execute("UPDATE jobs SET spec=? WHERE id=?", (json.dumps(spec), job_id))
+    now = [0.0]
+    monkeypatch.setattr(job_worker, "time", SimpleNamespace(
+        monotonic=lambda: now[0], time=time.time, sleep=time.sleep,
+    ))
+    original = job_worker.spawn_owned_process
+
+    def delayed_spawn(*args: Any, **kwargs: Any) -> Any:
+        process = original([sys.executable, "-c", "pass"], **kwargs)
+        # Simulate descheduling after real process creation, without making
+        # resource admission depend on a subsecond filesystem/SQLite deadline.
+        process.wait(timeout=10)
+        now[0] = 11.0
+        return process
+
+    monkeypatch.setattr(job_worker, "spawn_owned_process", delayed_spawn)
+    job_worker.run(store.path, job_id)
+    row = store.raw(job_id)
+    assert row["status"] == "timed_out", row
+    assert WorkflowStore(tmp_path / "workflows.sqlite3", recover=False).health_summary()["active_resource_request_count"] == 0
+
+
 def test_poll_interval_backs_off_for_long_jobs() -> None:
     assert job_worker._poll_interval(0.0) == 0.2
     assert job_worker._poll_interval(1.99) == 0.2
@@ -117,6 +148,40 @@ def test_cancel_winning_during_resource_wait_prevents_child_dispatch(tmp_path: P
     assert dispatched == []
     assert store.raw(job_id)["status"] == "cancelled"
     assert WorkflowStore(tmp_path / "workflows.sqlite3", recover=False).health_summary()["quarantined_resource_request_count"] == 0
+
+
+@pytest.mark.parametrize("reason", ["cancelled", "timed_out"])
+def test_worker_rechecks_dispatch_boundary_after_ownership_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str,
+) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    job_id = "e" * 32
+    _seed(store, job_id, tmp_path)
+    original = job_worker.resource_requires_native_ownership
+
+    def preflight(*args: Any, **kwargs: Any) -> bool:
+        result = original(*args, **kwargs)
+        if reason == "cancelled":
+            store.cancel(job_id)
+        else:
+            with closing(store.connect()) as db, db:
+                db.execute("UPDATE jobs SET queue_deadline=0 WHERE id=?", (job_id,))
+        return result
+
+    monkeypatch.setattr(job_worker, "resource_requires_native_ownership", preflight)
+    dispatched: list[bool] = []
+
+    def spawn(*args: Any, **kwargs: Any) -> Any:
+        dispatched.append(True)
+        raise AssertionError("Unsafe dispatch")
+
+    monkeypatch.setattr(job_worker, "spawn_owned_process", spawn)
+    job_worker.run(store.path, job_id)
+    assert not dispatched
+    assert store.raw(job_id)["status"] == reason
+    health = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False).health_summary()
+    assert health["active_resource_request_count"] == 0
+    assert health["quarantined_resource_request_count"] == 0
 
 
 def test_successful_root_exit_settles_dead_descendant_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,6 +424,7 @@ def test_worker_propagates_internal_resource_capability_to_child_environment(
 
     class CompletedCommand:
         pid = 4321
+        ownership_backend = "windows_job"
 
         def poll(self) -> int | None:
             return None
@@ -453,6 +519,7 @@ def test_worker_reuses_one_runtime_connection(tmp_path: Path, monkeypatch: pytes
 
     class FakeProcess:
         pid = 4321
+        ownership_backend = "windows_job"
 
         def __init__(self) -> None:
             self.wait_calls = 0
@@ -535,6 +602,7 @@ def test_command_launch_survives_process_metadata_denial(
 
     class CompletedCommand:
         pid = 4321
+        ownership_backend = "windows_job"
 
         def poll(self) -> int | None:
             return None
@@ -573,6 +641,7 @@ def test_worker_sees_external_cancel_on_persistent_connection(tmp_path: Path, mo
 
     class FakeProcess:
         pid = 5432
+        ownership_backend = "windows_job"
 
         def __init__(self) -> None:
             self.wait_calls = 0
@@ -639,6 +708,7 @@ def test_worker_records_failure_when_secondary_ownership_cleanup_also_fails(
 
     class Process:
         pid = 5432
+        ownership_backend = "windows_job"
 
         def poll(self) -> int | None:
             return None if failure_phase in {"terminate", "alive"} else 0
@@ -700,14 +770,26 @@ def test_fresh_job_records_owned_dispatch_identity_before_wait(tmp_path: Path, m
         assert isinstance(env, dict)
         request, owner, path = _parse_resource_capability(env[RESOURCE_CAPABILITY_ENV])
 
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute(
+                "SELECT state,pid FROM resource_dispatch_attempts WHERE request_id=?", (request,),
+            ).fetchall() == [("pending", None)]
+
         def wait(timeout: float | None = None) -> int:
             row = WorkflowStore(path, recover=False).resource_request(request, expected_owner_token=owner)
             assert row["category"] == "native.job" and row["state"] == "active"
-            assert row["dispatch_recorded_at"] is not None
-            observations.append((row["dispatch_pid"], row["dispatch_process_created"]))
+            with closing(sqlite3.connect(path)) as db:
+                evidence = db.execute(
+                    "SELECT state,pid,process_created FROM resource_dispatch_attempts WHERE request_id=?", (request,),
+                ).fetchall()
+            assert evidence == [("recorded", child_pid, child_created)]
+            observations.append((evidence[0][1], evidence[0][2]))
             return 0
 
-        return SimpleNamespace(pid=child_pid, poll=lambda: None, wait=wait, close_ownership=lambda: None)
+        return SimpleNamespace(
+            pid=child_pid, poll=lambda: None, wait=wait, close_ownership=lambda: None,
+            ownership_backend="windows_job",
+        )
 
     original = psutil.Process
 
@@ -721,4 +803,6 @@ def test_fresh_job_records_owned_dispatch_identity_before_wait(tmp_path: Path, m
     job_worker.run(store.path, job_id)
     assert store.raw(job_id)["status"] == "succeeded"
     assert observations == [(child_pid, child_created)]
+    with closing(sqlite3.connect(tmp_path / "workflows.sqlite3")) as db:
+        assert db.execute("SELECT state FROM resource_dispatch_attempts").fetchall() == [("settled",)]
     assert WorkflowStore(tmp_path / "workflows.sqlite3", recover=False).health_summary()["active_resource_request_count"] == 0

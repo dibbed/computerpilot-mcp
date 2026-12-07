@@ -331,7 +331,7 @@ def test_v5_database_migrates_route_columns_without_losing_legacy_data(tmp_path:
     migrated = store.get("legacy-workflow")
     operations = store.list_operations("legacy-workflow")
 
-    assert SCHEMA_VERSION == 12
+    assert SCHEMA_VERSION == 13
     assert migrated["state"] == "completed"
     assert migrated["execution_mode"] == "sequential"
     assert migrated["graph_contract_version"] == 0
@@ -448,6 +448,31 @@ def _seed_v10_policy_owners(path: Path) -> None:
         )
 
 
+def test_v13_migration_preserves_legacy_unknown_dispatch_evidence(tmp_path: Path) -> None:
+    from core.resource_claims import coordination_claim
+
+    path = tmp_path / "v12.db"
+    store = WorkflowStore(path, recover=False)
+    owner = "native-owner-999999-123.000000-migration"
+    assert store.reserve_resource_claims(
+        request_id="unknown", owner_token=owner, category="native.command",
+        claims=(coordination_claim(exclusive=True),),
+    )["admitted"]
+    store.close()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE resource_dispatch_attempts")
+        db.execute("PRAGMA user_version=12")
+    upgraded = WorkflowStore(path, recover=False)
+    assert upgraded.resource_request("unknown")["dispatch_recorded_at"] is not None
+    assert upgraded.begin_resource_dispatch("unknown", owner_token=owner, dispatch_id="later")
+    assert upgraded.settle_resource_dispatch("unknown", owner_token=owner, dispatch_id="later")
+    upgraded.recover_interrupted()
+    assert upgraded.resource_request("unknown")["reason"] == "stale_native_owner_dispatch_unknown"
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_v11_policy_migration_preserves_unknown_effects_and_denies_legacy_activation(tmp_path: Path) -> None:
     path = tmp_path / "v10-policy.sqlite3"
     _seed_v10_policy_owners(path)
@@ -457,7 +482,7 @@ def test_v11_policy_migration_preserves_unknown_effects_and_denies_legacy_activa
     assert store.resource_request("legacy-pending")["state"] == "released"
     assert store.get("legacy-workflow")["version"] == 7
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 12
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert db.execute("SELECT state FROM runtime_capacity_requests").fetchone()[0] == "active"

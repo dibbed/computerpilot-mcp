@@ -63,6 +63,10 @@ def run_git(repo: Path, args: list[str], timeout_sec: float = 30) -> dict[str, A
         output_mode="head",
         encoding="utf-8",
     )
+    if result.get("timed_out"):
+        raise ToolError("git_failed", "Git exceeded its execution deadline; its effects may require reconciliation.")
+    if result.get("capture_complete") is False:
+        raise ToolError("git_failed", "Git output was incomplete; its result cannot be trusted.")
     if result["exit_code"] != 0:
         message = result["stderr"]["text"].strip() or result["stdout"]["text"].strip()
         raise ToolError("git_failed", message or f"Git exited {result['exit_code']}.")

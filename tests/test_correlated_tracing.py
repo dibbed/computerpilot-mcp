@@ -221,10 +221,12 @@ job_scheduler.ensure_job_scheduler=lambda store:None
 server=create_server()
 async def run():
  async with Client(server) as client:
-  code="import time;print('SOURCE_CANARY',flush=True);time.sleep("+('0.5' if mode=='timeout' else '0.01')+")"
+  # This is an end-to-end tracing/termination check, not a subsecond
+  # scheduler benchmark. Deadline boundary tests use controlled clocks.
+  code="import time;print('SOURCE_CANARY',flush=True);time.sleep("+('60' if mode=='timeout' else '0.01')+")"
   if mode=='crash':code+=";import os;os._exit(7)"
   args={'executable':sys.executable,'args':['-c',code],'cwd':str(Path.cwd()),'idempotency_key':'trace-fixture'}
-  args['timeout_sec']=0.1 if mode=='timeout' else 10
+  args['timeout_sec']=3 if mode=='timeout' else 10
   result=await client.call_tool('submit_job',args)
   submitted=result.structured_content
   assert submitted and submitted['ok'],submitted

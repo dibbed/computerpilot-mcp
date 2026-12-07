@@ -58,7 +58,7 @@ def test_reconciliation_preserves_concurrent_worker_completion(tmp_path: Path, m
         store.update("0" * 32, status="succeeded", exit_code=0)
         return False
 
-    monkeypatch.setattr(jobs, "same_process", completed)
+    monkeypatch.setattr(jobs, "_process_identity_alive", completed)
     result = store.list(0, 1)["items"][0]
     assert result["status"] == "succeeded"
     assert result["exit_code"] == 0
@@ -121,7 +121,7 @@ def test_orphan_cancel_wins_race_with_interrupted_reconciliation(
         assert store.get(job_id)["status"] == "interrupted"
         return {"targeted_pids": [pid], "terminated_pids": [pid], "alive_pids": []}
 
-    monkeypatch.setattr(jobs, "same_process", same_process)
+    monkeypatch.setattr(jobs, "_process_identity_alive", same_process)
     monkeypatch.setattr("core.executor.terminate_process_tree", terminate)
 
     result = store.cancel(job_id)
@@ -168,7 +168,7 @@ def test_output_preserves_encoding_during_reconciliation(
     directory.mkdir()
     (directory / "stdout.bin").write_bytes("سلام".encode("utf-16-le"))
     (directory / "stderr.bin").write_bytes("خطا".encode("utf-16-le"))
-    monkeypatch.setattr(jobs, "same_process", lambda pid, created: child_alive and pid == 123)
+    monkeypatch.setattr(jobs, "_process_identity_alive", lambda pid, created: child_alive and pid == 123)
 
     result = store.output(job_id)
 
@@ -193,12 +193,77 @@ def test_output_reconciliation_keeps_concurrent_completion(
         store.update(job_id, status="succeeded", exit_code=0)
         return False
 
-    monkeypatch.setattr(jobs, "same_process", completed)
+    monkeypatch.setattr(jobs, "_process_identity_alive", completed)
     result = store.output(job_id)
     assert result["status"] == "succeeded"
     assert result["exit_code"] == 0
     assert result["version"] == store.raw(job_id)["version"]
     assert result["stdout"]["text"] == "done"
+
+
+@pytest.mark.parametrize("status", ["running", "orphaned"])
+def test_unverifiable_process_identity_does_not_release_job_capacity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str,
+) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    seed(store, 1, status)
+    job_id = "0" * 32
+    with closing(store.connect()) as db, db:
+        db.execute(
+            "UPDATE jobs SET worker_pid=12345,worker_created=1,pid=23456,pid_created=1 WHERE id=?",
+            (job_id,),
+        )
+
+    def denied(pid: int) -> object:
+        raise jobs.psutil.AccessDenied(pid=pid)
+
+    monkeypatch.setattr(jobs.psutil, "Process", denied)
+    assert store.get(job_id)["status"] == status
+    if status == "orphaned":
+        from core.errors import ToolError
+
+        with pytest.raises(ToolError) as raised:
+            store.cancel(job_id)
+        assert raised.value.code == "process_identity_unavailable"
+        assert store.raw(job_id)["status"] == "orphaned"
+
+
+def test_orphan_cancel_requires_complete_termination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.errors import ToolError
+
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    seed(store, 1, "orphaned")
+    job_id = "0" * 32
+    with closing(store.connect()) as db, db:
+        db.execute("UPDATE jobs SET pid=12345,pid_created=1 WHERE id=?", (job_id,))
+    monkeypatch.setattr(jobs, "_process_identity_alive", lambda pid, created: True)
+    monkeypatch.setattr("core.executor.terminate_process_tree", lambda *args, **kwargs: {"alive_pids": [12345]})
+    with pytest.raises(ToolError) as raised:
+        store.cancel(job_id)
+    assert raised.value.code == "process_cleanup_incomplete"
+    row = store.raw(job_id)
+    assert row["status"] == "orphaned"
+    assert row["cancel_requested"] == 1
+
+
+def test_reconciliation_does_not_overwrite_newer_dispatch_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    seed(store, 1, "running")
+    job_id = "0" * 32
+    with closing(store.connect()) as db, db:
+        db.execute("UPDATE jobs SET worker_pid=12345,worker_created=1 WHERE id=?", (job_id,))
+
+    def observe(pid: int | None, created: float | None) -> bool:
+        if pid == 12345:
+            store.update(job_id, pid=23456, pid_created=2)
+        return pid == 23456
+
+    monkeypatch.setattr(jobs, "_process_identity_alive", observe)
+    first = store.get(job_id)
+    assert first["status"] == "running"
+    assert first["pid"] == 23456
 
 
 def test_same_process_fails_closed_when_process_metadata_is_inaccessible(monkeypatch: pytest.MonkeyPatch) -> None:

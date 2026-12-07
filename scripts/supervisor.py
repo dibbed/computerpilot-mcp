@@ -47,6 +47,7 @@ from scripts.panel_data import (
     config_snapshot,
     doctor_snapshot,
     extensions_snapshot,
+    job_execution_phases,
     latest_job_observation,
     memory_summary,
     process_details,
@@ -1302,6 +1303,10 @@ def make_panel(supervisor: Supervisor, port: int) -> ThreadingHTTPServer:
         bounded_offset = min(max(offset, 0), 1_000_000)
         bounded_limit = min(max(limit, 1), 100)
         result = store.list(bounded_offset, bounded_limit)
+        phases = job_execution_phases(store, result["items"])
+        for item in result["items"]:
+            if item["job_id"] in phases:
+                item["execution_phase"] = phases[item["job_id"]]
         counts: dict[str, int] = {}
         try:
             with closing(store.connect()) as connection:
@@ -1343,9 +1348,11 @@ def make_panel(supervisor: Supervisor, port: int) -> ThreadingHTTPServer:
             else ""
         )
         output = store.progress(job_id, max_bytes=PANEL_JOB_OUTPUT_PREVIEW_BYTES)
+        phases = job_execution_phases(store, [status])
         return {
             "ok": True,
             **status,
+            "execution_phase": phases.get(job_id),
             "worker_pid": raw.get("worker_pid"),
             "worker_created": raw.get("worker_created"),
             "pid_created": raw.get("pid_created"),

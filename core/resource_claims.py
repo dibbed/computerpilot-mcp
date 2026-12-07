@@ -24,6 +24,7 @@ from core.resource_locks import canonical_path
 from core.windows_job import NativeOwnershipRequiredError
 
 if TYPE_CHECKING:
+    from core.process_ownership import OwnedProcess
     from core.workflow_store import WorkflowStore
 
 ClaimMode = Literal["read", "write"]
@@ -290,6 +291,78 @@ def record_native_dispatch_identity(pid: int) -> bool:
         return False
 
 
+@dataclass(frozen=True, slots=True)
+class DispatchAttempt:
+    authority: WorkflowStore
+    request_id: str
+    owner_token: str
+    dispatch_id: str
+
+    def record(self, process: OwnedProcess) -> None:
+        from core.errors import ToolError
+
+        # A fast exit may make a PID observation unreliable. Leave the
+        # durable pending marker until the owning cleanup settles the root.
+        if process.poll() is not None:
+            return
+        try:
+            created = psutil.Process(process.pid).create_time()
+        except (psutil.Error, OSError):
+            return
+        if process.poll() is not None:
+            return
+        if not self.authority.record_dispatch_root(
+            self.request_id, owner_token=self.owner_token, dispatch_id=self.dispatch_id,
+            process_pid=process.pid, process_created=created, backend=process.ownership_backend,
+        ):
+            raise ToolError("resource_dispatch_record_failed", "Could not persist owned process identity.")
+
+    def settle(self) -> None:
+        from core.errors import ToolError
+
+        if not self.authority.settle_resource_dispatch(
+            self.request_id, owner_token=self.owner_token, dispatch_id=self.dispatch_id,
+        ):
+            raise ToolError("process_cleanup_incomplete", "Could not settle owned process dispatch evidence.")
+
+
+def begin_owned_dispatch(store: WorkflowStore | None = None) -> DispatchAttempt | None:
+    """Reserve distinct dispatch evidence under the active managed capability."""
+    from core.errors import ToolError
+
+    token = current_resource_capability()
+    if token is None:
+        return None
+    request_id, owner, _ = _parse_resource_capability(token)
+    authority = validate_resource_capability(token, (), store)
+    attempt = DispatchAttempt(authority, request_id, owner, uuid.uuid4().hex)
+    if not authority.begin_resource_dispatch(request_id, owner_token=owner, dispatch_id=attempt.dispatch_id):
+        raise ToolError("resource_dispatch_record_failed", "Could not persist pre-spawn ownership evidence.")
+    return attempt
+
+
+def settle_owned_child_capacity(*, ownership_backend: str) -> None:
+    """After owned tree cleanup, reclaim only identity-verified dead child permits.
+
+    A quarantined parent remains an operator reconciliation boundary. Never
+    clear its evidence implicitly just because a child has exited.
+    """
+    token = current_resource_capability()
+    if token is None:
+        return
+    from core.workflow_store import WorkflowStore
+
+    request_id, owner_token, db_path = _parse_resource_capability(token)
+    authority = WorkflowStore(db_path, recover=False)
+    request = authority.resource_request(request_id)
+    if request["owner_token"] != owner_token or request["state"] != "active":
+        return
+    authority.release_dead_resource_capacity(
+        request_id, owner_token=owner_token,
+        settle_timeout_sec=1.5 if ownership_backend == "windows_job" else 0.0,
+    )
+
+
 def resource_requires_native_ownership(token: str | None = None, store: WorkflowStore | None = None) -> bool:
     from core.errors import ToolError
 
@@ -316,6 +389,7 @@ def managed_resource_claims(
     store: WorkflowStore | None = None,
     quarantine_on_error: bool = False,
     cancel_event: threading.Event | None = None,
+    active_job_limit: int | None = None,
 ) -> Iterator[str]:
     """Coordinate one managed action or safely reuse an active parent capability."""
 
@@ -332,12 +406,25 @@ def managed_resource_claims(
         except Exception as exc:
             raise ToolError("process_cleanup_incomplete", "Resource ownership quarantine could not be persisted.") from exc
 
+    deadline = time.monotonic() + max(0.001, timeout_sec)
+    last_hint: str | None = None
+
+    def check_dispatch_boundary() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise ToolError("resource_admission_cancelled", "Resource admission was cancelled before dispatch.")
+        if time.monotonic() >= deadline:
+            raise ToolError(
+                "resource_admission_timeout", "Timed out waiting for managed resources. This operation was not started.",
+                hint=last_hint or "The admission deadline expired before dispatch. Check server_health and retry only if appropriate.",
+            )
+
     canonical = canonical_claims(claims)
     if not canonical:
         raise ToolError("empty_resource_claims", "Managed resource coordination requires at least one claim.")
     inherited = current_resource_capability()
     if inherited is not None:
         authority = validate_resource_capability(inherited, canonical, store)
+        check_dispatch_boundary()
         try:
             yield inherited
         except BaseException as exc:
@@ -353,40 +440,40 @@ def managed_resource_claims(
     request_id = f"native-resource-{uuid.uuid4().hex}"
     owner_token = f"native-owner-{os.getpid()}-{psutil.Process().create_time():.6f}-{uuid.uuid4().hex}"
     capability = make_resource_capability(request_id, owner_token, claim_store.path)
-    deadline = time.monotonic() + max(0.001, timeout_sec)
     admitted = False
+    dispatch_allowed = False
     release_on_exit = True
     admission_started = time.perf_counter()
     try:
         while True:
-            if cancel_event is not None and cancel_event.is_set():
-                claim_store.release_resource_request(request_id, owner_token=owner_token)
-                raise ToolError("resource_admission_cancelled", "Resource admission was cancelled before dispatch.")
+            check_dispatch_boundary()
             result = claim_store.reserve_resource_claims(
                 request_id=request_id,
                 owner_token=owner_token,
                 claims=canonical,
                 category=category,
+                active_job_limit=active_job_limit,
             )
             if result["admitted"] is True:
                 admitted = True
+                check_dispatch_boundary()
                 break
             reason = result.get("reason")
             remaining = deadline - time.monotonic()
-            hint = None
-            if reason == "resource_quarantined" or remaining <= 0:
-                hint = {
-                    "resource_conflict": "Another managed operation already holds a conflicting claim. Check server_health and job_status.",
-                    "older_conflicting_request": "An older conflicting request is ahead in the queue. Check server_health.",
-                    "resource_policy_incompatible": "Check that the server and its workers use the same resource policy.",
-                    "resource_quarantined": "Check server_health and reconcile the quarantined claim before retrying.",
-                }.get(reason or "")
-                blocker = result.get("blocker")
-                if blocker and hint:
-                    age_sec = blocker["age_sec"]
-                    age = f", request age {age_sec}s" if age_sec is not None else ""
-                    wait_sec = time.perf_counter() - admission_started
-                    hint = f"Waited {wait_sec:.2f}s. Blocker {blocker['category']} ({blocker['state']}{age}). {hint}"
+            hint = {
+                "resource_conflict": "Another managed operation already holds a conflicting claim. Check server_health and job_status.",
+                "job_capacity_exhausted": "Durable job resource capacity is exhausted. Check active and quarantined job claims.",
+                "older_conflicting_request": "An older conflicting request is ahead in the queue. Check server_health.",
+                "resource_policy_incompatible": "Check that the server and its workers use the same resource policy.",
+                "resource_quarantined": "Check server_health and reconcile the quarantined claim before retrying.",
+            }.get(reason or "")
+            blocker = result.get("blocker")
+            if blocker and hint:
+                age_sec = blocker["age_sec"]
+                age = f", request age {age_sec}s" if age_sec is not None else ""
+                wait_sec = time.perf_counter() - admission_started
+                hint = f"Waited {wait_sec:.2f}s. Blocker {blocker['category']} ({blocker['state']}{age}). {hint}"
+            last_hint = hint
             if reason == "resource_quarantined":
                 raise ToolError(
                     "resource_quarantined",
@@ -402,11 +489,13 @@ def managed_resource_claims(
             time.sleep(min(0.05, remaining))
         record_timing("claim_wait", (time.perf_counter() - admission_started) * 1_000)
         with resource_capability(capability):
+            check_dispatch_boundary()
+            dispatch_allowed = True
             yield capability
     except BaseException as exc:
-        if not admitted:
+        if not dispatch_allowed:
             record_timing("claim_wait", (time.perf_counter() - admission_started) * 1_000, ok=False)
-        if admitted and not isinstance(exc, NativeOwnershipRequiredError) and (
+        if dispatch_allowed and not isinstance(exc, NativeOwnershipRequiredError) and (
             quarantine_on_error or (isinstance(exc, ToolError) and exc.code == "process_cleanup_incomplete")
         ):
             # Do not release even if persisting quarantine fails: the active claim still fences conflicts.

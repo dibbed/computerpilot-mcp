@@ -165,6 +165,11 @@ def collect_resource_metrics(browser: dict[str, int | float]) -> dict[str, Any]:
     snapshot_stats = SEARCH_SNAPSHOTS.stats()
     background = background_stats()
     jobs = _job_metrics()
+    from core.job_policy import adaptive_capacity_snapshot
+
+    adaptive = adaptive_capacity_snapshot(
+        SETTINGS.state_dir / "jobs.sqlite3", SETTINGS.max_running_jobs, SETTINGS.adaptive_job_capacity,
+    )
     artifact_count, artifact_bytes = _files_usage(
         SETTINGS.state_dir / "artifacts", accept=lambda path: path.suffix.casefold() == ".bin"
     )
@@ -221,6 +226,7 @@ def collect_resource_metrics(browser: dict[str, int | float]) -> dict[str, Any]:
         "active_background_processes": background["running"],
         "tracked_background_processes": background["tracked"],
         **jobs,
+        "adaptive_job_capacity": adaptive,
         "active_processes": background["running"] + jobs["active_jobs"],
         "artifact_count": artifact_count,
         "artifact_bytes": artifact_bytes,

@@ -18,6 +18,7 @@ from typing import Any
 import psutil
 
 from core.config import PROJECT_ROOT, SETTINGS
+from core.jobs import JobStore
 from scripts.tunnel_runtime import TunnelRuntimeError, current_runtime
 
 _JSON_TAIL_BYTES = 512 * 1024
@@ -88,6 +89,36 @@ def latest_job_observation(path: Path) -> dict[str, Any] | None:
     if exit_code is not None and (not isinstance(exit_code, int) or isinstance(exit_code, bool)):
         return None
     return {"status": status, "updated": float(updated), "exit_code": exit_code}
+
+
+def job_execution_phases(store: JobStore, items: list[dict[str, Any]]) -> dict[str, str]:
+    """Bounded advisory phase projection; never expose specs or ownership tokens."""
+    ids = [str(item["job_id"]) for item in items[:100]]
+    if not ids:
+        return {}
+    try:
+        with closing(store.connect()) as db:
+            placeholders = ",".join("?" for _ in ids)
+            rows = {str(row["id"]): row for row in db.execute(
+                f"SELECT id,status,version,launch_token,dispatch_phase,pid FROM jobs WHERE id IN ({placeholders})", ids,
+            )}
+        waiting = store.resource_waiting_ids([str(row["id"]) for row in rows.values() if row["status"] == "queued"])
+    except (OSError, sqlite3.Error, ValueError, KeyError):
+        return {}
+    result: dict[str, str] = {}
+    for item in items[:100]:
+        job_id = str(item["job_id"])
+        row = rows.get(job_id)
+        if row is None or row["version"] != item["version"]:
+            continue
+        if row["status"] == "queued":
+            phase = "launch_reserved" if row["launch_token"] else "waiting_resources" if job_id in waiting else "awaiting_worker"
+        elif row["status"] == "running":
+            phase = "awaiting_admission" if row["dispatch_phase"] == "pending" else "process_started" if row["pid"] else "dispatching"
+        else:
+            phase = str(row["status"])
+        result[job_id] = phase
+    return result
 
 
 def build_identity(project_root: Path = PROJECT_ROOT) -> dict[str, Any]:

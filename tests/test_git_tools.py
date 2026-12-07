@@ -52,6 +52,20 @@ def test_git_status_diff_and_log_are_compact(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("reason", ["timed_out", "capture_complete"])
+def test_git_never_accepts_incomplete_zero_exit_as_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    from core.errors import ToolError
+    from tools.git import service
+
+    monkeypatch.setattr(service, "run_bounded", lambda *args, **kwargs: {
+        "ok": False, "exit_code": 0, "timed_out": reason == "timed_out",
+        "capture_complete": reason != "capture_complete", "stdout": {"text": "partial"}, "stderr": {"text": ""},
+    })
+    with pytest.raises(ToolError) as raised:
+        service.run_git(tmp_path, ["status"])
+    assert raised.value.code == "git_failed"
+
+
 def test_git_status_parses_rename_records(tmp_path: Path) -> None:
     _git(tmp_path, "init", "--quiet")
     _git(tmp_path, "config", "user.email", "mcp@example.invalid")

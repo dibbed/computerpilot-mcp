@@ -106,7 +106,7 @@ async def lifespan(server: Any) -> AsyncIterator[dict[str, Any]]:
     config_owned_manager = False
     if hasattr(server, "__dict__"):
         server.extension_config_error_code = None
-    if extension_manager is None and SETTINGS.extensions_enabled:
+    if extension_manager is None and SETTINGS.extensions_enabled and getattr(server, "tool_profile", None) not in {"observer", "sandbox"}:
         from core.extensions.config import load_extension_config
         from core.extensions.manager import ExtensionLifecycleManager
 

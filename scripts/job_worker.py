@@ -20,17 +20,18 @@ from core.config import SETTINGS
 from core.errors import ToolError
 from core.executor import _creation_flags
 from core.jobs import QUEUE_TIMEOUT_ERROR, JobStore, job_resource_claims
-from core.process_ownership import OwnedProcess, spawn_owned_process
+from core.process_ownership import OwnedProcess, spawn_owned_process, wait_for_owned_process
 from core.resource_claims import (
     RESOURCE_CAPABILITY_ENV,
     _parse_resource_capability,
-    current_resource_capability,
+    begin_owned_dispatch,
     managed_resource_claims,
     resource_capability,
     resource_requires_native_ownership,
     validate_resource_capability,
 )
 from core.timings import invocation_trace, timing_span
+from core.windows_job import NativeOwnershipRequiredError
 
 
 def _poll_interval(elapsed: float) -> float:
@@ -149,7 +150,6 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                 if not isinstance(inherited_capability, str) or not inherited_capability:
                     raise ToolError("resource_capability_invalid", "Internal resource capability is malformed.")
                 resource_stack.enter_context(resource_capability(inherited_capability))
-            has_parent_capability = current_resource_capability() is not None
             admission_timeout = float(spec["timeout_sec"])
             if row["queue_deadline"] is not None:
                 remaining = float(row["queue_deadline"]) - time.time()
@@ -163,6 +163,7 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                     db_path=path.parent / "workflows.sqlite3",
                     quarantine_on_error=True,
                     cancel_event=_DbCancellationEvent(db, job_id),
+                    active_job_limit=SETTINGS.max_running_jobs,
                 )
             )
             resource_authority = validate_resource_capability(capability, ())
@@ -170,12 +171,21 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
             env = os.environ.copy()
             env["PYTHONIOENCODING"] = spec["encoding"]
             env[RESOURCE_CAPABILITY_ENV] = capability
-            if not store.mark_may_dispatch(job_id, worker_pid=os.getpid(), worker_created=worker_created, db=db):
-                resource_stack.close()
-                resource_stack = None
-                _kick_successor(store)
-                return
+            require_native = resource_requires_native_ownership(capability, resource_authority)
             with (directory / "stdout.bin").open("ab") as stdout, (directory / "stderr.bin").open("ab") as stderr:
+                dispatch = begin_owned_dispatch(resource_authority)
+                # Perform potentially blocking preflight before the last durable
+                # no-effect boundary. A cancellation or expired queue must win
+                # here, before spawning an external process.
+                if not store.mark_may_dispatch(job_id, worker_pid=os.getpid(), worker_created=worker_created, db=db):
+                    if dispatch is not None:
+                        dispatch.settle()
+                    resource_stack.close()
+                    resource_stack = None
+                    _kick_successor(store)
+                    return
+                started = time.monotonic()
+                deadline = started + float(spec["timeout_sec"])
                 try:
                     with timing_span("process_spawn", metadata={"job_id": job_id}):
                         process = spawn_owned_process(
@@ -186,15 +196,18 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                             stdout=stdout,
                             stderr=stderr,
                             creationflags=_creation_flags(),
-                            require_native=resource_requires_native_ownership(capability, resource_authority),
+                            require_native=require_native,
                         )
-                except FileNotFoundError:
-                    # Popen rejected the executable before creating a child: no
-                    # external effect is possible and the fresh job claim must not
-                    # quarantine unrelated writers. Other spawn failures stay fenced.
+                except (FileNotFoundError, NativeOwnershipRequiredError):
+                    # These spawn failures precede execution of user code.
+                    # Other failures retain the unresolved dispatch evidence.
+                    if dispatch is not None:
+                        dispatch.settle()
                     resource_stack.close()
                     resource_stack = None
                     raise
+                if dispatch is not None:
+                    dispatch.record(process)
                 try:
                     created = psutil.Process(process.pid).create_time()
                     # Popen still identifies the original child. If it exited
@@ -203,52 +216,44 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                         created = None
                 except (psutil.Error, OSError):
                     created = None
-                # A fresh native job owns its claim and its process tree. Keep
-                # the recovery marker in the resource store as well as the job
-                # row. Never overwrite a parent capability's dispatch identity.
-                if not has_parent_capability and created is not None:
-                    resource_id, resource_owner, _ = _parse_resource_capability(capability)
-                    if not resource_authority.record_resource_dispatch(
-                        resource_id, owner_token=resource_owner, process_pid=process.pid, process_created=created,
-                    ):
-                        raise ToolError("resource_dispatch_record_failed", "Could not persist native job dispatch identity.")
                 _update(db, job_id, pid=process.pid, pid_created=created)
-                started = time.monotonic()
-                deadline = started + spec["timeout_sec"]
                 status = "succeeded"
                 capacity_identities = [(process.pid, created)] if created is not None else []
-                code: int | None = None
+
+                def cancelled() -> bool:
+                    row = db.execute("SELECT cancel_requested FROM jobs WHERE id=?", (job_id,)).fetchone()
+                    if row is None:
+                        raise RuntimeError("Durable job disappeared while its worker was running.")
+                    return bool(row[0])
+
                 with timing_span("process_execution", metadata={"job_id": job_id}):
-                    while code is None:
-                        now = time.monotonic()
-                        row = db.execute("SELECT cancel_requested FROM jobs WHERE id=?", (job_id,)).fetchone()
-                        if row is None:
-                            raise RuntimeError("Durable job disappeared while its worker was running.")
-                        cancelled = bool(row[0])
-                        if cancelled or now >= deadline:
-                            status = "cancelled" if cancelled else "timed_out"
-                            audit_action(
-                                "job_terminate_process_tree",
-                                target=str(process.pid),
-                                details={"job_id": job_id, "reason": status},
-                            )
-                            capacity_identities = _capacity_process_identities(process.pid, created)
-                            cleanup = process.terminate_tree(force=True)
-                            if cleanup.get("alive_pids"):
-                                raise ToolError("process_cleanup_incomplete", "Process-tree cleanup did not stop every child.")
-                            code = process.wait(timeout=5)
-                            break
-                        wait_for = min(_poll_interval(now - started), max(deadline - now, 0.001))
-                        try:
-                            code = process.wait(timeout=wait_for)
-                        except subprocess.TimeoutExpired:
-                            code = None
+                    code, reason = wait_for_owned_process(
+                        process, started=started, deadline=deadline,
+                        is_cancelled=cancelled, poll_interval=_poll_interval, clock=time.monotonic,
+                    )
+                    if reason is not None:
+                        status = reason
+                        audit_action(
+                            "job_terminate_process_tree",
+                            target=str(process.pid),
+                            details={"job_id": job_id, "reason": status},
+                        )
+                        capacity_identities = _capacity_process_identities(process.pid, created)
+                        cleanup = process.terminate_tree(force=True)
+                        if cleanup.get("alive_pids"):
+                            raise ToolError("process_cleanup_incomplete", "Process-tree cleanup did not stop every child.")
+                        code = process.wait(timeout=5)
                 if status == "succeeded" and code != 0:
                     status = "failed"
                 process.close_ownership()
+                if dispatch is not None:
+                    dispatch.settle()
                 for capacity_pid, capacity_created in capacity_identities:
                     resource_authority.release_process_capacity(capacity_pid, capacity_created)
                 resource_id, resource_owner, _ = _parse_resource_capability(capability)
+                resource_authority.settle_owned_descendant_dispatches(
+                    resource_id, owner_token=resource_owner, identities=capacity_identities,
+                )
                 resource_authority.release_dead_resource_capacity(
                     resource_id,
                     owner_token=resource_owner,

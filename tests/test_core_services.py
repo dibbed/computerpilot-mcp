@@ -226,6 +226,176 @@ def test_background_siblings_keep_independent_ownership_and_output(tmp_path: Pat
         close_background_captures()
 
 
+def test_managed_background_holds_resources_until_tree_cleanup(tmp_path: Path) -> None:
+    from core.resource_claims import managed_resource_claims, path_claim
+    from core.workflow_store import WorkflowStore
+
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    held = path_claim(tmp_path / "held", "write")
+    free = path_claim(tmp_path / "free", "write")
+    ready = tmp_path / "ready"
+    result = start_background(
+        [sys.executable, "-c", "import sys,time;from pathlib import Path;Path(sys.argv[1]).touch();time.sleep(60)", str(ready)],
+        cwd=tmp_path, output_mode="tail", claims=(held,), admission_timeout_sec=5, resource_db=authority.path,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(.02)
+        assert ready.exists()
+        assert authority.health_summary()["active_resource_request_count"] == 1
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(authority.path)) as db:
+            assert db.execute("SELECT state,pid FROM resource_dispatch_attempts").fetchall() == [
+                ("recorded", result["pid"]),
+            ]
+        with managed_resource_claims((free,), category="test.independent", store=authority, timeout_sec=3):
+            assert background_output(result["pid"])["running"]
+        with pytest.raises(ToolError) as error:
+            with managed_resource_claims((held,), category="test.conflict", store=authority, timeout_sec=.1):
+                pytest.fail("Background resource escaped its owner")
+        assert error.value.code == "resource_admission_timeout"
+        terminate_process_tree(result["pid"], force=True)
+        deadline = time.monotonic() + 10
+        while authority.health_summary()["active_resource_request_count"] and time.monotonic() < deadline:
+            time.sleep(.02)
+        with managed_resource_claims((held,), category="test.reuse", store=authority, timeout_sec=3):
+            assert not background_output(result["pid"])["running"]
+            with closing(sqlite3.connect(authority.path)) as db:
+                assert db.execute("SELECT state FROM resource_dispatch_attempts").fetchall() == [("settled",)]
+    finally:
+        close_background_captures()
+    health = authority.health_summary()
+    assert health["active_resource_request_count"] == 0
+    assert health["pending_resource_request_count"] == 0
+    assert health["quarantined_resource_request_count"] == 0
+
+
+def test_background_shutdown_cancels_pending_admission_without_spawn(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core.resource_claims import managed_resource_claims, path_claim
+    from core.workflow_store import WorkflowStore
+
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    held = path_claim(tmp_path / "held", "write")
+    marker = tmp_path / "must-not-run"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with managed_resource_claims((held,), category="test.holder", store=authority, timeout_sec=5):
+            pending = pool.submit(
+                start_background,
+                [sys.executable, "-c", "from pathlib import Path;import sys;Path(sys.argv[1]).touch()", str(marker)],
+                cwd=tmp_path, output_mode="tail", claims=(held,), admission_timeout_sec=10, resource_db=authority.path,
+            )
+            deadline = time.monotonic() + 5
+            while not authority.health_summary()["pending_resource_request_count"] and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert authority.health_summary()["pending_resource_request_count"] == 1
+            close_background_captures()
+            with pytest.raises(ToolError) as raised:
+                pending.result(timeout=5)
+            assert raised.value.code == "resource_admission_cancelled"
+    assert not marker.exists()
+    assert authority.health_summary()["pending_resource_request_count"] == 0
+
+
+def test_background_failed_launch_releases_claim_and_rejects_inherited_owner(tmp_path: Path) -> None:
+    from core.resource_claims import managed_resource_claims, path_claim
+    from core.workflow_store import WorkflowStore
+
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    held = path_claim(tmp_path / "held", "write")
+    with pytest.raises(FileNotFoundError):
+        start_background([str(tmp_path / "nonexistent-executable")], cwd=tmp_path, output_mode="tail",
+                         claims=(held,), resource_db=authority.path)
+    health = authority.health_summary()
+    assert health["active_resource_request_count"] == health["quarantined_resource_request_count"] == 0
+    with managed_resource_claims((held,), category="test.holder", store=authority, timeout_sec=5):
+        with pytest.raises(ToolError) as raised:
+            start_background([sys.executable, "-c", "pass"], cwd=tmp_path, output_mode="tail",
+                             claims=(held,), resource_db=authority.path)
+        assert raised.value.code == "background_nested_unsupported"
+
+
+def test_managed_background_releases_after_natural_exit_without_output_poll(tmp_path: Path) -> None:
+    from core.resource_claims import path_claim
+    from core.workflow_store import WorkflowStore
+
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    result = start_background([sys.executable, "-c", "print('done')"], cwd=tmp_path, output_mode="tail",
+                              claims=(path_claim(tmp_path / "held", "write"),), resource_db=authority.path)
+    try:
+        deadline = time.monotonic() + 10
+        while authority.health_summary()["active_resource_request_count"] and time.monotonic() < deadline:
+            time.sleep(.02)
+        health = authority.health_summary()
+        assert health["active_resource_request_count"] == 0
+        assert health["quarantined_resource_request_count"] == 0
+        assert background_output(result["pid"])["exit_code"] == 0
+    finally:
+        close_background_captures()
+
+
+def test_background_public_api_coordinates_with_terminal_and_control_calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from dataclasses import replace
+
+    from mcp import Client
+    from mcp.server import MCPServer
+
+    from core import config
+    from core.workflow_store import WorkflowStore
+    from tools.process.registry import register as register_process
+    from tools.terminal.registry import register as register_terminal
+
+    monkeypatch.setattr(config, "SETTINGS", replace(config.SETTINGS, state_dir=tmp_path))
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    root = tmp_path / "workspace"
+    root.mkdir()
+
+    async def scenario() -> None:
+        server = MCPServer("background-mixed")
+        register_process(server)
+        register_terminal(server)
+        async with Client(server) as client:
+            start = await client.call_tool("run_background", {
+                "executable": sys.executable, "args": ["-c", "import time;time.sleep(60)"],
+                "cwd": str(root), "access": "declared", "resources": [{"path": "held"}],
+            })
+            assert start.structured_content and start.structured_content["ok"]
+            pid = start.structured_content["pid"]
+            assert start.structured_content["effective_access"] == "declared"
+            try:
+                pending = asyncio.create_task(client.call_tool("run_background", {
+                    "executable": sys.executable, "args": ["-c", "pass"],
+                    "cwd": str(root), "access": "declared", "resources": [{"path": "held"}],
+                    "admission_timeout_sec": 3,
+                }))
+                deadline = time.monotonic() + 2
+                while not authority.health_summary()["pending_resource_request_count"] and time.monotonic() < deadline:
+                    await asyncio.sleep(.02)
+                assert not pending.done()
+                output = await asyncio.wait_for(client.call_tool("process_output", {"pid": pid}), timeout=2)
+                assert output.structured_content and output.structured_content["running"]
+                cmd = await client.call_tool("run_process", {
+                    "executable": sys.executable, "args": ["-c", "print('independent')"],
+                    "cwd": str(root), "access": "declared", "resources": [{"path": "free"}], "timeout_sec": 5,
+                })
+                assert cmd.structured_content and cmd.structured_content["ok"]
+                result = await pending
+                assert result.structured_content and result.structured_content["error"] == "resource_admission_timeout"
+            finally:
+                await client.call_tool("kill_process", {"pid": pid, "force": True})
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        close_background_captures()
+    assert authority.health_summary()["active_resource_request_count"] == 0
+
+
 def test_background_output_is_unlimited_by_default(tmp_path: Path) -> None:
     expected = "b" * 600_000
     started = start_background(

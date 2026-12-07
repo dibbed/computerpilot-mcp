@@ -177,6 +177,9 @@ async def collect_server_health(
     )
     resource_usage = resources.pop("budgets")
     degraded_reasons: list[str] = []
+    schema_incompatible = workflow_health.get("workflow_schema_compatible") is False
+    if schema_incompatible:
+        degraded_reasons.append("workflow_schema_incompatible")
     if lsp_snapshot["quarantined"]:
         degraded_reasons.append("lsp_ownership_unresolved")
     if not lsp_snapshot["available"]:
@@ -200,7 +203,7 @@ async def collect_server_health(
         degraded_reasons.append("resource_pressure")
     if sum(extensions[f"{state}_count"] for state in ("failed", "degraded", "unreachable")):
         degraded_reasons.append("extension_unavailable")
-    if resource_pressure == "critical":
+    if resource_pressure == "critical" or schema_incompatible:
         health_status = "unhealthy"
     elif degraded_reasons:
         health_status = "degraded"

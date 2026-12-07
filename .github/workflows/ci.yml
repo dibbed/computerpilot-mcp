@@ -56,6 +56,9 @@ jobs:
       - name: Lint with Ruff
         run: python -m ruff check .
 
+      - name: Enforce complexity regression budget
+        run: python -m scripts.complexity_budget
+
       - name: Type check with Mypy
         run: python -m mypy core tools scripts tests
 
@@ -68,6 +71,9 @@ jobs:
       - name: Verify Windows durable-job ownership
         if: runner.os == 'Windows'
         run: python -m pytest -o addopts= -q tests/test_job_worker.py::test_successful_root_exit_settles_dead_descendant_capacity --tb=short --basetemp=.pytest-ownership
+
+      - name: Run isolated concurrency and recovery soak
+        run: python -m scripts.workflow_soak --workflows 30 --failures 4 --uncertain 4 --restarts 2 --durable-jobs 8 --json
 
       - name: Run test suite with Pytest
         run: python -m pytest --junitxml=.pytest-results.xml

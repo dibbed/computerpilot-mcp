@@ -14,6 +14,13 @@ import pytest
 from scripts import tunnel_runtime as module
 
 
+@pytest.fixture(autouse=True)
+def _explicit_tunnel_fixture_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each test supplies a disposable project root. Do not let the
+    # suite-wide fallback state directory override those explicit roots.
+    monkeypatch.delenv("MCP_STATE_DIR", raising=False)
+
+
 class FakeResponse(io.BytesIO):
     def __enter__(self) -> FakeResponse:
         return self

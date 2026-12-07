@@ -15,6 +15,34 @@ from scripts.panel_data import (
 )
 
 
+def test_job_phase_projection_distinguishes_blocked_reserved_and_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    from contextlib import closing
+
+    from core import job_scheduler
+    from core.jobs import JobStore
+    from core.resource_claims import path_claim
+
+    monkeypatch.setattr(job_scheduler, "ensure_job_scheduler", lambda store: None)
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    shared = path_claim(tmp_path / "shared", "write")
+    other = path_claim(tmp_path / "other", "write")
+    ids = [str(store.submit([sys.executable, "-V"], tmp_path, 15, f"phase-{i}",
+                            parallel_resources=(claim,))["job_id"]) for i, claim in enumerate((shared, shared, other))]
+    reserved, _ = store.reserve_worker_launches(max_running=1)
+    assert reserved[0][0] == ids[0]
+    items = store.list(0, 10)["items"]
+    phases = panel_data.job_execution_phases(store, items)
+    assert phases == {ids[0]: "launch_reserved", ids[1]: "waiting_resources", ids[2]: "awaiting_worker"}
+    with closing(store.connect()) as db, db:
+        db.execute(
+            "UPDATE jobs SET status='running',launch_token=NULL,dispatch_phase='may_dispatch',pid=12345,version=version+1 WHERE id=?",
+            (ids[0],),
+        )
+    # A stale snapshot never gets a phase from a different version.
+    assert ids[0] not in panel_data.job_execution_phases(store, items)
+
+
 def test_config_snapshot_exposes_backup_count_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(panel_data, "SETTINGS", replace(panel_data.SETTINGS, backup_max_count=123))
 

@@ -14,6 +14,52 @@ from core.errors import ToolError
 from core.process_ownership import NativeOwnershipRequiredError, spawn_owned_process
 
 
+@pytest.mark.parametrize("scenario,expected", [
+    ("expired_before_wait", (None, "timed_out")),
+    ("cancel_before_wait", (None, "cancelled")),
+    ("late_success", (0, "timed_out")),
+    ("on_time_failure", (7, None)),
+    ("poll_then_cancel", (None, "cancelled")),
+    ("poll_then_expire", (None, "timed_out")),
+])
+def test_shared_owned_process_wait_enforces_observed_deadline(
+    scenario: str, expected: tuple[int | None, str | None],
+) -> None:
+    now = [0.0]
+    cancelled = [False]
+    waits: list[float] = []
+
+    class Process:
+        def wait(self, timeout: float) -> int:
+            waits.append(timeout)
+            assert 0 < timeout <= 0.25
+            if scenario == "late_success":
+                now[0] = 2.0
+                return 0
+            if scenario == "on_time_failure":
+                now[0] = .5
+                return 7
+            if scenario == "poll_then_cancel":
+                cancelled[0] = True
+                raise subprocess.TimeoutExpired("fixture", timeout)
+            if scenario == "poll_then_expire":
+                now[0] = 1.0
+                raise subprocess.TimeoutExpired("fixture", timeout)
+            pytest.fail("Expired or cancelled work reached wait")
+
+    if scenario == "expired_before_wait":
+        now[0] = 1.0
+    if scenario == "cancel_before_wait":
+        cancelled[0] = True
+    result = process_ownership.wait_for_owned_process(
+        cast(process_ownership.OwnedProcess, Process()),
+        started=0, deadline=1, is_cancelled=lambda: cancelled[0],
+        poll_interval=lambda _: .25, clock=lambda: now[0],
+    )
+    assert result == expected
+    assert len(waits) == (0 if scenario.endswith("before_wait") else 1)
+
+
 @pytest.mark.parametrize("force", [False, True])
 @pytest.mark.parametrize("root_present", [False, True])
 def test_posix_termination_reaps_descendants_in_separate_sessions(

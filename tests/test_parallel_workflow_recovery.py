@@ -99,6 +99,56 @@ def test_restart_recovers_every_branch_and_keeps_possible_effect_fenced(tmp_path
         )
 
 
+@pytest.mark.parametrize("phase", ["prepared", "terminal"])
+def test_restart_never_releases_workflow_with_unsettled_dispatch_ledger(tmp_path: Path, phase: str) -> None:
+    from core.resource_claims import path_claim
+
+    store, workflow_id, token, operations = _running(tmp_path)
+    operation_id = operations[0]["operation_id"]
+    request_id, owner = "ledger", "workflow-owner"
+    attempt = store.claim_ready_operation_with_resources(
+        operation_id, lease_token=token, owner_id="worker", execution_id="execution",
+        global_limit=3, request_id=request_id, resource_owner_token=owner,
+        claims=(path_claim(tmp_path / "target", "write"),),
+    )
+    assert attempt is not None
+    prepared = store.prepare_operation_attempt(
+        operation_id, expected_version=attempt["version"], attempt_token=attempt["attempt_token"],
+        lease_token=token, intent_evidence=None, postcondition=None,
+    )
+    assert store.begin_resource_dispatch(request_id, owner_token=owner, dispatch_id="spawn")
+    if phase == "terminal":
+        dispatched = store.mark_operation_may_dispatch(
+            operation_id, expected_version=prepared["version"],
+            attempt_token=prepared["attempt_token"], lease_token=token,
+        )
+        store.complete_operation_attempt(
+            operation_id, expected_version=dispatched["version"],
+            attempt_token=dispatched["attempt_token"], lease_token=token, final_state=OperationState.SUCCEEDED,
+        )
+    _expire(store, workflow_id)
+    recovered = WorkflowStore(store.path)
+    assert recovered.resource_request(request_id)["state"] == "quarantined"
+    assert recovered.active_admissions(workflow_id)
+    assert recovered.get_operation(operation_id)["state"] == "uncertain"
+
+
+def test_dispatch_begin_rejects_expired_workflow_authority(tmp_path: Path) -> None:
+    from core.resource_claims import path_claim
+
+    store, workflow_id, token, operations = _running(tmp_path)
+    attempt = store.claim_ready_operation_with_resources(
+        operations[0]["operation_id"], lease_token=token, owner_id="worker", execution_id="execution",
+        global_limit=3, request_id="ledger", resource_owner_token="owner",
+        claims=(path_claim(tmp_path / "target", "write"),),
+    )
+    assert attempt is not None
+    _expire(store, workflow_id)
+    assert not store.begin_resource_dispatch("ledger", owner_token="owner", dispatch_id="late")
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT COUNT(*) FROM resource_dispatch_attempts").fetchone()[0] == 0
+
+
 def test_resolution_of_one_branch_preserves_sibling_uncertainty(tmp_path: Path) -> None:
     store, workflow_id, token, operations = _running(tmp_path)
     for operation in operations[:2]:

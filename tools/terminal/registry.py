@@ -21,34 +21,16 @@ from core.config import PROJECT_ROOT, resolve_path
 from core.errors import ToolError
 from core.executor import run_bounded
 from core.operation_control import OPERATIONS, cancellation_audit_target, run_cancellable_operation
-from core.resource_claims import ResourceClaim, coordination_claim, managed_resource_claims, path_claim
+from core.resource_claims import ResourceClaim, managed_resource_claims
 from core.tooling import OPEN_WORLD_WRITE, READ_ONLY, compact_errors
-from tools.jobs.registry import JobResourceSpec
+from tools.jobs.registry import CommandAccess, JobResourceSpec
+from tools.jobs.registry import command_claims as _command_claims
 
-CommandAccess = Literal["auto", "exclusive", "read", "declared"]
 _ACCESS_DESCRIPTION = (
     "Auto scopes writes to cwd or supplied resources. Declared requires explicit resources. "
     "Use exclusive for unknown/global effects. Legacy read is a compatibility hint and stays exclusive. "
     "Claims are cooperative, not isolation; declare all shared resources. Reports effective_access."
 )
-
-
-def _command_claims(
-    working: Path, access: CommandAccess, resources: list[JobResourceSpec] | None,
-) -> tuple[list[ResourceClaim], str]:
-    if access in {"read", "exclusive"}:
-        if resources is not None:
-            raise ToolError("command_resource_mode_invalid", "Resources require access='auto' or 'declared'.")
-        return [coordination_claim(exclusive=True), path_claim(working, "write", scope="subtree")], "exclusive"
-    if resources is None and access == "auto":
-        return [coordination_claim(), path_claim(working, "write", scope="subtree")], "workspace"
-    if not resources:
-        raise ToolError("command_resource_mode_invalid", "Declared access requires explicit resource claims.")
-    claims = [coordination_claim(), path_claim(working, "read")]
-    for resource in resources:
-        path = Path(resource.path)
-        claims.append(path_claim(path if path.is_absolute() else working / path, resource.mode, scope=resource.scope))
-    return claims, "declared"
 
 
 def _cwd(value: str | None) -> Path:

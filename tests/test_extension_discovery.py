@@ -33,7 +33,7 @@ def prepared_server(
 
 
 @pytest.mark.parametrize("profile", tuple(PROFILE_DOMAINS))
-def test_nine_profiles_preserve_native_catalog_and_report_only_approved_live_external_counts(
+def test_profiles_preserve_native_catalog_and_report_only_approved_live_external_counts(
     profile: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     server, manager, session = prepared_server(profile, monkeypatch)
@@ -46,11 +46,17 @@ def test_nine_profiles_preserve_native_catalog_and_report_only_approved_live_ext
         native_now = [tool for tool in listed if not tool.name.startswith("external.")]
         assert [tool.model_dump() for tool in native_now] == [tool.model_dump() for tool in native]
         external = [tool for tool in listed if tool.name.startswith("external.")]
-        assert len(external) == 1
+        expected_external = 0 if profile in {"observer", "sandbox"} else 1
+        assert len(external) == expected_external
+        if not expected_external:
+            denied = await server.call_tool(manager.list_tools()[0].public_name, {})
+            assert isinstance(denied, types.CallToolResult) and denied.is_error
         domains = await server.call_tool("discover_tool_domains", {})
         assert isinstance(domains, types.CallToolResult) and domains.structured_content
         assert domains.structured_content["profiles"] == {name: list(values) for name, values in PROFILE_DOMAINS.items()}
-        assert domains.structured_content["tool_counts"] == {"native": len(native), "external": 1, "total": len(native) + 1}
+        assert domains.structured_content["tool_counts"] == {
+            "native": len(native), "external": expected_external, "total": len(native) + expected_external,
+        }
         if profile == "minimal":
             assert "write_file" in {tool.name for tool in native}
         session.send_request.assert_not_awaited()

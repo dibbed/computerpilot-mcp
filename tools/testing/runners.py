@@ -471,6 +471,15 @@ def _test_environment(home: Path) -> dict[str, str]:
     return result
 
 
+def _expired_test_result(started: float) -> dict[str, Any]:
+    return {
+        "ok": False, "exit_code": None, "timed_out": True, "required_unknown": True,
+        "execution_uncertain": False, "diagnostics": [], "passed": 0, "failed": 0,
+        "errors": 0, "skipped": 0, "summary": "Test outcome is unknown.",
+        "duration_ms": round((time.monotonic() - started) * 1000, 1),
+    }
+
+
 def run_project_tests(
     spec: RunnerSpec, *, targets: list[Path], deadline: float, diagnostic_cap: int,
 ) -> dict[str, Any]:
@@ -485,9 +494,16 @@ def run_project_tests(
     # No path or OS access here: fail unsupported versions before resource admission.
     # The bound runner identity and version are still rechecked before dispatch.
     _validate_pinned_runner_version(spec)
-    return run_native_operation("verify_changes", str(spec.package_root), lambda: _run_project_tests(
-        spec, targets=targets, deadline=deadline, diagnostic_cap=diagnostic_cap, started=started,
-    ))
+    if deadline <= time.monotonic():
+        return _expired_test_result(started)
+    try:
+        return run_native_operation("verify_changes", str(spec.package_root), lambda: _run_project_tests(
+            spec, targets=targets, deadline=deadline, diagnostic_cap=diagnostic_cap, started=started,
+        ))
+    except ToolError as exc:
+        if exc.code == "resource_admission_timeout" and time.monotonic() >= deadline:
+            return _expired_test_result(started)
+        raise
 
 
 def _run_project_tests(
@@ -502,8 +518,11 @@ def _run_project_tests(
         "ok": True, "exit_code": None, "timed_out": False, "required_unknown": False,
         "execution_uncertain": False, "diagnostics": [],
     }
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return _expired_test_result(started)
     with managed_path_claims(
-        spec.package_root, category="native.testing.project", scope="subtree", timeout_sec=max(0.001, deadline - started),
+        spec.package_root, category="native.testing.project", scope="subtree", timeout_sec=remaining,
     ):
         with tempfile.TemporaryDirectory(prefix="computerpilot-tests-") as temporary:
             owned_root = Path(temporary).resolve(strict=True)

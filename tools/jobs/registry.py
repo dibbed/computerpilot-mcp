@@ -23,7 +23,7 @@ from core.jobs import (
     JobStore,
     lazy_job_store,
 )
-from core.resource_claims import ResourceClaim, path_claim
+from core.resource_claims import ResourceClaim, coordination_claim, path_claim
 from core.response_models import JobStatus, JobStatusResult, validate_tool_output
 from core.timings import record_timing, timings_enabled
 from core.tooling import DESTRUCTIVE, OPEN_WORLD_WRITE, READ_ONLY, compact_errors
@@ -37,6 +37,28 @@ class JobResourceSpec(BaseModel):
     path: str = Field(min_length=1, max_length=32767)
     mode: Literal["read", "write"] = "write"
     scope: Literal["exact", "subtree"] = "exact"
+
+
+CommandAccess = Literal["auto", "exclusive", "read", "declared"]
+
+
+def command_claims(
+    working: Path, access: CommandAccess, resources: list[JobResourceSpec] | None,
+) -> tuple[list[ResourceClaim], str]:
+    """Shared direct/background command admission policy."""
+    if access in {"read", "exclusive"}:
+        if resources is not None:
+            raise ToolError("command_resource_mode_invalid", "Resources require access='auto' or 'declared'.")
+        return [coordination_claim(exclusive=True), path_claim(working, "write", scope="subtree")], "exclusive"
+    if resources is None and access == "auto":
+        return [coordination_claim(), path_claim(working, "write", scope="subtree")], "workspace"
+    if not resources:
+        raise ToolError("command_resource_mode_invalid", "Declared access requires explicit resource claims.")
+    claims = [coordination_claim(), path_claim(working, "read")]
+    for resource in resources:
+        path = Path(resource.path)
+        claims.append(path_claim(path if path.is_absolute() else working / path, resource.mode, scope=resource.scope))
+    return claims, "declared"
 
 
 class BatchJobSpec(BaseModel):

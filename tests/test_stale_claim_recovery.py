@@ -96,6 +96,180 @@ def test_overlapping_dispatch_markers_never_prove_all_children_exited(tmp_path: 
                 child.wait(timeout=10)
 
 
+@pytest.mark.parametrize("recovery", ["startup", "lazy"])
+def test_dispatch_ledger_retains_each_root_until_all_are_dead(tmp_path: Path, recovery: str) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999999-123.000000-ledger"
+    _reserve(store, "ledger", owner)
+    children = [subprocess.Popen([sys.executable, "-c", "import time;time.sleep(60)"]) for _ in range(2)]
+    try:
+        for index, child in enumerate(children):
+            assert store.begin_resource_dispatch("ledger", owner_token=owner, dispatch_id=str(index))
+            assert store.record_dispatch_root(
+                "ledger", owner_token=owner, dispatch_id=str(index), process_pid=child.pid,
+                process_created=psutil.Process(child.pid).create_time(),
+                backend="windows_job" if os.name == "nt" else "posix_process_group",
+            )
+        children[1].kill()
+        children[1].wait(timeout=10)
+
+        def recover() -> None:
+            if recovery == "startup":
+                store.recover_interrupted()
+            else:
+                # The production lazy reconciler is rate limited; advance
+                # that observation boundary without a wall-clock sleep.
+                store._last_runtime_reconcile = float("-inf")
+                store.reserve_resource_claims(
+                    request_id="contender", owner_token="contender", claims=CLAIMS, category="test",
+                )
+
+        recover()
+        assert store.resource_request("ledger")["reason"] == "stale_native_owner_command_alive"
+        children[0].kill()
+        children[0].wait(timeout=10)
+        recover()
+        assert store.resource_request("ledger")["state"] == "released"
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+
+
+def test_dispatch_ledger_preserves_unrecorded_spawn_and_owner_fences(tmp_path: Path) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999999-123.000000-ledger"
+    _reserve(store, "ledger", owner)
+    assert store.begin_resource_dispatch("ledger", owner_token=owner, dispatch_id="finished")
+    assert store.settle_resource_dispatch("ledger", owner_token=owner, dispatch_id="finished")
+    assert not store.record_dispatch_root(
+        "ledger", owner_token=owner, dispatch_id="finished", process_pid=1234,
+        process_created=123.0, backend="windows_job",
+    )
+    assert store.begin_resource_dispatch("ledger", owner_token=owner, dispatch_id="unknown")
+    assert not store.settle_resource_dispatch("ledger", owner_token="wrong", dispatch_id="unknown")
+    store.recover_interrupted()
+    assert store.resource_request("ledger")["reason"] == "stale_native_owner_dispatch_unknown"
+    assert not store.settle_resource_dispatch("ledger", owner_token=owner, dispatch_id="unknown")
+
+
+def test_active_owner_cannot_release_unsettled_dispatch(tmp_path: Path) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "owner"
+    _reserve(store, "live", owner)
+    assert store.begin_resource_dispatch("live", owner_token=owner, dispatch_id="unsettled")
+    assert not store.release_resource_request("live", owner_token=owner)
+    row = store.resource_request("live")
+    assert row["state"] == "quarantined"
+    assert row["reason"] == "managed_effect_or_cleanup_unresolved"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_manual_resolution_cannot_release_known_live_dispatch_root(tmp_path: Path, legacy: bool) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999999-123.000000-manual"
+    _reserve(store, "manual", owner)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        created = psutil.Process(child.pid).create_time()
+        if legacy:
+            assert store.record_resource_dispatch("manual", owner_token=owner, process_pid=child.pid, process_created=created)
+        else:
+            assert store.begin_resource_dispatch("manual", owner_token=owner, dispatch_id="root")
+            assert store.record_dispatch_root(
+                "manual", owner_token=owner, dispatch_id="root", process_pid=child.pid,
+                process_created=created, backend="windows_job" if os.name == "nt" else "posix_process_group",
+            )
+        store.recover_interrupted()
+        with pytest.raises(ToolError) as raised:
+            store.resolve_quarantined_resource_request(
+                "manual", owner_token=owner, resolution="released", evidence="operator observed",
+            )
+        assert raised.value.code == "resource_children_unresolved"
+        assert store.resource_request("manual")["state"] == "quarantined"
+    finally:
+        child.kill()
+        child.wait(timeout=10)
+    assert store.resolve_quarantined_resource_request(
+        "manual", owner_token=owner, resolution="released", evidence="owned child exited",
+    )["state"] == "released"
+
+
+def test_child_quarantine_does_not_prevent_late_identity_and_settlement(tmp_path: Path) -> None:
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "owner"
+    _reserve(store, "parent", owner)
+    assert store.begin_resource_dispatch("parent", owner_token=owner, dispatch_id="root")
+    assert store.reserve_capacity(
+        admission_id="child", category="analyzer", owner_token="child-owner", weight=1,
+        limit=1, resource_request_id="parent", resource_owner_token=owner,
+    )["admitted"]
+    store.quarantine_capacity("child", owner_token="child-owner")
+    assert not store.begin_resource_dispatch("parent", owner_token=owner, dispatch_id="late")
+    assert store.record_dispatch_root(
+        "parent", owner_token=owner, dispatch_id="root", process_pid=1234,
+        process_created=123.0, backend="windows_job",
+    )
+    assert store.settle_resource_dispatch("parent", owner_token=owner, dispatch_id="root")
+    assert store.resource_request("parent")["state"] == "quarantined"
+    assert not store.release_resource_request("parent", owner_token=owner)
+
+
+def test_job_capacity_reconciles_dead_disjoint_native_owner(tmp_path: Path) -> None:
+    from core.resource_claims import path_claim
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "native-owner-999999-123.000000-jobcap"
+    assert store.reserve_resource_claims(
+        request_id="old", owner_token=owner, category="native.job",
+        claims=(path_claim(tmp_path / "a", "write"),), active_job_limit=1,
+    )["admitted"]
+    assert store.begin_resource_dispatch("old", owner_token=owner, dispatch_id="finished")
+    assert store.settle_resource_dispatch("old", owner_token=owner, dispatch_id="finished")
+    assert store.reserve_resource_claims(
+        request_id="new", owner_token="new", category="native.job",
+        claims=(path_claim(tmp_path / "b", "write"),), active_job_limit=1,
+    )["admitted"]
+    assert store.resource_request("old")["state"] == "released"
+
+
+def test_owned_cleanup_settles_only_verified_dead_descendant_dispatches(tmp_path: Path) -> None:
+    import sqlite3
+
+    store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = "owner"
+    _reserve(store, "parent", owner)
+    children = [subprocess.Popen([sys.executable, "-c", "import time;time.sleep(60)"]) for _ in range(2)]
+    try:
+        identities = [(child.pid, psutil.Process(child.pid).create_time()) for child in children]
+        for index, (pid, created) in enumerate(identities):
+            assert store.begin_resource_dispatch("parent", owner_token=owner, dispatch_id=str(index))
+            assert store.record_dispatch_root(
+                "parent", owner_token=owner, dispatch_id=str(index), process_pid=pid,
+                process_created=created, backend="windows_job" if os.name == "nt" else "posix_process_group",
+            )
+        assert store.begin_resource_dispatch("parent", owner_token=owner, dispatch_id="unknown")
+        children[0].kill()
+        children[0].wait(timeout=10)
+        assert store.settle_owned_descendant_dispatches("parent", owner_token="wrong", identities=identities) == 0
+        assert store.settle_owned_descendant_dispatches("parent", owner_token=owner, identities=identities) == 1
+        children[1].kill()
+        children[1].wait(timeout=10)
+        # A dead sibling absent from the ownership snapshot remains fenced.
+        assert store.settle_owned_descendant_dispatches("parent", owner_token=owner, identities=identities[:1]) == 0
+        with sqlite3.connect(store.path) as db:
+            assert dict(db.execute("SELECT dispatch_id,state FROM resource_dispatch_attempts")) == {
+                "0": "settled", "1": "recorded", "unknown": "pending",
+            }
+        assert not store.release_resource_request("parent", owner_token=owner)
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+
+
 def test_sequential_dispatch_markers_remain_recoverable(tmp_path: Path) -> None:
     store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
     owner = "native-owner-999999-123.000000-sequential"

@@ -11,9 +11,10 @@ import os
 import signal
 import subprocess
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import IO, Any, Protocol
+from typing import IO, Any, Literal, Protocol
 
 import psutil
 
@@ -54,6 +55,36 @@ class OwnedProcess(Protocol):
     def terminate_tree(self, *, force: bool = True) -> dict[str, Any]: ...
 
     def close_ownership(self) -> None: ...
+
+
+def wait_for_owned_process(
+    process: OwnedProcess,
+    *,
+    started: float,
+    deadline: float,
+    is_cancelled: Callable[[], bool],
+    poll_interval: Callable[[float], float],
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[int | None, Literal["cancelled", "timed_out"] | None]:
+    """Observe completion within one monotonic execution budget.
+
+    The caller starts the budget before spawning and owns termination/cleanup.
+    A completion first observed after the deadline is conservatively a timeout,
+    even if the exit code is zero. This is not a real-time kill guarantee.
+    """
+    while True:
+        if is_cancelled():
+            return None, "cancelled"
+        now = clock()
+        if now >= deadline:
+            return None, "timed_out"
+        try:
+            code = process.wait(timeout=min(poll_interval(now - started), deadline - now))
+        except subprocess.TimeoutExpired:
+            continue
+        if clock() >= deadline:
+            return code, "timed_out"
+        return code, None
 
 
 def posix_process_groups_enabled() -> bool:

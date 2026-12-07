@@ -49,6 +49,25 @@ When external extensions are enabled (`MCP_EXTENSIONS_ENABLED=true`), reviewed p
 
 Run it only under an account whose local permissions match the access you intend to grant.
 
+### Threat model and restricted observation
+
+The default `MCP_TOOL_PROFILE=full` intentionally retains the running account's ordinary OS access, including declared effects outside a command's working directory. There is no mandatory sandbox or workspace confinement. This is a trusted-owner configuration, not a least-privilege deployment for arbitrary remote clients. Resource and ownership fences remain mandatory correctness mechanisms.
+
+The optional `MCP_TOOL_PROFILE=sandbox` exposes a separate, deliberately narrow Windows Sandbox guest launcher. Host tools and external extensions are denied by dispatch. Guest network, clipboard, host shares, printer, microphone, camera and vGPU are disabled in the generated configuration, with Protected Client requested. The OS feature must be available; there is no host-command fallback. Launch acceptance is not isolation attestation or proof of guest completion. Configurations persist locally and must not contain credentials. This does not sandbox the MCP server itself, implement per-client identity, or make the full profile safe for untrusted clients. Actual guest isolation must be validated on the target Windows installation.
+
+The optional `MCP_TOOL_PROFILE=observer` is a static native dispatch allowlist, with external extensions rejected at startup and unavailable at dispatch. It does not confer per-client authentication or a filesystem access boundary. File observation can expose secrets; read operations may create local artifacts, and the runtime still maintains its own state.
+
+| Threat / failure | Existing control | Remaining boundary |
+|---|---|---|
+| Unapproved tool or extension dispatch | Native allowlist, extension eligibility, observer extension denial | Authenticate the endpoint; no general multi-tenant identity model |
+| Conflicting managed writes | Cooperative claims and durable admission | Arbitrary executable effects, hooks and external programs are not confined |
+| Process ownership loss or PID reuse | Creation-time evidence, native ownership, conservative recovery | Unverifiable effects may require operator reconciliation |
+| Credential exposure through files/output/logs | Private credential handling, extension redaction, metadata audit | Authorized filesystem reads and arbitrary commands can access account-readable secrets |
+| Untrusted Git hook/filter | Host-exclusive default; explicit repository mode only for reviewed effects | Neither mode is an OS sandbox |
+| Untrusted content influencing an agent | Treat tool output as data; restrict execution tools and require authorization | No complete prompt-injection defense |
+
+Use separate OS identities and least privilege for untrusted workloads. The current release does not provide an OS-level workspace sandbox or an independently certified security boundary.
+
 ## Network exposure
 
 The local Streamable HTTP endpoint and control panel bind to loopback by default.

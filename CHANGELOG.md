@@ -6,6 +6,38 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+### Fixed
+- Share monotonic execution deadline observation between durable workers and bounded commands, including spawn/bookkeeping time and late completion. Move the durable dispatch gate after ownership preflight.
+- Recheck cancellation and deadlines after resource admission; release late capacity permits before dispatch. Preserve redacted blocker diagnostics and avoid quarantining claims when no operation was dispatched.
+- Prevent newer competing scoped jobs from repeatedly bypassing the oldest known resource-blocked scoped job while independent jobs progress. Exclude host-exclusive and inherited-capability waiters from the new priority fence.
+- Preserve newer dispatch evidence with version-conditional reconciliation; do not infer death from inaccessible process identities or report orphan cancellation success after incomplete termination.
+
+### Added
+- Add an optional fail-closed Windows Sandbox guest-launch profile without changing the default full host profile.
+- Share adaptive launch pressure decisions in the job reservation transaction; expose effective cap freshness in resource health.
+- Atomically gate fresh native-job resource activation by active/quarantined job capacity, including bounded stale-owner recovery.
+- Enforce a measured Ruff C901 complexity regression budget in CI; retain existing debt as a named baseline.
+- Isolate short job/workflow status and cancellation calls from default SDK workers and long job waits.
+- Settle only verified dead descendant dispatch records after owned tree cancellation; preserve unmatched and unknown roots.
+- Preserve structured pre-dispatch deadline outcomes for project test runners; verify soak MCP restarts against the same retained workflow database.
+- Record empirical per-job p95 latency, dispatch observation coverage and sampled host available memory in independent job benchmarks.
+- Add workflow schema v13's durable per-dispatch root ledger, with pre-spawn intents and individual settlement; preserve legacy ambiguous evidence and prevent release while any managed attempt remains unsettled.
+- Fence DAG completion, lease-loss recovery and manual reconciliation against unresolved dispatch roots; surface schema incompatibility and dispatch counts in runtime health.
+- Isolate pytest default state, memory and tunnel directories before module imports and propagate isolated state to application subprocesses; retain the production defaults.
+- Keep the default full profile deliberately unsandboxed within the running OS account; verify explicit cross-directory effects in the real MCP API.
+- Atomically reserve dependency-ready DAG step capacity, resource claims and their attempt binding in one SQLite transaction. Reject stale lease decisions after writer-lock acquisition.
+- Consider live pending external resource requests before durable worker launch, and fence stale launch recovery against concurrent worker identity updates.
+- Separate terminal/background-start worker admission from the default SDK thread budget; settle dead child analyzer permits after native cleanup of active parent claims.
+- Require an isolated concurrency/recovery soak in CI and benchmark actual independent durable commands with observed dispatch concurrency and output evidence.
+- Coordinate public background commands with the same resource declarations as foreground commands, retaining claims through owned process settlement and cancelling pending admission on shutdown.
+- Add explicit trusted repository-scoped Git mutation admission; keep unknown hook/filter effects host-exclusive by default and protect linked-worktree metadata.
+- Add a restricted observer tool profile with native dispatch allowlisting and external extension denial.
+- Add optional advisory host-pressure job launch capacity and a panel execution-phase projection without changing persisted job status.
+- Extend the existing isolated workflow soak harness with independent jobs, bounded waits and resource leak checks; refuse nonempty roots.
+
+### Tests
+- Add controlled-clock, real-process, contention and fault-injection regression cases to existing test files. Keep end-to-end tracing focused on actual timeout/termination rather than subsecond admission timing.
+
 ## [0.11.0]
 
 ### Fixed

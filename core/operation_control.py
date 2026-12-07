@@ -24,6 +24,7 @@ from typing import Any, Literal
 
 import anyio
 import anyio.to_thread
+from anyio.lowlevel import RunVar
 
 from core.errors import ToolError
 
@@ -198,6 +199,35 @@ class OperationRegistry:
 
 
 OPERATIONS = OperationRegistry()
+_COMMAND_WORKER_LIMITER: RunVar[anyio.CapacityLimiter] = RunVar("computerpilot-command-workers")
+_CONTROL_WORKER_LIMITER: RunVar[anyio.CapacityLimiter] = RunVar("computerpilot-control-workers")
+_WAIT_WORKER_LIMITER: RunVar[anyio.CapacityLimiter] = RunVar("computerpilot-wait-workers")
+
+
+def _isolated_limiter(variable: RunVar[anyio.CapacityLimiter], limit: int) -> anyio.CapacityLimiter:
+    try:
+        return variable.get()
+    except LookupError:
+        limiter = anyio.CapacityLimiter(limit)
+        variable.set(limiter)
+        return limiter
+
+
+def control_worker_limiter() -> anyio.CapacityLimiter:
+    """Reserve bounded thread capacity for short status and cancellation calls."""
+    return _isolated_limiter(_CONTROL_WORKER_LIMITER, 8)
+
+
+def wait_worker_limiter() -> anyio.CapacityLimiter:
+    """Long job polling must not consume short control or general SDK workers."""
+    return _isolated_limiter(_WAIT_WORKER_LIMITER, 40)
+
+
+def command_worker_limiter() -> anyio.CapacityLimiter:
+    """Isolate command admission from the SDK's default worker-thread budget."""
+    from core.config import SETTINGS
+
+    return _isolated_limiter(_COMMAND_WORKER_LIMITER, SETTINGS.max_command_workers)
 
 
 async def run_cancellable_operation(
@@ -241,7 +271,7 @@ async def run_cancellable_operation(
             OPERATIONS.finish(handle, outcome, exit_code=result.get("exit_code"), timed_out=result.get("timed_out", False), error=error)
 
     try:
-        result = await anyio.to_thread.run_sync(worker, abandon_on_cancel=True)
+        result = await anyio.to_thread.run_sync(worker, abandon_on_cancel=True, limiter=command_worker_limiter())
         result.setdefault("operation_id", handle.operation_id)
         return result
     except anyio.get_cancelled_exc_class():

@@ -22,6 +22,7 @@ import psutil
 from core.artifacts import Delivery, deliver_file
 from core.config import SETTINGS
 from core.errors import ToolError
+from core.job_policy import HostPressureSample, apply_adaptive_capacity
 from core.resource_claims import (
     RESOURCE_CAPABILITY_ENV,
     ResourceClaim,
@@ -85,14 +86,45 @@ def job_resource_claims(spec: dict[str, Any]) -> tuple[ResourceClaim, ...]:
     ))
 
 
-def same_process(pid: int | None, created: float | None) -> bool:
-    if not pid or created is None:
+def _eligible_scoped_waiter(spec: dict[str, Any], claims: Sequence[ResourceClaim]) -> bool:
+    # Parent-capability jobs may be needed to release a holder. An exclusive
+    # waiter must not turn every unrelated long-lived job into a global fence.
+    return not spec.get("_resource_capability") and not any(
+        claim.kind == "coordination" and claim.mode == "write" for claim in claims
+    )
+
+
+def _known_job_conflict(
+    spec: dict[str, Any], wanted: tuple[ResourceClaim, ...],
+    occupying: Sequence[tuple[ResourceClaim, ...]], external: Sequence[tuple[ResourceClaim, ...]],
+) -> bool:
+    return any(claim_sets_conflict(wanted, held) for held in occupying) or (
+        not spec.get("_resource_capability") and any(claim_sets_conflict(wanted, held) for held in external)
+    )
+
+
+def _process_identity_alive(pid: int | None, created: float | None) -> bool | None:
+    """Distinguish verified death/PID reuse from inaccessible identity evidence."""
+    if not pid:
         return False
     try:
         process = psutil.Process(pid)
-        return abs(process.create_time() - created) < 0.01 and process.is_running()
-    except psutil.Error:
+        if created is None or not math.isfinite(created) or created <= 0:
+            return False if not process.is_running() else None
+        return (
+            abs(process.create_time() - created) < 0.01
+            and process.is_running()
+            and process.status() != psutil.STATUS_ZOMBIE
+        )
+    except psutil.NoSuchProcess:
         return False
+    except (psutil.Error, OSError):
+        return None
+
+
+def same_process(pid: int | None, created: float | None) -> bool:
+    """Return True only for a verified live identity; not a death-proof API."""
+    return _process_identity_alive(pid, created) is True
 
 
 def lazy_job_store(factory: Callable[[], JobStore]) -> Callable[[], JobStore]:
@@ -160,6 +192,11 @@ class JobStore:
                 db.execute(
                     "CREATE INDEX IF NOT EXISTS idx_jobs_status_launch_queue "
                     "ON jobs(status, launch_token, created, id)"
+                )
+                # The rowid suffix of this index provides insertion order when
+                # Windows wall-clock timestamps coincide.
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_jobs_status_launch_order ON jobs(status,launch_token,created)"
                 )
                 db.execute(f"PRAGMA user_version={JOB_SCHEMA_VERSION}")
                 db.commit()
@@ -325,26 +362,27 @@ class JobStore:
     ) -> list[dict[str, Any]]:
         """Check active processes outside the DB lock, then reconcile in one transaction."""
         now = time.time()
-        changes: list[tuple[str, str | None, float, str, str]] = []
+        changes: list[tuple[str, str | None, float, str, str, int]] = []
         for row in rows:
-            if row["status"] == "running" and not same_process(row["worker_pid"], row["worker_created"]):
-                status = "orphaned" if same_process(row["pid"], row["pid_created"]) else "interrupted"
-                changes.append((status, None, now, row["id"], "running"))
-            elif row["status"] == "orphaned" and not same_process(row["pid"], row["pid_created"]):
-                changes.append(("interrupted", None, now, row["id"], "orphaned"))
+            if row["status"] == "running" and _process_identity_alive(row["worker_pid"], row["worker_created"]) is False:
+                child = _process_identity_alive(row["pid"], row["pid_created"])
+                status = "interrupted" if child is False else "orphaned"
+                changes.append((status, None, now, row["id"], "running", row["version"]))
+            elif row["status"] == "orphaned" and _process_identity_alive(row["pid"], row["pid_created"]) is False:
+                changes.append(("interrupted", None, now, row["id"], "orphaned", row["version"]))
             elif (
                 row["status"] == "queued"
                 and row["queue_deadline"] is not None
                 and now >= float(row["queue_deadline"])
             ):
-                changes.append(("timed_out", QUEUE_TIMEOUT_ERROR, now, row["id"], "queued"))
+                changes.append(("timed_out", QUEUE_TIMEOUT_ERROR, now, row["id"], "queued", row["version"]))
         if not changes:
             return rows
 
         def apply(connection: sqlite3.Connection) -> list[dict[str, Any]]:
             with connection:
                 connection.executemany(
-                    "UPDATE jobs SET status=?,error=?,updated=?,version=version+1 WHERE id=? AND status=?",
+                    "UPDATE jobs SET status=?,error=?,updated=?,version=version+1 WHERE id=? AND status=? AND version=?",
                     changes,
                 )
                 ids = [change[3] for change in changes]
@@ -379,26 +417,26 @@ class JobStore:
     def _recover_stale_launch_reservations(self, db: sqlite3.Connection) -> None:
         now = time.time()
         rows = [dict(row) for row in db.execute(
-            "SELECT id,launch_token,launch_started,worker_pid,worker_created FROM jobs "
+            "SELECT id,launch_token,launch_started,worker_pid,worker_created,version FROM jobs "
             "WHERE status='queued' AND launch_token IS NOT NULL"
         )]
-        stale: list[tuple[float, str, str]] = []
+        stale: list[tuple[float, str, str, int]] = []
         for row in rows:
             started = row["launch_started"]
-            if same_process(row["worker_pid"], row["worker_created"]):
+            if _process_identity_alive(row["worker_pid"], row["worker_created"]) is not False:
                 continue
             if started is None or now - float(started) >= LAUNCH_RESERVATION_STALE_SEC:
-                stale.append((now, row["id"], row["launch_token"]))
+                stale.append((now, row["id"], row["launch_token"], row["version"]))
         if stale:
             with db:
                 db.executemany(
                     "UPDATE jobs SET launch_token=NULL,launch_started=NULL,worker_pid=NULL,worker_created=NULL,"
-                    "updated=?,version=version+1 WHERE id=? AND status='queued' AND launch_token=?",
+                    "updated=?,version=version+1 WHERE id=? AND status='queued' AND launch_token=? AND version=?",
                     stale,
                 )
 
     def _live_external_claims(self) -> list[tuple[ResourceClaim, ...]]:
-        """Advisory snapshot of live native and leased workflow holders; worker admission stays authoritative.
+        """Advisory snapshot of live external holders and pending contenders; worker admission stays authoritative.
 
         Ignore unverifiable/stale owners and inaccessible databases so authoritative
         admission can reconcile or report them. Read before the jobs write transaction
@@ -419,7 +457,7 @@ class JobStore:
                     "FROM workflow_resource_requests r JOIN workflow_resource_claims c ON r.request_id=c.request_id "
                     "LEFT JOIN workflows w ON w.workflow_id=r.workflow_id "
                     "LEFT JOIN workflow_leases l ON l.workflow_id=r.workflow_id "
-                    "WHERE r.state='active' AND r.category<>'native.job' "
+                    "WHERE r.state IN ('active','pending') AND r.category<>'native.job' "
                     "AND (r.owner_token LIKE 'native-owner-%' OR r.category='workflow_step')",
                     (datetime.now(timezone.utc).isoformat(timespec="milliseconds"),),
                 ).fetchall()
@@ -439,20 +477,23 @@ class JobStore:
         *,
         max_running: int,
         db: sqlite3.Connection | None = None,
+        pressure: HostPressureSample | None = None,
     ) -> tuple[list[tuple[str, str]], int]:
         """Reserve queued jobs for worker launch without exceeding active capacity."""
         if max_running < 1:
             raise ValueError("max_running must be positive.")
         if db is None:
             with closing(self.connect()) as connection:
-                return self.reserve_worker_launches(max_running=max_running, db=connection)
+                return self.reserve_worker_launches(max_running=max_running, db=connection, pressure=pressure)
 
         self._recover_stale_launch_reservations(db)
         self._reconcile_active_rows(db)
         external = self._live_external_claims()
-        now = time.time()
         db.execute("BEGIN IMMEDIATE")
         try:
+            if pressure is not None:
+                max_running = apply_adaptive_capacity(db, max_running, pressure)
+            now = time.time()
             db.execute(
                 "UPDATE jobs SET status='cancelled',launch_token=NULL,launch_started=NULL,updated=?,version=version+1 "
                 "WHERE status='queued' AND cancel_requested=1",
@@ -492,29 +533,33 @@ class JobStore:
                     claim.kind == "coordination" and claim.mode == "write"
                     for held in occupying for claim in held
                 ):
-                    cursor: tuple[float, str] | None = None
+                    cursor: tuple[float, int] | None = None
+                    oldest_waiter: tuple[ResourceClaim, ...] | None = None
                     while len(reservations) < available:
                         query = (
-                            "SELECT id,created,spec FROM jobs WHERE status='queued' "
+                            "SELECT id,created,spec,rowid AS queue_order FROM jobs WHERE status='queued' "
                             "AND launch_token IS NULL AND cancel_requested=0 "
                             "AND (queue_deadline IS NULL OR queue_deadline>?)"
                         )
                         params: tuple[Any, ...] = (now,)
                         if cursor is not None:
-                            query += " AND (created,id)>(?,?)"
+                            query += " AND (created,rowid)>(?,?)"
                             params = (now, *cursor)
-                        rows = list(db.execute(query + " ORDER BY created,id LIMIT 128", params))
+                        rows = list(db.execute(query + " ORDER BY created,rowid LIMIT 128", params))
                         if not rows:
                             break
                         for row in rows:
                             job_id = str(row["id"])
-                            cursor = (float(row["created"]), job_id)
+                            cursor = (float(row["created"]), int(row["queue_order"]))
                             spec = json.loads(row["spec"])
                             wanted = job_resource_claims(spec)
-                            if any(claim_sets_conflict(wanted, held) for held in occupying):
+                            if _known_job_conflict(spec, wanted, occupying, external):
+                                if oldest_waiter is None and _eligible_scoped_waiter(spec, wanted):
+                                    oldest_waiter = wanted
                                 continue
-                            if not spec.get("_resource_capability") and any(
-                                claim_sets_conflict(wanted, held) for held in external
+                            if (
+                                oldest_waiter is not None and not spec.get("_resource_capability")
+                                and claim_sets_conflict(wanted, oldest_waiter)
                             ):
                                 continue
                             token = uuid.uuid4().hex
@@ -591,9 +636,9 @@ class JobStore:
                     db=connection,
                 )
         self._reconcile_active_rows(db)
-        now = time.time()
         db.execute("BEGIN IMMEDIATE")
         try:
+            now = time.time()
             row = db.execute(
                 "SELECT status,cancel_requested,queue_deadline,launch_token FROM jobs WHERE id=?",
                 (job_id,),
@@ -683,7 +728,7 @@ class JobStore:
             return admitted
 
     def resource_waiting_ids(self, job_ids: Sequence[str]) -> set[str]:
-        """Best-effort view of queued jobs blocked by durable jobs or live native holders.
+        """Best-effort view of resource conflicts and oldest scoped-waiter priority.
 
         The authoritative status remains 'queued'. These advisory labels do not
         create new persisted states or consume worker slots.
@@ -700,18 +745,42 @@ class JobStore:
                 )
             ]
             placeholders = ",".join("?" for _ in job_ids)
+            if not held and not external:
+                return set()
+            now = time.time()
+            targets = list(db.execute(
+                f"SELECT id,created,spec,rowid AS queue_order FROM jobs WHERE status='queued' AND launch_token IS NULL "
+                f"AND cancel_requested=0 AND (queue_deadline IS NULL OR queue_deadline>?) "
+                f"AND id IN ({placeholders}) ORDER BY created,rowid",
+                (now, *job_ids),
+            ))
+            if not targets:
+                return set()
+            last = targets[-1]
             rows = db.execute(
-                f"SELECT id,spec FROM jobs WHERE status='queued' AND launch_token IS NULL "
-                f"AND cancel_requested=0 AND id IN ({placeholders})",
-                tuple(job_ids),
+                "SELECT id,created,spec,rowid AS queue_order FROM jobs WHERE status='queued' AND launch_token IS NULL "
+                "AND cancel_requested=0 AND (queue_deadline IS NULL OR queue_deadline>?) "
+                "AND (created,rowid)<=(?,?) ORDER BY created,rowid",
+                (now, last["created"], last["queue_order"]),
             )
-            blocked: set[str] = set()
+            oldest_waiter: tuple[ResourceClaim, ...] | None = None
+            oldest_key: tuple[float, int] | None = None
             for row in rows:
                 spec = json.loads(row["spec"])
                 wanted = job_resource_claims(spec)
-                if any(claim_sets_conflict(wanted, claim) for claim in held) or (
-                    not spec.get("_resource_capability")
-                    and any(claim_sets_conflict(wanted, claim) for claim in external)
+                if _eligible_scoped_waiter(spec, wanted) and _known_job_conflict(spec, wanted, held, external):
+                    oldest_waiter = wanted
+                    oldest_key = (float(row["created"]), int(row["queue_order"]))
+                    break
+            blocked: set[str] = set()
+            for row in targets:
+                spec = json.loads(row["spec"])
+                wanted = job_resource_claims(spec)
+                if _known_job_conflict(spec, wanted, held, external) or (
+                    oldest_waiter is not None and oldest_key is not None
+                    and (float(row["created"]), int(row["queue_order"])) > oldest_key
+                    and not spec.get("_resource_capability")
+                    and claim_sets_conflict(wanted, oldest_waiter)
                 ):
                     blocked.add(str(row["id"]))
             return blocked
@@ -912,11 +981,16 @@ class JobStore:
 
         if orphan is not None:
             pid, created = orphan
-            if same_process(pid, created):
+            identity = _process_identity_alive(pid, created)
+            if identity is None:
+                raise ToolError("process_identity_unavailable", "Cannot verify orphaned job identity; cancellation remains requested.")
+            if identity is True:
                 from core.executor import terminate_process_tree
                 assert pid is not None
                 assert created is not None
-                terminate_process_tree(pid, force=True, expected_created=created)
+                cleanup = terminate_process_tree(pid, force=True, expected_created=created)
+                if cleanup.get("alive_pids"):
+                    raise ToolError("process_cleanup_incomplete", "Orphaned job termination is incomplete; cancellation remains requested.")
             with closing(self.connect()) as db, db:
                 db.execute(
                     "UPDATE jobs SET status='cancelled',updated=?,version=version+1 "

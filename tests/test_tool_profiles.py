@@ -69,6 +69,128 @@ def test_hidden_native_tool_is_denied_before_dispatch_even_if_registered() -> No
     assert calls == []
 
 
+def test_observer_profile_denies_native_mutation_and_external_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typing import cast
+    from unittest.mock import Mock
+
+    from mcp.types import CallToolResult
+
+    from core.extensions.bridge import ExtensionMCPServer
+    from core.tool_profiles import OBSERVER_TOOLS
+
+    monkeypatch.setattr(registry, "SETTINGS", replace(
+        registry.SETTINGS, tool_profile="observer", native_read_batch_enabled=False, extensions_enabled=False,
+    ))
+
+    async def scenario() -> None:
+        server = cast(ExtensionMCPServer, registry.create_server())
+        assert {tool.name for tool in await server.list_tools()} == OBSERVER_TOOLS
+        manager = Mock()
+        server.extension_manager = manager
+        assert not server.external_tools()
+        for name in ("write_file", "run_process", "submit_job", "workflow_execute", "external.fixture.run"):
+            result = await server.call_tool(name, {})
+            assert isinstance(result, CallToolResult)
+            assert result.is_error
+        manager.list_tools.assert_not_called()
+        manager.execute_guarded_call.assert_not_called()
+
+    asyncio.run(scenario())
+    monkeypatch.setattr(registry, "SETTINGS", replace(registry.SETTINGS, extensions_enabled=True))
+    with pytest.raises(ToolError) as raised:
+        registry.create_server()
+    assert raised.value.code == "observer_extensions_forbidden"
+
+
+def test_sandbox_profile_is_guest_only_and_fails_closed_when_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    from typing import cast
+    from unittest.mock import Mock
+
+    from mcp.types import CallToolResult
+
+    from core import sandbox
+    from core.extensions.bridge import ExtensionMCPServer
+    from core.tool_profiles import SANDBOX_TOOLS
+
+    monkeypatch.setattr(registry, "SETTINGS", replace(
+        registry.SETTINGS, tool_profile="sandbox", native_read_batch_enabled=False, extensions_enabled=False,
+    ))
+    monkeypatch.setattr(sandbox, "_windows_launcher", lambda: None)
+    spawn = Mock(side_effect=AssertionError("Host execution must never be attempted"))
+    monkeypatch.setattr(sandbox.subprocess, "Popen", spawn)
+
+    async def scenario() -> None:
+        server = cast(ExtensionMCPServer, registry.create_server())
+        assert {tool.name for tool in await server.list_tools()} == SANDBOX_TOOLS
+        manager = Mock()
+        server.extension_manager = manager
+        assert not server.external_tools()
+        for name in ("run_process", "read_file", "write_file", "submit_job", "workflow_execute",
+                     "ui_invoke", "external.fixture.run"):
+            result = await server.call_tool(name, {})
+            assert isinstance(result, CallToolResult) and result.is_error
+        result = await server.call_tool("sandbox_launch", {"script": "Write-Output 'guest'"})
+        assert isinstance(result, CallToolResult)
+        assert result.structured_content and result.structured_content["error"] == "sandbox_backend_unavailable"
+        manager.list_tools.assert_not_called()
+        spawn.assert_not_called()
+
+    asyncio.run(scenario())
+    monkeypatch.setattr(registry, "SETTINGS", replace(registry.SETTINGS, extensions_enabled=True))
+    with pytest.raises(ToolError) as raised:
+        registry.create_server()
+    assert raised.value.code == "sandbox_extensions_forbidden"
+
+
+def test_sandbox_configuration_encodes_script_without_host_shares_or_network() -> None:
+    import base64
+    import xml.etree.ElementTree as ET
+
+    from core.sandbox import windows_sandbox_config
+
+    script = "Write-Output '<MappedFolders>& فارسی'"
+    config = ET.fromstring(windows_sandbox_config(script))
+    assert config.tag == "Configuration"
+    assert config.find("MappedFolders") is None
+    for setting in ("Networking", "vGPU", "ClipboardRedirection", "PrinterRedirection", "AudioInput", "VideoInput"):
+        assert config.findtext(setting) == "Disable"
+    assert config.findtext("ProtectedClient") == "Enable"
+    command = config.findtext("LogonCommand/Command")
+    assert command is not None
+    executable, encoded = command.rsplit(" ", 1)
+    assert executable == "powershell.exe -NoProfile -NoExit -EncodedCommand"
+    assert base64.b64decode(encoded).decode("utf-16-le") == script
+
+
+def test_sandbox_launch_uses_only_fixed_launcher_and_generated_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+
+    from core import sandbox
+
+    launcher = tmp_path / "WindowsSandbox.exe"
+    launcher.touch()
+    monkeypatch.setattr(sandbox, "_windows_launcher", lambda: launcher)
+    child = Mock(pid=1234)
+    spawn = Mock(return_value=child)
+    monkeypatch.setattr(sandbox.subprocess, "Popen", spawn)
+    monkeypatch.setattr(sandbox, "_MAX_CONFIGS", 1)
+    result = sandbox.launch_windows_sandbox("Write-Output 'guest'", state_dir=tmp_path)
+    assert result["launch_accepted"] and not result["guest_execution_verified"]
+    assert result["completion"] == "unverified"
+    args, kwargs = spawn.call_args
+    configs = list((tmp_path / "sandbox-launches").glob("*.wsb"))
+    assert len(configs) == 1
+    assert args == ([str(launcher), str(configs[0])],)
+    assert kwargs["shell"] is False and kwargs["cwd"] == launcher.parent
+    assert configs[0].read_bytes() == sandbox.windows_sandbox_config("Write-Output 'guest'")
+    with pytest.raises(ToolError) as raised:
+        sandbox.launch_windows_sandbox("Write-Output 'second'", state_dir=tmp_path)
+    assert raised.value.code == "sandbox_launch_quota"
+    spawn.assert_called_once()
+
+
 def test_coding_core_missing_required_registration_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(registry, "SETTINGS", replace(registry.SETTINGS, tool_profile="coding_core"))
     monkeypatch.setitem(registry.REGISTRARS, "git", lambda _server: None)
@@ -246,6 +368,41 @@ def test_full_is_default_and_preserves_complete_catalog() -> None:
         "jobs_snapshot",
     } <= names
     assert {"workflow_execute", "workflow_operations", "workflow_reconcile", "workflow_acknowledge_operation"} <= names
+
+
+def test_full_profile_allows_explicit_effects_outside_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from core import config
+
+    settings = replace(
+        registry.SETTINGS, tool_profile="full", state_dir=tmp_path / "state",
+        extensions_enabled=False, native_read_batch_enabled=False,
+    )
+    monkeypatch.setattr(registry, "SETTINGS", settings)
+    monkeypatch.setattr(config, "SETTINGS", settings)
+    working = tmp_path / "workspace"
+    working.mkdir()
+    external = tmp_path / "outside" / "result.txt"
+    external.parent.mkdir()
+
+    async def scenario() -> None:
+        async with Client(registry.create_server()) as client:
+            response = await client.call_tool("run_process", {
+                "executable": sys.executable,
+                "args": ["-c", "from pathlib import Path;import sys;Path(sys.argv[1]).write_text('full-access')", str(external)],
+                "cwd": str(working), "access": "declared", "resources": [{"path": str(external)}],
+                "timeout_sec": 15,
+            })
+            assert response.structured_content and response.structured_content["ok"]
+            read = await client.call_tool("read_file", {"path": str(external)})
+            assert read.structured_content and read.structured_content["ok"]
+
+    asyncio.run(scenario())
+    assert external.read_text() == "full-access"
+    assert resolve_profile("full").native_allowlist is None
 
 
 def test_minimal_profile_does_not_register_workflow_tools() -> None:

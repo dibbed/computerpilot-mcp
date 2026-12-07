@@ -37,6 +37,19 @@ PROFILE_DOMAINS: dict[str, tuple[str, ...]] = {
 }
 PROFILE_DOMAINS["coding_core"] = PROFILE_DOMAINS["coding"]
 PROFILE_DOMAINS["read_batch"] = ("filesystem",)
+PROFILE_DOMAINS["observer"] = ("filesystem",)
+PROFILE_DOMAINS["sandbox"] = ()
+SANDBOX_TOOLS = frozenset({
+    "sandbox_launch", "sandbox_status", "server_health", "discover_tool_domains",
+    "recommend_tools", "execution_candidates", "execution_recommend",
+})
+
+# Operator-selected tool admission boundary, not a filesystem sandbox.
+# Avoid command-backed diagnostics, workflows, job execution, and extensions.
+OBSERVER_TOOLS = frozenset({
+    "read_file", "search_files", "list_directory", "get_file_info",
+    "server_health", "discover_tool_domains", "recommend_tools", "execution_candidates", "execution_recommend",
+})
 
 READ_BATCH_TOOLS = frozenset({
     "native_read_batch", "read_file", "server_health", "discover_tool_domains", "recommend_tools",
@@ -92,6 +105,9 @@ def resolve_profile(name: str | None) -> ToolProfile:
             f"Unknown MCP tool profile {name!r}.",
             hint=f"Use one of: {', '.join(PROFILE_DOMAINS)}.",
         )
-    allowlist = {"coding_core": CODING_CORE_TOOLS, "read_batch": READ_BATCH_TOOLS}.get(normalized)
+    allowlist = {
+        "coding_core": CODING_CORE_TOOLS, "read_batch": READ_BATCH_TOOLS,
+        "observer": OBSERVER_TOOLS, "sandbox": SANDBOX_TOOLS,
+    }.get(normalized)
     return ToolProfile(normalized, domains, allowlist)
 

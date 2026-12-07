@@ -63,6 +63,9 @@ def acquire_runtime_capacity(
     owner_token = f"pid-{os.getpid()}-{psutil.Process().create_time():.6f}-{uuid.uuid4().hex}"
     try:
         while True:
+            if deadline is not None and time.monotonic() >= deadline:
+                capacity_store.release_capacity(admission_id, owner_token=owner_token)
+                return None
             result = capacity_store.reserve_capacity(
                 admission_id=admission_id,
                 category=category,
@@ -73,6 +76,9 @@ def acquire_runtime_capacity(
                 resource_owner_token=resource_owner_token,
             )
             if result["admitted"] is True:
+                if deadline is not None and time.monotonic() >= deadline:
+                    capacity_store.release_capacity(admission_id, owner_token=owner_token)
+                    return None
                 return RuntimeCapacityPermit(capacity_store, admission_id, owner_token)
             if deadline is not None:
                 remaining = deadline - time.monotonic()

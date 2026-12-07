@@ -126,7 +126,7 @@ class ExtensionMCPServer(MCPServer):
 
     def external_tools(self) -> list[types.Tool]:
         manager = self.extension_manager
-        if manager is None or not self.external_catalog_visible:
+        if self.tool_profile in {"observer", "sandbox"} or manager is None or not self.external_catalog_visible:
             return []
         tools: list[types.Tool] = []
         size = 0

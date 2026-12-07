@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 from mcp import Client
 from mcp.server import MCPServer
@@ -501,6 +503,35 @@ def test_external_resource_waiters_do_not_reserve_all_worker_slots(
     assert all(job_id in ids for job_id, _ in reservations)
 
 
+def test_pending_external_multi_resource_request_does_not_consume_job_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import job_scheduler
+    from core.workflow_store import WorkflowStore
+
+    monkeypatch.setattr(job_scheduler, "ensure_job_scheduler", lambda store: None)
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    authority = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
+    owner = f"native-owner-{os.getpid()}-{psutil.Process().create_time():.6f}-fixture"
+    a, b, c = (path_claim(tmp_path / name, "write") for name in ("a", "b", "c"))
+    assert authority.reserve_resource_claims(
+        request_id="holder", owner_token=owner, category="native.command", claims=(a,),
+    )["admitted"]
+    assert not authority.reserve_resource_claims(
+        request_id="older", owner_token=owner, category="native.command", claims=(a, b),
+    )["admitted"]
+    blocked = [str(store.submit([sys.executable, "-V"], tmp_path, 15, f"pending-{i}",
+                                parallel_resources=(b,))["job_id"]) for i in range(4)]
+    independent = str(store.submit([sys.executable, "-V"], tmp_path, 15, "pending-free",
+                                   parallel_resources=(c,))["job_id"])
+    reservations, _ = store.reserve_worker_launches(max_running=4)
+    assert [job_id for job_id, _ in reservations] == [independent]
+    assert store.resource_waiting_ids(blocked) == set(blocked)
+    assert authority.release_resource_request("older", owner_token=owner)
+    reservations, _ = store.reserve_worker_launches(max_running=4)
+    assert [job_id for job_id, _ in reservations] == [blocked[0]]
+
+
 @pytest.mark.parametrize("expired", [False, True])
 def test_live_workflow_claims_do_not_starve_independent_jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expired: bool,
@@ -615,6 +646,63 @@ def test_cancel_one_parallel_job_leaves_sibling_running(tmp_path: Path) -> None:
             store.cancel(slow_id)
         if store.get(fast_id)["status"] in {"running", "queued", "orphaned"}:
             store.cancel(fast_id)
+
+
+@pytest.mark.parametrize("release", ["cancel_waiter", "cancel_holder"])
+def test_oldest_scoped_waiter_cannot_be_starved_by_newer_competing_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, release: str,
+) -> None:
+    from core import job_scheduler
+
+    monkeypatch.setattr(job_scheduler, "ensure_job_scheduler", lambda _store: None)
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    a, b, c = (path_claim(tmp_path / name, "write") for name in ("a", "b", "c"))
+
+    def submit(key: str, *claims: Any) -> str:
+        return str(store.submit([sys.executable, "-V"], tmp_path, 15, key, parallel_resources=claims)["job_id"])
+
+    holder = submit("fair-holder", a)
+    waiter = submit("fair-waiter", a, b)
+    competitors = [submit(f"fair-competitor-{i}", b) for i in range(130)]
+    independent = submit("fair-independent", c)
+    reservations, _ = store.reserve_worker_launches(max_running=4)
+    assert [job_id for job_id, _ in reservations] == [holder, independent]
+    assert store.resource_waiting_ids([waiter, *competitors[:2]]) == {waiter, *competitors[:2]}
+    # Repeated scheduler scans must not bypass the older multi-resource job.
+    for _ in range(3):
+        assert store.reserve_worker_launches(max_running=4)[0] == []
+    store.cancel(waiter if release == "cancel_waiter" else holder)
+    reservations, _ = store.reserve_worker_launches(max_running=4)
+    assert [job_id for job_id, _ in reservations] == [competitors[0] if release == "cancel_waiter" else waiter]
+
+
+@pytest.mark.parametrize("barrier", ["exclusive", "expired"])
+def test_scoped_fairness_does_not_create_permanent_global_fences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, barrier: str,
+) -> None:
+    from core import job_scheduler
+
+    monkeypatch.setattr(job_scheduler, "ensure_job_scheduler", lambda _store: None)
+    store = JobStore(tmp_path / "jobs.sqlite3")
+    a, b = (path_claim(tmp_path / name, "write") for name in ("a", "b"))
+    holder = store.submit([sys.executable, "-V"], tmp_path, 15, "holder", parallel_resources=(a,))
+    if barrier == "exclusive":
+        waiter = store.submit([sys.executable, "-V"], tmp_path, 15, "exclusive")
+    else:
+        waiter = store.submit(
+            [sys.executable, "-V"], tmp_path, 15, "expired",
+            parallel_resources=(a, b), queue_timeout_sec=.01,
+        )
+        # Force the deadline to be in the past without relying on elapsed time.
+        from contextlib import closing
+
+        with closing(store.connect()) as db, db:
+            db.execute("UPDATE jobs SET queue_deadline=0 WHERE id=?", (waiter["job_id"],))
+    free = store.submit([sys.executable, "-V"], tmp_path, 15, "free", parallel_resources=(b,))
+    reservations, _ = store.reserve_worker_launches(max_running=3)
+    assert [job_id for job_id, _ in reservations] == [holder["job_id"], free["job_id"]]
+    if barrier == "expired":
+        assert store.get(str(waiter["job_id"]))["status"] == "timed_out"
 
 
 def test_scheduler_finds_independent_job_behind_large_conflicting_prefix(

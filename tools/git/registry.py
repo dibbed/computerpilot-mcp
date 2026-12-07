@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
 from pydantic import Field
@@ -22,16 +24,43 @@ from tools.git.service import validate_revision
 GitRevision = Annotated[str | None, Field(min_length=1, max_length=500, pattern=r"^[^-]")]
 
 
-def _git_resource_claims(repo: Path) -> tuple[ResourceClaim, ...]:
-    common_raw = _run_git(repo, ["rev-parse", "--git-common-dir"])["stdout"]["text"].strip()
-    common_dir = Path(common_raw)
-    if not common_dir.is_absolute():
-        common_dir = (repo / common_dir).resolve(strict=False)
+GitAccess = Literal["exclusive", "repository"]
+_GIT_ACCESS_DESCRIPTION = (
+    "Repository mode requires trusted hooks, filters and configuration with no external effects. Otherwise use exclusive."
+)
+
+
+def _git_resource_claims(repo: Path, access: GitAccess = "exclusive") -> tuple[ResourceClaim, ...]:
+    def resolved_git_path(*args: str) -> Path:
+        raw = _run_git(repo, ["rev-parse", *args])["stdout"]["text"].strip()
+        result = Path(raw)
+        return (result if result.is_absolute() else repo / result).resolve(strict=False)
+
+    common_dir = resolved_git_path("--git-common-dir")
+    if access == "exclusive":
+        return (
+            coordination_claim(exclusive=True),
+            path_claim(repo, "write", scope="subtree"),
+            path_claim(common_dir, "write", scope="subtree", kind="git"),
+        )
+    root = resolved_git_path("--show-toplevel")
+    git_dir = resolved_git_path("--absolute-git-dir")
     return (
-        coordination_claim(exclusive=True),
-        path_claim(repo, "write", scope="subtree"),
+        coordination_claim(),
+        path_claim(root, "write", scope="subtree"),
+        path_claim(common_dir, "write", scope="subtree"),
+        path_claim(git_dir, "write", scope="subtree"),
         path_claim(common_dir, "write", scope="subtree", kind="git"),
     )
+
+
+@contextmanager
+def _git_mutation(repo: Path, access: GitAccess, timeout_sec: float) -> Iterator[None]:
+    claims = _git_resource_claims(repo, access)
+    with managed_resource_claims(claims, category="native.git", timeout_sec=timeout_sec):
+        if _git_resource_claims(repo, access) != claims:
+            raise ToolError("resource_path_changed", "Git repository identity changed during admission.")
+        yield
 
 
 def register(mcp: MCPServer) -> None:
@@ -269,52 +298,50 @@ def register(mcp: MCPServer) -> None:
     @mcp.tool(annotations=MUTATING, structured_output=True)
     @compact_errors("git_create_branch")
     def git_create_branch(
-        path: str | None, name: Annotated[str, Field(min_length=1, max_length=200)], start_point: GitRevision = None
+        path: str | None, name: Annotated[str, Field(min_length=1, max_length=200)], start_point: GitRevision = None,
+        access: Annotated[GitAccess, Field(description=_GIT_ACCESS_DESCRIPTION)] = "exclusive",
+        admission_timeout_sec: Annotated[float, Field(gt=0, le=300)] = 120,
     ) -> dict[str, Any]:
         """Create and switch to a new branch without force."""
         if name.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._/-]+", name):
             raise ToolError("invalid_branch_name", "Invalid Git branch name.")
         repo = _repo(path)
-        with managed_resource_claims(
-            _git_resource_claims(repo),
-            category="native.git",
-            timeout_sec=120,
-        ):
+        with _git_mutation(repo, access, admission_timeout_sec):
             _run_git(repo, ["switch", "-c", name, *([start_point] if start_point else [])])
         audit_action("git_create_branch", target=repo, details={"branch": name})
-        return {"ok": True, "repo": str(repo), "branch": name}
+        return {"ok": True, "repo": str(repo), "branch": name, "effective_access": access}
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     @compact_errors("git_stage")
-    def git_stage(path: str | None, paths: Annotated[list[str], Field(min_length=1, max_length=500)]) -> dict[str, Any]:
+    def git_stage(
+        path: str | None, paths: Annotated[list[str], Field(min_length=1, max_length=500)],
+        access: Annotated[GitAccess, Field(description=_GIT_ACCESS_DESCRIPTION)] = "exclusive",
+        admission_timeout_sec: Annotated[float, Field(gt=0, le=300)] = 120,
+    ) -> dict[str, Any]:
         """Stage only explicitly named paths."""
         repo = _repo(path)
         selected = safe_paths(paths)
-        with managed_resource_claims(
-            _git_resource_claims(repo),
-            category="native.git",
-            timeout_sec=120,
-        ):
+        with _git_mutation(repo, access, admission_timeout_sec):
             _run_git(repo, ["add", "--", *selected])
         audit_action("git_stage", target=repo, details={"path_count": len(selected)})
-        return {"ok": True, "repo": str(repo), "paths": selected}
+        return {"ok": True, "repo": str(repo), "paths": selected, "effective_access": access}
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     @compact_errors("git_commit")
-    def git_commit(path: str | None, message: Annotated[str, Field(min_length=1, max_length=10_000)]) -> dict[str, Any]:
+    def git_commit(
+        path: str | None, message: Annotated[str, Field(min_length=1, max_length=10_000)],
+        access: Annotated[GitAccess, Field(description=_GIT_ACCESS_DESCRIPTION)] = "exclusive",
+        admission_timeout_sec: Annotated[float, Field(gt=0, le=300)] = 120,
+    ) -> dict[str, Any]:
         """Commit the currently staged index without pushing or rewriting history."""
         repo = _repo(path)
-        with managed_resource_claims(
-            _git_resource_claims(repo),
-            category="native.git",
-            timeout_sec=120,
-        ):
+        with _git_mutation(repo, access, admission_timeout_sec):
             if not _run_git(repo, ["diff", "--cached", "--name-only"])["stdout"]["text"].strip():
                 raise ToolError("empty_git_index", "No staged changes to commit.")
             _run_git(repo, ["commit", "-m", message], 120)
             full = _run_git(repo, ["rev-parse", "HEAD"])["stdout"]["text"].strip()
         audit_action("git_commit", target=repo, details={"message_chars": len(message)})
-        return {"ok": True, "repo": str(repo), "hash": full, "subject": message.splitlines()[0]}
+        return {"ok": True, "repo": str(repo), "hash": full, "subject": message.splitlines()[0], "effective_access": access}
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     @compact_errors("git_restore_file")
@@ -322,16 +349,14 @@ def register(mcp: MCPServer) -> None:
         path: str | None,
         source: Annotated[str, Field(min_length=1, max_length=500)],
         paths: Annotated[list[str], Field(min_length=1, max_length=500)],
+        access: Annotated[GitAccess, Field(description=_GIT_ACCESS_DESCRIPTION)] = "exclusive",
+        admission_timeout_sec: Annotated[float, Field(gt=0, le=300)] = 120,
     ) -> dict[str, Any]:
         """Restore explicitly named tracked paths from an explicit revision."""
         validate_revision(source)
         repo = _repo(path)
         selected = safe_paths(paths)
-        with managed_resource_claims(
-            _git_resource_claims(repo),
-            category="native.git",
-            timeout_sec=120,
-        ):
+        with _git_mutation(repo, access, admission_timeout_sec):
             _run_git(repo, ["restore", "--source", source, "--", *selected])
         audit_action("git_restore_file", target=repo, details={"path_count": len(selected), "source": source})
-        return {"ok": True, "repo": str(repo), "paths": selected, "source": source}
+        return {"ok": True, "repo": str(repo), "paths": selected, "source": source, "effective_access": access}

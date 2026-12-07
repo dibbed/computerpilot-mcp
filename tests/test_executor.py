@@ -72,6 +72,58 @@ def test_reused_background_pid_closes_previous_capture(tmp_path: Path, monkeypat
         executor.close_background_captures()
 
 
+def test_background_thread_start_failure_reaps_real_owned_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from core import executor
+    from core.process_ownership import OwnedProcess
+
+    spawned: list[OwnedProcess] = []
+    original_spawn = executor.spawn_owned_process
+    original_start = threading.Thread.start
+
+    def spawn(*args: object, **kwargs: object) -> OwnedProcess:
+        process = original_spawn([sys.executable, "-c", "import time;time.sleep(60)"], **kwargs)  # type: ignore[arg-type]
+        spawned.append(process)
+        return process
+
+    def fail_reader(thread: threading.Thread) -> None:
+        if getattr(thread, "_target", None) is executor._read_pipe:
+            raise RuntimeError("fixture reader start failed")
+        original_start(thread)
+
+    monkeypatch.setattr(executor, "spawn_owned_process", spawn)
+    monkeypatch.setattr(threading.Thread, "start", fail_reader)
+    try:
+        with pytest.raises(RuntimeError, match="fixture reader start failed"):
+            executor.start_background([sys.executable, "-c", "pass"], cwd=tmp_path, output_mode="tail")
+        assert len(spawned) == 1
+        assert spawned[0].poll() is not None
+        assert spawned[0].pid not in executor._BACKGROUND
+    finally:
+        for child in spawned:
+            child.close_ownership()
+
+
+def test_terminal_deadline_includes_spawn_overhead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typing import Any
+
+    from core import executor
+
+    original = executor.spawn_owned_process
+
+    def delayed_spawn(*args: Any, **kwargs: Any) -> Any:
+        process = original([sys.executable, "-c", "import time;time.sleep(.4)"], **kwargs)
+        process.wait(timeout=10)
+        return process
+
+    monkeypatch.setattr(executor, "spawn_owned_process", delayed_spawn)
+    result = run_bounded([sys.executable, "-c", "pass"], cwd=tmp_path, timeout_sec=.1)
+    assert result["timed_out"] is True
+    assert result["ok"] is False
+    assert result["capture_complete"] is True
+
+
 def test_final_capture_reuses_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(artifacts, "SETTINGS", replace(artifacts.SETTINGS, state_dir=tmp_path))
     capture = OutputCapture(None, "tail")
