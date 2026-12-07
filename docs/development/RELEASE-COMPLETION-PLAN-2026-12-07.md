@@ -80,3 +80,9 @@ A real 72-hour uninterrupted run requires at least 72 elapsed hours on an availa
 ## Next actionable order
 
 First land and verify the SDK catalogue fix. In parallel prepare isolated duration acceptance and review auth/recovery risks. Resolve Python 3.10 security policy before final release, complete unified-mode soak and migration on disposable state, then client/competitor acceptance, documentation, and release gates.
+
+## PyPI distribution follow-up
+
+- [x] Pending publisher registered by maintainer and dedicated GitHub pypi environment restricted to main.
+- [x] Staged wheel/sdist with Python >=3.11, Pillow >=13, explicit state and observer default; clean Windows stdio read and real durable-job acceptance.
+- [ ] Complete clean Windows/Linux package CI, same-SHA release gates and first OIDC upload; verify package metadata and digests on PyPI before advertising an install link. The existing source Python 3.10 compatibility risk is not cleared by the separate wheel policy.

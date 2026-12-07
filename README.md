@@ -139,3 +139,7 @@ The [v0.11.0 source release notes](docs/V0.11.0-RELEASE-NOTES.md), [v0.10.1 rele
 [Start here](docs/START_HERE.md) · [Installation](docs/installation.md) · [Client setup](docs/client-integration.md) · [Executable demos](docs/examples/product-demo.md) · [Comparison](docs/COMPARISON.md) · [Architecture](docs/architecture.md) · [Tooling](docs/tooling.md) · [Configuration](docs/configuration.md) · [Platform support](docs/platform-support.md) · [Troubleshooting](docs/troubleshooting.md) · [Documentation index](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
 Licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) and [binary provenance](BINARY_PROVENANCE.md).
+
+## PyPI distribution candidate
+
+A separately staged Python wheel and source distribution (Python 3.11+) are in release validation. The installed stdio CLI has explicit state-directory configuration and defaults to the observer profile. PyPI Trusted Publishing is configured; the first upload is not yet published. See [distribution scope and installation instructions](docs/PYPI.md).
