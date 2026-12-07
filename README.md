@@ -8,7 +8,7 @@ Give an AI coding agent a supervised local workspace: inspect code, make guarded
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Get started locally](docs/installation.md) · [Recorded read-only demo](docs/examples/read-only-demo.md) · [Downloads](https://github.com/dibbed/computerpilot-mcp/releases/latest)
+[Get started locally](docs/installation.md) · [Recorded read-only demo](docs/examples/read-only-demo.md) · [Downloads](https://github.com/dibbed/computerpilot-mcp/releases/latest) · [Glama directory listing](https://glama.ai/mcp/servers/dibbed/computerpilot-mcp)
 
 ![ComputerPilot project overview card](docs/media/social-preview.png)
 
