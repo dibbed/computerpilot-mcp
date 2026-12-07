@@ -64,7 +64,7 @@ def test_job_metrics_account_for_terminal_output_in_one_tree_walk(
             directory = store.output_dir / job_id
             directory.mkdir()
             (directory / "stdout.bin").write_bytes(b"x" * (index + 3))
-    monkeypatch.setattr(resource_health, "SETTINGS", SimpleNamespace(state_dir=tmp_path))
+    monkeypatch.setattr(resource_health, "SETTINGS", SimpleNamespace(state_dir=tmp_path, job_db=tmp_path / "jobs.sqlite3"))
     real_iterdir = Path.iterdir
     scans = 0
 

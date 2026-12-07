@@ -218,7 +218,7 @@ class JobStore:
                 raise
 
     def connect(self) -> sqlite3.Connection:
-        target = self.path.resolve().as_uri() + "?mode=rw" if self.unified_authority else str(self.path)
+        target = self.path.resolve().as_uri() + "?mode=rw" if self.unified_authority else self.path
         db = sqlite3.connect(target, timeout=10, uri=self.unified_authority)
         db.row_factory = sqlite3.Row
         if self.unified_authority:

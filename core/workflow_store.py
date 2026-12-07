@@ -266,7 +266,7 @@ class WorkflowStore:
 
     def _new_connection(self, *, setup_wal: bool = False, shared: bool = False) -> sqlite3.Connection:
         preview = is_preview_path(self.path)
-        target = self.path.resolve().as_uri() + "?mode=rw" if preview else str(self.path)
+        target = self.path.resolve().as_uri() + "?mode=rw" if preview else self.path
         connection = sqlite3.connect(target, timeout=10, isolation_level=None, check_same_thread=not shared, uri=preview)
         try:
             connection.row_factory = sqlite3.Row
