@@ -15,6 +15,7 @@ from mcp.server.mcpserver.context import Context
 from mcp.server.subscriptions import InMemorySubscriptionBus
 from mcp.shared.subscriptions import ToolsListChanged
 
+from core.client_auth import CURRENT_CLIENT, request_identity
 from core.errors import ToolError
 from core.extensions.manager import ExtensionLifecycleManager
 from core.extensions.models import LIMITS
@@ -31,6 +32,7 @@ class ExtensionMCPServer(MCPServer):
     def __init__(
         self, *args: Any, tool_profile: str = "full", native_allowlist: frozenset[str] | None = None, **kwargs: Any,
     ) -> None:
+        self.client_auth_required = False
         self.tool_profile = tool_profile
         self.native_allowlist = native_allowlist
         self.native_registered_names: set[str] = set()
@@ -95,9 +97,11 @@ class ExtensionMCPServer(MCPServer):
                 # SDK session wrappers are request-scoped; initialize params identify the live connection.
                 self._legacy_sessions[key] = ctx.session
         token = _EXTERNAL_VISIBLE.set(visible)
+        client_token = CURRENT_CLIENT.set(request_identity(ctx.request))
         try:
             return await call_next(ctx)
         finally:
+            CURRENT_CLIENT.reset(client_token)
             _EXTERNAL_VISIBLE.reset(token)
 
     async def notify_catalog_changes(self) -> None:
@@ -142,12 +146,27 @@ class ExtensionMCPServer(MCPServer):
             tools.append(tool)
         return tools
 
+    def _client_allows(self, name: str) -> bool:
+        identity = CURRENT_CLIENT.get()
+        return not self.client_auth_required or (identity is not None and identity.allows(name))
+
     async def list_tools(self) -> list[types.Tool]:
-        return [*(await super().list_tools()), *self.external_tools()]
+        return [
+            tool for tool in [*(await super().list_tools()), *self.external_tools()]
+            if self._client_allows(tool.name)
+        ]
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None,
     ) -> types.CallToolResult | types.InputRequiredResult:
+        if not self._client_allows(name):
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text="The client is not authorized for this tool.")],
+                structured_content=failure(
+                    name, ToolError("client_tool_forbidden", "The client is not authorized for this tool."),
+                ),
+                is_error=True,
+            )
         if not name.startswith("external."):
             if self.native_allowlist is not None and name not in self.native_allowlist:
                 return types.CallToolResult(
