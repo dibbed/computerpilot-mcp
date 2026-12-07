@@ -166,3 +166,7 @@ Release packaging is generated from tracked Git blobs and rejects forbidden runt
 GitHub release publication is gated on the repository's CI, platform validation, and packaging workflows for the same release SHA.
 
 These controls reduce accidental release drift; they are not a formal security certification or guarantee.
+
+## Dependency advisory validation (2026-12-07)
+
+The [OSV lock audit](docs/security/DEPENDENCY-AUDIT-2026-12-07.md) records dependency upgrades and remaining Python 3.10 Pillow exposure. Do not treat the Python 3.10 compatibility path as security-cleared. A zero-match result for other pinned versions does not establish host isolation, runtime security, or an independent security audit.

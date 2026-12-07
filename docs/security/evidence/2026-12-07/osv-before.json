@@ -1,0 +1,408 @@
+{
+  "source_commit": "4468d13ffb35b147dcfdfe3c13105fc77ae7ce6e",
+  "checked_at": "2026-12-07T18:05:14.535039+00:00",
+  "source": "OSV querybatch PyPI",
+  "scope": "all registry entries in uv.lock; includes development and platform-conditional packages, excludes unlocked optional packages",
+  "package_count": 63,
+  "results": [
+    {
+      "name": "annotated-doc",
+      "version": "0.0.5",
+      "advisory_ids": []
+    },
+    {
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "anyio",
+      "version": "4.15.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "attrs",
+      "version": "26.1.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.5.2",
+      "advisory_ids": []
+    },
+    {
+      "name": "click",
+      "version": "8.5.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "colorama",
+      "version": "0.4.6",
+      "advisory_ids": []
+    },
+    {
+      "name": "comtypes",
+      "version": "1.4.17",
+      "advisory_ids": []
+    },
+    {
+      "name": "cryptography",
+      "version": "50.0.2",
+      "advisory_ids": []
+    },
+    {
+      "name": "et-xmlfile",
+      "version": "2.0.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "exceptiongroup",
+      "version": "1.3.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "httpcore2",
+      "version": "2.13.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "httpx2",
+      "version": "2.13.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "httpx2-jsfetch",
+      "version": "1.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "idna",
+      "version": "3.20",
+      "advisory_ids": []
+    },
+    {
+      "name": "iniconfig",
+      "version": "2.3.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "jsonschema",
+      "version": "4.26.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "librt",
+      "version": "0.16.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "lxml",
+      "version": "6.1.3",
+      "advisory_ids": []
+    },
+    {
+      "name": "markdown-it-py",
+      "version": "4.2.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "mcp",
+      "version": "2.0.1",
+      "advisory_ids": [
+        "GHSA-5h93-6whr-6q8j",
+        "GHSA-84m7-p3x7-pcfv",
+        "GHSA-qx49-fqc8-xw99",
+        "GHSA-rwrf-2pqf-9j8j",
+        "GHSA-w4fh-qvv9-3v23"
+      ]
+    },
+    {
+      "name": "mcp-types",
+      "version": "2.0.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "mdurl",
+      "version": "0.1.2",
+      "advisory_ids": []
+    },
+    {
+      "name": "mypy",
+      "version": "1.20.2",
+      "advisory_ids": []
+    },
+    {
+      "name": "mypy-extensions",
+      "version": "1.1.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "openpyxl",
+      "version": "3.1.5",
+      "advisory_ids": []
+    },
+    {
+      "name": "opentelemetry-api",
+      "version": "1.45.1",
+      "advisory_ids": [
+        "GHSA-mf5v-w3w3-f6cg"
+      ]
+    },
+    {
+      "name": "packaging",
+      "version": "26.3",
+      "advisory_ids": []
+    },
+    {
+      "name": "pathspec",
+      "version": "1.1.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "pillow",
+      "version": "12.3.0",
+      "advisory_ids": [
+        "GHSA-22hg-r758-rrw9",
+        "GHSA-24rc-8hj2-v98c",
+        "GHSA-254f-3936-288h",
+        "GHSA-27h8-gf7j-v5hc",
+        "GHSA-332p-7hrc-92wf",
+        "GHSA-3j72-p6qg-6xp7",
+        "GHSA-4558-3h8r-v8xp",
+        "GHSA-462x-pgg6-55fp",
+        "GHSA-4rm8-3hmm-39fg",
+        "GHSA-4rr5-89j8-mwwm",
+        "GHSA-58r4-6rv3-gfh8",
+        "GHSA-5x8w-8jj5-q52h",
+        "GHSA-5xm2-6676-qcp9",
+        "GHSA-654x-cwwv-5j9c",
+        "GHSA-65qm-jvmh-6pqg",
+        "GHSA-74r2-7ff9-mjj2",
+        "GHSA-78g4-xqwv-q3g8",
+        "GHSA-7mwm-ghpf-9vrm",
+        "GHSA-8g5g-8vmr-9782",
+        "GHSA-9v9v-9qvf-h2hj",
+        "GHSA-c6hw-5grf-ff96",
+        "GHSA-cp9v-662q-vvx9",
+        "GHSA-f2g6-542v-9j58",
+        "GHSA-fc9g-5qg7-mf45",
+        "GHSA-g4qv-2jxx-769h",
+        "GHSA-g7cr-3p24-7wf7",
+        "GHSA-g842-9rc4-69pw",
+        "GHSA-gg2r-wvfm-q9rx",
+        "GHSA-j4m9-6w36-pw47",
+        "GHSA-jg86-v3jv-hrpm",
+        "GHSA-mrfp-p49p-3hf2",
+        "GHSA-p4wg-p73j-c528",
+        "GHSA-p8hx-v2p6-rp84",
+        "GHSA-pchr-8j38-3x4p",
+        "GHSA-q45j-58j2-45rg",
+        "GHSA-rfgq-q3w2-pmv2",
+        "GHSA-v9pv-5gc8-w2m6",
+        "GHSA-vx6w-vv9f-6gvg",
+        "GHSA-w889-685w-c8fh",
+        "GHSA-wqgw-9xfh-qf2g",
+        "GHSA-xcvg-w56q-r89m",
+        "GHSA-xgh8-jp6q-p5x8",
+        "GHSA-xvh5-g6gv-559v",
+        "PYSEC-2026-4326",
+        "PYSEC-2026-4327",
+        "PYSEC-2026-4328",
+        "PYSEC-2026-4329",
+        "PYSEC-2026-4330",
+        "PYSEC-2026-4331",
+        "PYSEC-2026-4332",
+        "PYSEC-2026-4333",
+        "PYSEC-2026-4334",
+        "PYSEC-2026-4335",
+        "PYSEC-2026-4336",
+        "PYSEC-2026-4337",
+        "PYSEC-2026-4338",
+        "PYSEC-2026-4339",
+        "PYSEC-2026-4340",
+        "PYSEC-2026-4341",
+        "PYSEC-2026-4342",
+        "PYSEC-2026-4343",
+        "PYSEC-2026-4363"
+      ]
+    },
+    {
+      "name": "pluggy",
+      "version": "1.7.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "psutil",
+      "version": "7.2.2",
+      "advisory_ids": []
+    },
+    {
+      "name": "pycparser",
+      "version": "3.11",
+      "advisory_ids": []
+    },
+    {
+      "name": "pydantic",
+      "version": "2.14.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "pydantic-core",
+      "version": "2.50.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "pygments",
+      "version": "2.21.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "pyjwt",
+      "version": "2.15.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "pypdf",
+      "version": "6.21.0",
+      "advisory_ids": [
+        "GHSA-42gh-23hr-vphw",
+        "GHSA-4vqv-7265-gm2w",
+        "GHSA-5849-834g-hvw5",
+        "GHSA-5hx5-vpf9-5wcv",
+        "GHSA-62m5-6wh8-28x7",
+        "GHSA-6c7f-9265-g8fw",
+        "GHSA-cggf-277g-3q54",
+        "GHSA-gmh7-3g9r-mjh5",
+        "GHSA-jr96-gvgh-j3r4",
+        "GHSA-mfr5-77xh-9j7h",
+        "GHSA-x3rh-gjgm-fmqc"
+      ]
+    },
+    {
+      "name": "pytest",
+      "version": "9.1.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "python-docx",
+      "version": "1.2.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "python-dotenv",
+      "version": "1.2.4",
+      "advisory_ids": []
+    },
+    {
+      "name": "python-multipart",
+      "version": "0.0.32",
+      "advisory_ids": []
+    },
+    {
+      "name": "pywin32",
+      "version": "312",
+      "advisory_ids": []
+    },
+    {
+      "name": "referencing",
+      "version": "0.37.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "reportlab",
+      "version": "4.5.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "rich",
+      "version": "15.0.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "rpds-py",
+      "version": "0.30.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "rpds-py",
+      "version": "2026.9.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "ruff",
+      "version": "0.17.1",
+      "advisory_ids": []
+    },
+    {
+      "name": "shellingham",
+      "version": "1.5.4",
+      "advisory_ids": []
+    },
+    {
+      "name": "sse-starlette",
+      "version": "3.5.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "starlette",
+      "version": "1.7.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "starlette",
+      "version": "1.8.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "tomli",
+      "version": "2.5.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "truststore",
+      "version": "0.10.5",
+      "advisory_ids": []
+    },
+    {
+      "name": "typer",
+      "version": "0.27.3",
+      "advisory_ids": []
+    },
+    {
+      "name": "typing-extensions",
+      "version": "4.16.0",
+      "advisory_ids": []
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.4",
+      "advisory_ids": []
+    },
+    {
+      "name": "uiautomation",
+      "version": "2.0.29",
+      "advisory_ids": []
+    },
+    {
+      "name": "uvicorn",
+      "version": "0.54.0",
+      "advisory_ids": []
+    }
+  ],
+  "lock_sha256": "2786c8623a1a4b17a9d3a3b829ccb47abe621ae65e819cc4a38a1b8069096230"
+}
