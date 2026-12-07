@@ -49,3 +49,12 @@ P95 uses nearest-rank observations from persisted creation/terminal timestamps a
 The opt-in development command `python -m scripts.duration_soak --root <new-empty-directory> --duration-sec 259200 --interval-sec 60` repeats real recovery cycles against the same disposable workflow/job databases. It strips ambient runtime configuration before importing the engine, uses unique per-cycle idempotency keys, checks retained workflow counts after runtime restart, validates job settlement and retention, and records sample-based cumulative RSS growth. The JSONL report includes the source commit, completed cycles and actual elapsed milestones at one, 24 and 72 hours. A missing milestone or terminal success is not a pass. Run from a clean Git checkout; do not point at live state.
 
 This exercises workflow/job recovery with repeated MCP restarts, not 72 hours of uninterrupted GUI, browser or tunnel traffic. It does not merge the two SQLite authorities or establish a multi-client security boundary. Long-duration results must be recorded separately from smoke evidence.
+
+
+## Offline unified-authority rehearsal (not a runtime cutover)
+
+`python -m scripts.authority_rehearsal --source-dir <offline-copies> --output-dir <new-private-directory> --confirm-offline-copies` builds an isolated, deliberately non-runnable SQLite candidate from the current jobs and workflow schemas. Stop every writer before taking both copies; SQLite backup is consistent per file, not across two live WAL files. This command does not stop writers, prove host quiescence, migrate the active runtime, copy job artifacts, or change configuration. Do not point it at the active state directory. Keep both copies and the candidate private because job specifications can contain sensitive data.
+
+The rehearsal preserves workflow history, job rowids and idempotency data, validates database integrity and foreign keys, refuses pending/active/unresolved execution evidence and unknown source schema versions, and never overwrites an existing destination. The candidate uses a deliberately incompatible schema version so neither current store can activate it accidentally.
+
+The production cutover still requires a shared runtime connection contract, atomic job/claim/dispatch transitions, crash recovery and old-runtime fencing, migration of artifact references, and a fresh full acceptance/soak cycle. Merely combining tables does not fulfill the single transactional authority milestone.
