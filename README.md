@@ -1,12 +1,18 @@
 # ComputerPilot MCP
 
-A supervised local runtime that lets MCP clients inspect, edit and verify code, operate browsers and documents, and run durable automation on a computer.
+Give an AI coding agent a supervised local workspace: inspect code, make guarded edits, run tests, and recover interrupted jobs through MCP. Windows and Linux are supported; macOS source execution is experimental.
 
 [![Release](https://img.shields.io/github/v/release/dibbed/computerpilot-mcp)](https://github.com/dibbed/computerpilot-mcp/releases/latest)
 [![CI](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml)
 [![Platform validation](https://github.com/dibbed/computerpilot-mcp/actions/workflows/platform-validation.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/platform-validation.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+[Get started locally](docs/installation.md) · [Recorded read-only demo](docs/examples/read-only-demo.md) · [Downloads](https://github.com/dibbed/computerpilot-mcp/releases/latest)
+
+![ComputerPilot project overview card](docs/media/social-preview.png)
+
+**Try without a tunnel or private files.** Start local HTTP, connect a compatible MCP client, then read the included synthetic fixture. The [recorded response](docs/examples/read-only-demo.md) includes actual bounded file-read output. This is not a public remote endpoint.
 
 ## Why this project exists
 
@@ -92,3 +98,6 @@ The [v0.11.0 release notes](docs/V0.11.0-RELEASE-NOTES.md), [v0.10.1 release not
 [Installation](docs/installation.md) · [Architecture](docs/architecture.md) · [Tooling](docs/tooling.md) · [Configuration](docs/configuration.md) · [Platform support](docs/platform-support.md) · [Troubleshooting](docs/troubleshooting.md) · [Documentation index](docs/README.md) · [Contributing](CONTRIBUTING.md)
 
 Licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) and [binary provenance](BINARY_PROVENANCE.md).
+
+
+[Start here: use cases, examples and limitations](docs/START_HERE.md)
