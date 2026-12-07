@@ -13,6 +13,7 @@ Build from a committed Git tree, then generate metadata from the actual artifact
 
     python -m scripts.build_mcpb --ref HEAD --version 0.11.0 --output dist/computerpilot-0.11.0.mcpb
     python -m scripts.registry_candidate --bundle dist/computerpilot-0.11.0.mcpb --version 0.11.0 --output dist/server.json
-    mcp-publisher validate server.json
+    python -m scripts.verify_mcpb --bundle dist/computerpilot-0.11.0.mcpb --output dist/bundle-verification.json
+    mcp-publisher validate dist/server.json
 
-The generator checks the declared platforms, name/version and digest; it does not prove runtime compatibility, release availability, or namespace ownership. No tested PyPI distribution is advertised. See the [official UV manifest example](https://github.com/modelcontextprotocol/mcpb/blob/main/examples/hello-world-uv/manifest.json). Use the schema version in the generator and recheck official requirements at release time. Authenticate as the repository owner and verify the actual uploaded artifact bytes before publication. No registry publication or release was performed.
+The generator checks the declared platforms, name/version and digest; it does not prove runtime compatibility, release availability, or namespace ownership. No tested PyPI distribution is advertised. See the [official UV manifest example](https://github.com/modelcontextprotocol/mcpb/blob/main/examples/hello-world-uv/manifest.json). Use the schema version in the generator and recheck official requirements at release time. Authenticate as the repository owner and verify the actual uploaded artifact bytes before publication. The f423f20 candidate passed the official JSON schemas and extracted Windows and Ubuntu WSL2 UV stdio read acceptance. This does not certify publication or client installation. No registry publication or release was performed.

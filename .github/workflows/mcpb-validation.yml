@@ -1,0 +1,51 @@
+name: MCPB clean installation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install pinned UV
+        run: python -m pip install uv==0.13.13
+      - name: Read source version
+        id: version
+        shell: python
+        run: |
+          import os
+          from core.config import SETTINGS
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"version={SETTINGS.version}", file=out)
+      - name: Build bundle from committed source
+        run: python -m scripts.build_mcpb --version ${{ steps.version.outputs.version }} --output dist/computerpilot.mcpb
+      - name: Verify clean extracted MCP runtime
+        run: python -m scripts.verify_mcpb --bundle dist/computerpilot.mcpb --output dist/bundle-verification.json
+      - name: Generate registry metadata
+        run: python -m scripts.registry_candidate --bundle dist/computerpilot.mcpb --version ${{ steps.version.outputs.version }} --output dist/server.json
+      - name: Retain verification evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: mcpb-${{ matrix.os }}-py${{ matrix.python }}
+          path: |
+            dist/computerpilot.mcpb
+            dist/bundle-verification.json
+            dist/server.json
+          if-no-files-found: error

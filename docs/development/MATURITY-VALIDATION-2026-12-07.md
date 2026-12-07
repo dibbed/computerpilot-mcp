@@ -68,19 +68,21 @@ Use 86400 and 259200 seconds for longer gates; each requires actual elapsed time
 | Windows 10 / Python 3.12.8 fresh venv, baseline | Runtime dependencies installed, pip check, main.py --check (157 tools), stdio create/read/replace/process/delete passed |
 | Windows/Linux Python 3.10/3.12 hosted baseline | All four CI jobs succeeded |
 | Windows candidate | Focused regression tests only; no clean candidate package validation |
-| Linux candidate clean install | Not verified |
+| Linux / Python 3.10.12 WSL2 fresh UV cache and extracted MCPB | 47 locked packages, nine-tool observer catalog, synthetic file read passed |
+| Windows / Python 3.12.8 fresh UV cache and extracted MCPB | 48 locked packages, nine-tool observer catalog, synthetic file read passed |
+| Windows/Linux candidate 3.10/3.12 hosted MCPB matrix | Configured; check exact candidate run |
 | macOS | Unsupported; not tested |
 
 Fresh source setup: create a venv, activate it, pip install -r requirements-runtime.txt, pip check, python main.py --check. Install optional Windows and browser dependencies according to installation.md. Browser/desktop tools require their own platform prerequisites. Do not reuse the production state directory for acceptance.
 
 ## Client and demonstration evidence
 
-See client-integration.md and examples/product-demo.md. Claude Code connected to an isolated local endpoint. Codex accepted and listed the configuration; tool execution not verified. Cursor was not available on PATH and was not tested.
+See [client integration](../client-integration.md) and [product demos](../examples/product-demo.md). All five demo domains passed on Windows after the demo launcher used the base interpreter to match the actual UI owner PID. Desktop evidence covers discovery only. Claude Code connected to an isolated local endpoint. Codex accepted and listed the configuration; tool execution not verified. Cursor was not available on PATH and was not tested.
 
 ## Registry readiness
 
-See registry-readiness.md. A deterministic UV MCPB candidate builder and metadata generator are implemented; publication, ownership verification and client acceptance remain separate gates. Existing release archives are not MCPB packages.
+See registry-readiness.md. A deterministic UV MCPB candidate builder and metadata generator are implemented. The f423f20 source bundle (829929 bytes, SHA-256 3bb71dfa0da3d06bb16306a222164bda70a2e2e50e49ba0a8bb0ab8e76bc6c0f) passed official MCPB and Registry JSON schema validation. Extracted on Windows, UV created a fresh environment and installed 48 locked packages; real observer stdio initialization exposed 9 tools, denied command/mutation by catalog, and successfully read the synthetic fixture. On Ubuntu 22.04 WSL2 / Python 3.10.12 the same bundle was extracted into a fresh Linux temporary directory, installed 47 locked packages using verified UV 0.13.13 and passed the same nine-tool observer stdio check. This verifies Linux runtime behavior, not a clean physical VM or every architecture. A reproducible clean-install probe and four-cell Windows/Linux CI matrix were added; publication, ownership verification and client-specific bundle acceptance remain separate gates. Existing release archives are not MCPB packages.
 
 ## Remaining release gates
 
-Full candidate Windows/Linux CI; repeated clean installs and candidate packaging; independent security review; transactional authority design; tenant ownership and tunnel identity; real crash/side-effect/fault injection; completed 24/72h soaks; failed-history retention policy; performance regression thresholds under controlled load; Desktop UIA acceptance in an interactive session; Codex end-to-end and Cursor acceptance; verified MCPB distribution and publisher validation. Do not claim security isolation or macOS capabilities.
+Full candidate Windows/Linux CI; repeated clean installs and candidate packaging; independent security review; transactional authority design; tenant ownership and tunnel identity; real crash/side-effect/fault injection; completed 24/72h soaks; failed-history retention policy; performance regression thresholds under controlled load; comprehensive native desktop action acceptance beyond discovery; Codex end-to-end and Cursor acceptance; verified MCPB distribution and publisher validation. Do not claim security isolation or macOS capabilities.
