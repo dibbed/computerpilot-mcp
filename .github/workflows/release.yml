@@ -97,8 +97,13 @@ jobs:
           wait_for_workflow "ci.yml" >/dev/null
           wait_for_workflow "release-packaging.yml" >/dev/null
           wait_for_workflow "pypi-validation.yml" >/dev/null
+          wait_for_workflow "mcpb-validation.yml" >/dev/null
           native_run_id="$(wait_for_workflow "native-backend-acceptance.yml")"
           echo "native_run_id=$native_run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Verify locked dependency advisories
+        if: steps.release.outputs.publish == 'true'
+        run: python -m scripts.audit_locked_dependencies --output .agent_state/release-osv.json
 
       - name: Verify version and build artifacts
         if: steps.release.outputs.publish == 'true'
@@ -111,6 +116,14 @@ jobs:
           [[ "$NATIVE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           python -m scripts.package_release --version "$VERSION" --all --ref "$SHA" --native-run-id "$NATIVE_RUN_ID" --output-dir dist --json
           (cd dist && sha256sum --check SHA256SUMS.txt)
+          bundle="computerpilot-$VERSION.mcpb"
+          python -m scripts.build_mcpb --ref "$SHA" --version "$VERSION" --output "dist/$bundle"
+          python -m scripts.build_mcpb --ref "$SHA" --version "$VERSION" --output ".agent_state/$bundle"
+          cmp "dist/$bundle" ".agent_state/$bundle"
+          python -m scripts.registry_candidate --bundle "dist/$bundle" --version "$VERSION" --output dist/server.json
+          python -m pip install uv==0.13.13
+          python -m scripts.verify_mcpb --bundle "dist/$bundle" --output .agent_state/release-bundle-verification.json
+          (cd dist && sha256sum "$bundle" server.json >> SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
           notes="docs/V${VERSION}-RELEASE-NOTES.md"
           test -s "$notes"
 

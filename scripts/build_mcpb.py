@@ -37,7 +37,7 @@ def manifest(version: str) -> dict[str, Any]:
                 },
             },
         },
-        "compatibility": {"platforms": ["win32", "linux"], "runtimes": {"python": ">=3.10"}},
+        "compatibility": {"platforms": ["win32", "linux"], "runtimes": {"python": ">=3.11"}},
         "user_config": {
             "state_dir": {"type": "directory", "title": "Dedicated state directory",
                           "description": "Choose a new absolute directory outside the bundle. Do not share production state.",

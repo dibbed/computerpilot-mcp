@@ -8,19 +8,18 @@ import os
 import re
 import shutil
 import stat
+import tomllib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 from typing import Any, Literal
-
-try:
-    import tomllib as _toml
-except ImportError:  # Python 3.10 reports missing parser evidence instead of guessing config.
-    _toml = None
 
 from core.config import resolve_path
 from core.errors import ToolError
 from tools.project.project_types import ManifestInfo, PackageInfo, ProjectInventory, _read_bytes, detect_project_types
+
+_toml: ModuleType | None = tomllib
 
 RunnerKind = Literal["pytest", "unittest", "jest", "vitest", "phpunit", "pest", "unknown"]
 

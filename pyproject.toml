@@ -3,7 +3,7 @@ name = "computerpilot-mcp"
 version = "0.11.0"
 description = "Local-first MCP runtime for computer use, development and automation: files, browser, Windows desktop, documents, durable jobs and recovery."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 keywords = ["mcp", "model-context-protocol", "computer-use", "desktop-automation", "developer-tools", "ai-agents", "browser-automation", "workflow-automation", "durable-jobs", "local-first", "document-automation", "process-management"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -11,7 +11,6 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
@@ -22,8 +21,7 @@ dependencies = [
     "pydantic>=2.12,<3",
     "psutil>=7.0,<8",
     "charset-normalizer>=3.4,<4",
-    "Pillow>=12.3,<13; python_version < '3.11'",
-    "Pillow>=13,<14; python_version >= '3.11'",
+    "Pillow>=13,<14",
     "openpyxl>=3.1,<4",
     "python-docx>=1.2,<2",
     "packaging>=24",
@@ -51,15 +49,17 @@ cache_dir = ".pytest_cache"
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 140
 extend-exclude = [".venv", ".agent_state", "graphify-out"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "RUF"]
+# Preserve established timezone, exception and enum semantics; no unrelated modernization.
+ignore = ["UP017", "UP041", "UP042"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 check_untyped_defs = true
 disallow_untyped_defs = true
 warn_unused_ignores = true

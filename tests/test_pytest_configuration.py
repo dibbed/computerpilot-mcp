@@ -3,12 +3,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10 CI
-    import tomli as tomllib
 
 
 def test_pytest_basetemp_is_isolated_from_live_agent_state() -> None:

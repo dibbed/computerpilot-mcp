@@ -10,7 +10,7 @@ Read the [agent and contributor contract](docs/development/contributor-contract.
 
 ### Requirements
 
-- Python 3.10 or newer.
+- Python 3.11 or newer.
 - Git.
 - Windows or Linux. macOS is unsupported experimental source compatibility.
 - `sh` on Linux/macOS.

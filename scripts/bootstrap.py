@@ -20,7 +20,7 @@ from scripts.launch_intent import automatic_start_blocked, clear_panel_stop
 from scripts.tunnel_runtime import TunnelRuntimeError, clean_control_plane_key, detect_profile, ensure_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
-MIN_PYTHON = (3, 10)
+MIN_PYTHON = (3, 11)
 
 
 class BootstrapError(RuntimeError):
@@ -337,7 +337,7 @@ def _full_doctor(mode: str, profile: str) -> None:
 
 def validate() -> tuple[str, str]:
     if sys.version_info < MIN_PYTHON:
-        raise BootstrapError("Python 3.10 or newer is required.", 12)
+        raise BootstrapError("Python 3.11 or newer is required.", 12)
 
     print(f"[2/5] Python {sys.version.split()[0]}")
     mode = _mode()

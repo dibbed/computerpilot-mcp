@@ -4,7 +4,7 @@ ComputerPilot MCP can be run from a Git checkout or a published release archive.
 
 ## Requirements
 
-- Python 3.10 or newer.
+- Python 3.11 or newer (3.11 and 3.12 validated release targets). For an existing 3.10 virtual environment, stop all sharing runtime processes, preserve the runtime state, then recreate the virtual environment with a supported interpreter. The launcher will not delete or silently replace it.
 - Windows or Linux. macOS source execution is experimental and unsupported; no new official macOS packages are produced.
 - Git when using a source checkout.
 - `sh` on Linux/macOS.

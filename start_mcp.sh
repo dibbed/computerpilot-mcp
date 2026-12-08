@@ -9,19 +9,32 @@ if [ ! -x "$VENV_PYTHON" ]; then
     printf '%s\n' '[1/5] Creating Python virtual environment...'
     PYTHON_BIN=${PYTHON_BIN:-}
     if [ -z "$PYTHON_BIN" ]; then
-        if command -v python3 >/dev/null 2>&1; then
+        if command -v python3.12 >/dev/null 2>&1; then
+            PYTHON_BIN=$(command -v python3.12)
+        elif command -v python3.11 >/dev/null 2>&1; then
+            PYTHON_BIN=$(command -v python3.11)
+        elif command -v python3 >/dev/null 2>&1; then
             PYTHON_BIN=$(command -v python3)
         elif command -v python >/dev/null 2>&1; then
             PYTHON_BIN=$(command -v python)
         else
-            printf '%s\n' 'ERROR: Python 3.10 or newer is required but was not found.' >&2
+            printf '%s\n' 'ERROR: Python 3.11 or newer is required but was not found.' >&2
             exit 10
         fi
     fi
+    "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 12)' || {
+        printf '%s\n' 'ERROR: Python 3.11 or newer is required. Set PYTHON_BIN to a supported interpreter.' >&2
+        exit 12
+    }
     "$PYTHON_BIN" -m venv "$PROJECT_ROOT/.venv" || exit 11
 else
     printf '%s\n' '[1/5] Virtual environment found.'
 fi
+
+"$VENV_PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 12)' || {
+    printf '%s\n' 'ERROR: Recreate the virtual environment with Python 3.11 or newer. Preserve runtime state.' >&2
+    exit 12
+}
 
 if [ "${MCP_START_VALIDATE_ONLY:-0}" = "1" ]; then
     "$VENV_PYTHON" -m scripts.bootstrap
@@ -40,7 +53,7 @@ while :; do
     code=$?
     manual_start=
     case "$code" in
-        13|18|130|143) exit "$code" ;;
+        12|13|18|130|143) exit "$code" ;;
     esac
 
     failures=$((failures + 1))

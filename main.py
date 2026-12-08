@@ -7,6 +7,7 @@ import asyncio
 import ipaddress
 import json
 import os
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -17,6 +18,9 @@ from core.client_auth import ClientAuthMiddleware, ClientAuthPolicy
 from core.config import SETTINGS, ensure_runtime_dirs
 from core.extensions.bridge import ExtensionMCPServer
 from core.registry import create_server
+
+if sys.version_info < (3, 11):  # noqa: UP036 - direct launch must reject unsupported interpreters
+    raise SystemExit("ComputerPilot MCP requires Python 3.11 or newer.")
 
 mcp = create_server()
 

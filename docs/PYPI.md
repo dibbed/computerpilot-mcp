@@ -24,7 +24,7 @@ From a clean repository checkout, with UV available (version 0.13.13 used in CI)
     python -m twine check --strict dist/pypi/*
     python -m scripts.verify_pypi --wheel dist/pypi/computerpilot_mcp-0.11.0-py3-none-any.whl --output .agent_state/pypi-verification.json
 
-Use the version in the exact source commit, not a hardcoded example, for releases. Staging uses a Git archive and an explicit allowlist, packages the runtime under computerpilot_mcp/, and records the source commit. The separate distribution metadata enforces Python >=3.11 and Pillow >=13; the legacy source checkout retains its original Python 3.10 compatibility policy and its disclosed advisory risk. A fresh pip installation resolves dependency ranges rather than the repository UV lock, so the exact installed dependency versions can differ.
+Use the version in the exact source commit, not a hardcoded example, for releases. Staging uses a Git archive and an explicit allowlist, packages the runtime under computerpilot_mcp/, and records the source commit. The separate distribution metadata enforces Python >=3.11 and Pillow >=13; the source checkout and MCPB use the same floor. A fresh pip installation resolves dependency ranges rather than the repository UV lock, so the exact installed dependency versions can differ.
 
 ## Trusted Publishing
 
