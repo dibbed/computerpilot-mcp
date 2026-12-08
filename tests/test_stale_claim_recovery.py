@@ -234,7 +234,9 @@ def test_job_capacity_reconciles_dead_disjoint_native_owner(tmp_path: Path) -> N
     assert store.resource_request("old")["state"] == "released"
 
 
-def test_owned_cleanup_settles_only_verified_dead_descendant_dispatches(tmp_path: Path) -> None:
+def test_owned_cleanup_settles_only_verified_dead_descendant_dispatches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import sqlite3
 
     store = WorkflowStore(tmp_path / "workflows.sqlite3", recover=False)
@@ -253,7 +255,30 @@ def test_owned_cleanup_settles_only_verified_dead_descendant_dispatches(tmp_path
         children[0].kill()
         children[0].wait(timeout=10)
         assert store.settle_owned_descendant_dispatches("parent", owner_token="wrong", identities=identities) == 0
-        assert store.settle_owned_descendant_dispatches("parent", owner_token=owner, identities=identities) == 1
+        original_init = psutil.Process.__init__
+
+        def inaccessible_dead_child(process: psutil.Process, pid: int | None = None) -> None:
+            if pid == children[0].pid:
+                raise psutil.AccessDenied(pid)
+            original_init(process, pid)
+
+        # A completed Popen.wait() is not itself the store's independent
+        # PID/creation-time death proof. A failed OS probe must retain the fence.
+        with monkeypatch.context() as probe:
+            probe.setattr(psutil.Process, "__init__", inaccessible_dead_child)
+            assert store.settle_owned_descendant_dispatches("parent", owner_token=owner, identities=identities) == 0
+        # On busy runners process enumeration can lag the wait handle. Give
+        # independent verification a bounded window, without bypassing it or
+        # accepting settlement of the still-live sibling.
+        deadline = time.monotonic() + 5.0
+        while True:
+            assert children[1].poll() is None
+            settled = store.settle_owned_descendant_dispatches("parent", owner_token=owner, identities=identities)
+            if settled or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        assert settled == 1, "Exited descendant was not independently verified within five seconds"
+        assert children[1].poll() is None
         children[1].kill()
         children[1].wait(timeout=10)
         # A dead sibling absent from the ownership snapshot remains fenced.
