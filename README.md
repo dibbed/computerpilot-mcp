@@ -33,6 +33,10 @@ The [executable demos](docs/examples/product-demo.md) use synthetic files and a 
 
 ## See it working
 
+![Real Chromium walkthrough using the v0.11.0 release and a synthetic local fixture](docs/media/browser-walkthrough-v0.11.0.gif)
+
+[Reproduce the released-build check and browser capture](docs/examples/product-demo.md#released-v0110-independent-local-reproduction-2026-12-08).
+
 Try the included real-server demos with generated fixtures:
 
 ```sh

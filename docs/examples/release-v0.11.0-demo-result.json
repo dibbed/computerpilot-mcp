@@ -1,0 +1,43 @@
+{
+  "transport": "stdio",
+  "synthetic_fixtures": true,
+  "results": {
+    "coding": {
+      "status": "pass",
+      "tools": [
+        "create_file",
+        "read_file",
+        "replace_exact",
+        "run_process"
+      ],
+      "assertion": "add(2, 3) == 5"
+    },
+    "document": {
+      "status": "pass",
+      "tools": [
+        "docx_create",
+        "docx_replace_text",
+        "docx_read"
+      ],
+      "assertion": "Status: verified"
+    },
+    "durable": {
+      "status": "pass",
+      "tools": [
+        "submit_job",
+        "job_status",
+        "job_output"
+      ],
+      "idempotent_job_id": true,
+      "terminal": "succeeded"
+    },
+    "browser": {
+      "status": "skipped",
+      "reason": "Explicit opt-in required"
+    },
+    "desktop": {
+      "status": "skipped",
+      "reason": "Explicit opt-in required"
+    }
+  }
+}
