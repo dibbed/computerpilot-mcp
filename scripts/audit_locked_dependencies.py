@@ -15,7 +15,7 @@ OSV_URL = "https://api.osv.dev/v1/querybatch"
 
 
 def registry_packages(raw: bytes) -> list[tuple[str, str]]:
-    if sys.version_info < (3, 11):
+    if sys.version_info < (3, 11):  # noqa: UP036 - standalone audit diagnoses unsupported interpreters
         raise RuntimeError("Run the optional lock audit using Python 3.11 or newer.")
     tomllib = importlib.import_module("tomllib")
     lock = tomllib.loads(raw.decode("utf-8"))

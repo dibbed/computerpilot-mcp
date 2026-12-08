@@ -19,6 +19,13 @@ if not exist "%~dp0.venv\Scripts\python.exe" (
     if not "!MCP_BOOTSTRAP_CODE!"=="0" exit /b !MCP_BOOTSTRAP_CODE!
 )
 
+rem Refuse a legacy venv before importing application code or entering retries.
+"%~dp0.venv\Scripts\python.exe" -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 12)"
+if errorlevel 1 (
+    echo ERROR: Python 3.11 or newer is required. Recreate the virtual environment with a supported interpreter.
+    exit /b 12
+)
+
 rem Only a newly opened manual launcher may resume a panel-stopped workspace.
 set "MCP_START_INTENT="
 if not "%MCP_AUTOMATIC_START%"=="1" set "MCP_START_INTENT=--manual-start"
@@ -36,6 +43,7 @@ rem Intentional console shutdown must not enter the crash-restart loop.
 if "!MCP_EXIT_CODE!"=="-1073741510" exit /b !MCP_EXIT_CODE!
 if "!MCP_EXIT_CODE!"=="130" exit /b !MCP_EXIT_CODE!
 rem Dependency recovery already ran. Report the failure without repeating the install.
+if "!MCP_EXIT_CODE!"=="12" exit /b !MCP_EXIT_CODE!
 if "!MCP_EXIT_CODE!"=="13" exit /b !MCP_EXIT_CODE!
 rem Missing/cancelled key setup should not trigger repeated restarts.
 if "!MCP_EXIT_CODE!"=="17" exit /b !MCP_EXIT_CODE!

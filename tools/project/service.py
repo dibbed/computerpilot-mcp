@@ -7,21 +7,17 @@ import json
 import os
 import re
 import tokenize
+import tomllib
 from collections import Counter
 from itertools import islice
 from pathlib import Path
+from types import ModuleType
 from typing import Any
-
-try:
-    import tomllib as _toml
-except ImportError:  # Python 3.10 may have the compatible optional tomli package.
-    try:
-        import tomli as _toml
-    except ImportError:
-        _toml = None
 
 from core.errors import ToolError
 from tools.project.index import PYTHON_METADATA_CACHE, FileVersion, PythonFileMetadata
+
+_toml: ModuleType | None = tomllib
 
 EXCLUDED_DIRS = {
     ".git",

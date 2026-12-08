@@ -25,8 +25,8 @@ _FIXTURE_POLICY = json.dumps({
     "notice_sha256": hashlib.sha256(_FIXTURE_NOTICE).hexdigest(), "rustsec_revision": "a" * 40,
 }).encode()
 
-TAG = Tag("cp310", "abi3", "win_amd64")
-FILENAME = "computerpilot_native-0.1.0-cp310-abi3-win_amd64.whl"
+TAG = Tag("cp311", "abi3", "win_amd64")
+FILENAME = "computerpilot_native-0.1.0-cp311-abi3-win_amd64.whl"
 
 
 def _wheel() -> bytes:
@@ -38,7 +38,7 @@ def _wheel() -> bytes:
                              b"License-File: LICENSE\nLicense-File: NOTICE.txt\n",
         f"{prefix}/licenses/LICENSE": _FIXTURE_LICENSE,
         f"{prefix}/licenses/NOTICE.txt": _FIXTURE_NOTICE,
-        f"{prefix}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp310-abi3-win_amd64\n",
+        f"{prefix}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp311-abi3-win_amd64\n",
     }
     rows = [f"{name},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}"
             for name, data in files.items()]
@@ -92,7 +92,7 @@ def test_compatible_and_incompatible_tags(tmp_path: Path) -> None:
     _, payload = _fixture(tmp_path)
     assert bootstrap.read_bundled_wheel(tmp_path, project_version="0.9.0", supported_tags=[TAG]) == payload
     assert bootstrap.read_bundled_wheel(tmp_path, project_version="0.9.0",
-                                       supported_tags=[Tag("cp310", "abi3", "musllinux_1_2_x86_64")]) is None
+                                       supported_tags=[Tag("cp311", "abi3", "musllinux_1_2_x86_64")]) is None
 
 
 @pytest.mark.parametrize("case", ["version", "sha", "path", "target", "provenance", "missing", "size", "tampered", "schema"])

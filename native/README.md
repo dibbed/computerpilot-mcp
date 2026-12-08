@@ -50,8 +50,8 @@ The separate Native Backend Acceptance workflow exercises the three supported
 native host architectures (Windows amd64 and Linux amd64/arm64) rather than treating source archive generation as
 native execution. It records the resolved Rust dependency license/source
 inventory, toolchain versions, actual built wheel, independent clean rebuild
-hashes, and installation/parity on Python 3.10 and 3.12. The full Python 3.12
-suite runs with the default selection and an installed wheel; Python 3.10 exercises focused guarded
+hashes, and installation/parity on Python 3.11 and 3.12. The full Python 3.12
+suite runs with the default selection and an installed wheel; Python 3.11 exercises focused guarded
 runtime and ABI checks. The dependency inventory is evidence for review, not a
 completed license or vulnerability audit.
 

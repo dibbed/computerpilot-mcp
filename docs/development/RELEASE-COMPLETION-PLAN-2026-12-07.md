@@ -21,7 +21,7 @@ Date: 2026-12-07. Scope: PR #125 (split-runtime maturity) and PR #126 (opt-in un
 ## 2. Security and authorization (P0)
 
 - [x] Upgrade vulnerable locked versions of MCP, OpenTelemetry API, pypdf and Pillow on Python >=3.11. OSV audit before/after and reproducer are tracked.
-- [ ] Resolve remaining Pillow 12.3/Python 3.10 advisory matches. No patched 12.x version observed. Verify upstream backport if available or explicitly approve a supported minimum Python 3.11 transition (update all manifests/launchers/CI/docs, keep legacy releases honest). Do not silently drop Python 3.10 or call it secure.
+- [x] Maintainer approved Python 3.11 minimum for v0.11.0; removed Pillow 12.3 from the source and lock. Follow-up OSV lock audit: 59 registry versions, zero matches. Exact-head installation/platform acceptance is still required.
 - [ ] Verify all runtime, optional browser/Windows, native and distribution dependencies against current advisory sources; evaluate reachability, record residuals. Fail closed on network/incomplete results.
 - [x] Local Secure Tunnel acceptance: official v0.0.22 Go proxy, discovery-only limited bearer, disabled OAuth discovery for the static-bearer fixture, no fallback Authorization. Clean bd22586 passed concurrent/reconnect matrices, missing/invalid/duplicate rejection, real owner synthetic file effect and observer denial/health. [Evidence](../security/evidence/2026-12-07/tunnel-local-identity-matrix.json).
 - [ ] Hosted Secure Tunnel acceptance with separately provisioned test identities, connector-specific bearer forwarding, rotation and reconnect. No production key disclosure; no shared fallback owner token.
@@ -68,7 +68,7 @@ Date: 2026-12-07. Scope: PR #125 (split-runtime maturity) and PR #126 (opt-in un
 ## 8. Final release (P0 gate)
 
 - [ ] Review exact source against all applicable acceptance gates; independent audit findings disposition, dependency security policy and OS/transport support claims approved.
-- [ ] Integrate PR #125 before #126, unless architecture is intentionally held as a documented experimental preview. Avoid duplicating stacked changes; preserve history and verify base/head. Resolve overlapping #122-124 only after confirming equivalent changes.
+- [x] #125 and #126 merged, all six post-merge workflows green on 65821a7. #122-124 superseded and closed with branches retained. Unified remains opt-in experimental.
 - [ ] Bump a new available release version consistently (source, lockfile, manifests, docs); build twice and compare artifacts, clean extraction, SHA256SUMS, actual runtime check, no private paths or state in release.
 - [ ] Merge only verified changes, tag exact main SHA, publish GitHub Release, verify downloaded bytes, then publish official Registry entry and verify retrieval/installation.
 - [ ] Publish final validation report with source/release SHA, CI run IDs, raw benchmarks, soak journals and remaining explicit limitations. Do not equate packaging success with security clearance.
@@ -85,4 +85,4 @@ First land and verify the SDK catalogue fix. In parallel prepare isolated durati
 
 - [x] Pending publisher registered by maintainer and dedicated GitHub pypi environment restricted to main.
 - [x] Staged wheel/sdist with Python >=3.11, Pillow >=13, explicit state and observer default; clean Windows and Ubuntu WSL2 Python 3.12 stdio read and real durable-job acceptance using the same wheel; Twine strict metadata passed for both artifacts.
-- [ ] Complete clean Windows/Linux package CI, same-SHA release gates and first OIDC upload; verify package metadata and digests on PyPI before advertising an install link. The existing source Python 3.10 compatibility risk is not cleared by the separate wheel policy.
+- [ ] Complete clean Windows/Linux package CI, same-SHA release gates and first OIDC upload; verify package metadata and digests on PyPI before advertising an install link. Source and installed packages now share the approved Python 3.11 floor; the older wheel evidence is historical.

@@ -8,21 +8,20 @@ import os
 import re
 import stat
 import time
+import tomllib
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 from typing import Any, Literal
-
-try:
-    import tomllib as _toml
-except ImportError:  # Python 3.10 retains marker/hash evidence without a TOML parser.
-    _toml = None
 
 from core.config import resolve_path
 from core.errors import ToolError
 from core.resource_locks import canonical_path
 from tools.project.intelligence_models import LanguageId
 from tools.project.service import EXCLUDED_DIRS
+
+_toml: ModuleType | None = tomllib
 
 _MAX_MANIFESTS = 256
 _MAX_MANIFEST_BYTES = 256 * 1024

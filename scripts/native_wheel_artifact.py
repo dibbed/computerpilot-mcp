@@ -122,11 +122,11 @@ def _verify_record(wheel: zipfile.ZipFile, names: set[str], record: str) -> None
 
 
 def _wheel_metadata(data: bytes, filename: str, target: str, version: str) -> None:
-    prefix = f"computerpilot_native-{version}-cp310-abi3-"
+    prefix = f"computerpilot_native-{version}-cp311-abi3-"
     _require(filename.startswith(prefix) and filename.endswith(".whl"), "Unexpected wheel name or ABI")
     platforms = filename[len(prefix):-4].split(".")
     _require(all(re.fullmatch(PLATFORM_PATTERNS[target], part) for part in platforms), "Incompatible wheel platform")
-    tags = {f"cp310-abi3-{part}" for part in platforms}
+    tags = {f"cp311-abi3-{part}" for part in platforms}
     info = f"computerpilot_native-{version}.dist-info"
     with zipfile.ZipFile(io.BytesIO(data)) as wheel:
         names = _inventory(wheel)
@@ -200,7 +200,7 @@ def _acceptance_reports(archive: zipfile.ZipFile, source_commit: str) -> None:
     report = _json(archive, "native-acceptance.json")
     _require(report.get("source_commit") == source_commit and report.get("output_parity") is True,
              "Acceptance source or output parity mismatch")
-    for name, version in (("native-parity-310.json", "3.10."), ("native-parity-312.json", "3.12.")):
+    for name, version in (("native-parity-311.json", "3.11."), ("native-parity-312.json", "3.12.")):
         report = _json(archive, name)
         counts = report.get("verification")
         _require(report.get("runtime_opt_in_verified") is True and str(report.get("python", "")).startswith(version)

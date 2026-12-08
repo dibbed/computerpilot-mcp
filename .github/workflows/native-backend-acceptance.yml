@@ -152,8 +152,8 @@ jobs:
           assert hashes[0] == hashes[1], report
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.10"
-      - name: Install the same wheel on Python 3.10
+          python-version: "3.11"
+      - name: Install the same wheel on Python 3.11
         shell: python
         run: |
           import os
@@ -170,12 +170,12 @@ jobs:
                           "--disable-pip-version-check", str(wheels[0])], check=True)
         env:
           EXPECTED_MACHINE: ${{ matrix.machine }}
-      - name: Validate ABI and guarded runtime on Python 3.10
+      - name: Validate ABI and guarded runtime on Python 3.11
         env:
           MCP_NATIVE_BACKEND: rust
         run: |
-          python -m native.verify --output native-parity-310.json
-          python -m pytest -o addopts= -q --basetemp=.pytest-native-310 tests/test_native_acceleration.py tests/test_extension_transport.py tests/test_filesystem_registry.py tests/test_mcp_integration.py
+          python -m native.verify --output native-parity-311.json
+          python -m pytest -o addopts= -q --basetemp=.pytest-native-311 tests/test_native_acceleration.py tests/test_extension_transport.py tests/test_filesystem_registry.py tests/test_mcp_integration.py
       - name: Retain actual acceptance evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

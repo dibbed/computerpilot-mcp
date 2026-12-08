@@ -1,7 +1,7 @@
 """Stage a standalone PyPI distribution from an explicit committed source tree.
 
 Keep the checkout/UV virtual-project contract unchanged. The installed distribution
-has its own Python floor, isolated module namespace, and explicit state directory.
+uses the source Python floor, isolated module namespace, and explicit state directory.
 """
 from __future__ import annotations
 
@@ -36,12 +36,10 @@ def metadata(raw: str, version: str) -> str:
         raise ValueError("Unexpected project name.")
     if not re.search(r'^version = "' + re.escape(version) + r'"$', project, re.M):
         raise ValueError("Release version does not match project metadata.")
-    project = re.sub(r'^requires-python = ".*"$', 'requires-python = ">=3.11"', project, flags=re.M)
-    project = re.sub(r'^    "Programming Language :: Python :: 3\.10",\n', "", project, flags=re.M)
-    project = re.sub(r'^    "Pillow.*python_version < .*",\n', "", project, flags=re.M)
-    project = re.sub(r'^    "Pillow>=13,<14; python_version >= .*",$', '    "Pillow>=13,<14",', project, flags=re.M)
     if 'requires-python = ">=3.11"' not in project or '    "Pillow>=13,<14",' not in project:
         raise ValueError("Review staged package dependency policy.")
+    if "Pillow>=12" in project or 'Programming Language :: Python :: 3.10' in project:
+        raise ValueError("Unsupported legacy dependency policy.")
     project = project.replace(
         '[project.optional-dependencies]',
         '[project.scripts]\ncomputerpilot-mcp = "computerpilot_mcp.pypi_entrypoint:main"\n\n[project.optional-dependencies]'

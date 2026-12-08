@@ -31,3 +31,10 @@ def test_accepts_runtime(name: str) -> None:
 ])
 def test_excludes_non_runtime(name: str) -> None:
     assert not runtime_file(name)
+
+
+def test_staging_rejects_legacy_python_floor() -> None:
+    raw = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    version = next(line.split('"')[1] for line in raw.splitlines() if line.startswith("version = "))
+    with pytest.raises(ValueError, match="dependency policy"):
+        metadata(raw.replace('requires-python = ">=3.11"', 'requires-python = ">=3.10"'), version)

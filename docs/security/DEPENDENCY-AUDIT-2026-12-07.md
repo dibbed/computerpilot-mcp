@@ -22,3 +22,8 @@ Exit 1 indicates at least one matched version. A failed network query or incompl
 [Before report](evidence/2026-12-07/osv-before.json) | [After report](evidence/2026-12-07/osv-after.json)
 
 Upstream references: https://github.com/modelcontextprotocol/python-sdk/security/advisories/ and https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html .
+
+
+## 2026-12-08: approved Python 3.11 floor
+
+The maintainer approved retiring Python 3.10 for v0.11.0. The source requirements, UV lock, installed distribution, launchers, MCPB and native release metadata now require Python 3.11 or newer. The repeat OSV query returned zero advisory matches across 59 exact registry name/version pairs in the new lock. [Raw follow-up report](evidence/2026-12-08/osv-python311.json). This supersedes the earlier Python 3.10 compatibility decision, not its historical evidence. Unlocked optional dependencies, native libraries and the OS remain outside this lock audit. Full application security and independent review are separate gates.

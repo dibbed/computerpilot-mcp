@@ -30,7 +30,7 @@ _FIXTURE_POLICY = json.dumps({
 SHA = "a" * 40
 VERSION = "0.1.0"
 TARGET = "linux-amd64"
-FILENAME = f"computerpilot_native-{VERSION}-cp310-abi3-manylinux_2_34_x86_64.whl"
+FILENAME = f"computerpilot_native-{VERSION}-cp311-abi3-manylinux_2_34_x86_64.whl"
 FIRST = f"native/dist/first/{FILENAME}"
 SECOND = f"native/dist/second/{FILENAME}"
 
@@ -53,7 +53,7 @@ def _json(value: Any) -> bytes:
     return json.dumps(value).encode()
 
 
-def _members(tag: str = "cp310-abi3-manylinux_2_34_x86_64", *, bad_record: bool = False,
+def _members(tag: str = "cp311-abi3-manylinux_2_34_x86_64", *, bad_record: bool = False,
              filename: str = FILENAME, extension: str = ".abi3.so",
              extra_wheel: dict[str, bytes] | None = None) -> dict[str, bytes]:
     prefix = f"computerpilot_native-{VERSION}.dist-info"
@@ -81,7 +81,7 @@ def _members(tag: str = "cp310-abi3-manylinux_2_34_x86_64", *, bad_record: bool 
         "native-acceptance.json": _json({"source_commit": SHA, "output_parity": True}),
         "native-pytest.xml": b'<testsuites><testsuite tests="2" skipped="0" errors="0" failures="0"/></testsuites>',
     }
-    for suffix, version in (("310", "3.10.1"), ("312", "3.12.1")):
+    for suffix, version in (("311", "3.11.1"), ("312", "3.12.1")):
         members[f"native-parity-{suffix}.json"] = _json({"python": version, "runtime_opt_in_verified": True,
                                                         "verification": {"span_cases": 1, "depth_cases": 1}})
     return members
@@ -146,7 +146,7 @@ def test_mismatched_artifact_is_refused(field: str, value: Any) -> None:
         _release(run, artifact, data)
 
 
-@pytest.mark.parametrize("missing", [SECOND, "native-wheel-reproducibility.json", "native-parity-310.json", "native-pytest.xml"])
+@pytest.mark.parametrize("missing", [SECOND, "native-wheel-reproducibility.json", "native-parity-311.json", "native-pytest.xml"])
 def test_incomplete_evidence_is_refused(missing: str) -> None:
     members = _members()
     del members[missing]
@@ -160,7 +160,7 @@ def test_incomplete_evidence_is_refused(missing: str) -> None:
     ("native-acceptance.json", b'{"source_commit": "wrong", "output_parity": true}'),
     ("native-pytest.xml", b'<testsuite tests="2" skipped="0" errors="0" failures="1"/>'),
     ("native-pytest.xml", b'<!DOCTYPE testsuite [<!ENTITY x "test">]><testsuite/>'),
-    ("native-parity-310.json", b'{"runtime_opt_in_verified": false}'),
+    ("native-parity-311.json", b'{"runtime_opt_in_verified": false}'),
 ])
 def test_failed_or_inconsistent_evidence_is_refused(name: str, replacement: bytes) -> None:
     members = _members()
@@ -260,7 +260,7 @@ class _MatrixAPI:
         self.rerun = False
         self.incomplete_inventory = False
         for index, (target, platform) in enumerate(_MATRIX_TAGS.items(), 20):
-            tag = f"cp310-abi3-{platform}"
+            tag = f"cp311-abi3-{platform}"
             filename = f"computerpilot_native-{VERSION}-{tag}.whl"
             data = _zip(_members(tag, filename=filename, extension=".pyd" if target == "windows-amd64" else ".abi3.so"))
             _, artifact = _identity(data)
@@ -346,7 +346,7 @@ def test_collect_rejects_invalid_matrix_before_downloading(case: str) -> None:
     ("macos-arm64", "macosx_11_0_arm64"),
 ])
 def test_legacy_macos_wheel_validation_remains_available(target: str, platform: str) -> None:
-    tag = f"cp310-abi3-{platform}"
+    tag = f"cp311-abi3-{platform}"
     filename = f"computerpilot_native-{VERSION}-{tag}.whl"
     assert _inspect(_zip(_members(tag, filename=filename)), target=target).filename == filename
 

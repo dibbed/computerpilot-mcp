@@ -44,6 +44,11 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [0.11.0]
 
+### Compatibility and distribution
+- Require Python 3.11+ across runtime, launchers, lockfile, CI, MCPB and native release wheels; remove the vulnerable Python 3.10 Pillow pin.
+- Add isolated PyPI wheel/sdist, explicit state directory, observer-default stdio entrypoint and OIDC Trusted Publishing.
+- Add optional local bearer authorization, reproducible benchmark and soak evidence, and opt-in experimental unified transactional authority (split remains default).
+
 ### Fixed
 - Persist authenticated panel Stop intent before acknowledging shutdown; suppress same-boot automatic launcher retries and logon recovery until a validated explicit manual start. Preserve crash retry, panel Restart, console shutdown and new-boot recovery.
 - Scope direct terminal admission to the working directory or explicit cooperative resource declarations by default, while retaining explicit host-exclusive and legacy read-hint behavior. Protect the working directory itself with an exact read claim when resources are declared.

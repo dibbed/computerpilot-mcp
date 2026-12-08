@@ -8,7 +8,7 @@ ComputerPilot MCP connects compatible AI clients to structured local tools for s
 [![CI](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/ci.yml)
 [![Platform validation](https://github.com/dibbed/computerpilot-mcp/actions/workflows/platform-validation.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/platform-validation.yml)
 [![MCPB clean installation](https://github.com/dibbed/computerpilot-mcp/actions/workflows/mcpb-validation.yml/badge.svg)](https://github.com/dibbed/computerpilot-mcp/actions/workflows/mcpb-validation.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 [Get started locally](docs/installation.md) · [Run the demos](docs/examples/product-demo.md) · [Benchmarks](docs/development/MATURITY-VALIDATION-2026-12-07.md) · [Downloads](https://github.com/dibbed/computerpilot-mcp/releases/latest) · [Glama directory listing](https://glama.ai/mcp/servers/dibbed/computerpilot-mcp)
@@ -64,7 +64,7 @@ Use a focused tool server when you only need one domain. In a narrow 1 KiB stdio
 
 ## Quick start
 
-Python 3.10+ and Git are required. Windows and Linux are supported release targets. macOS is not a supported release target.
+Python 3.11+ and Git are required. Windows and Linux are supported release targets. macOS is not a supported release target.
 
 ```powershell
 git clone https://github.com/dibbed/computerpilot-mcp.git

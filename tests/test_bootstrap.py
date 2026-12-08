@@ -374,3 +374,10 @@ def test_native_bootstrap_selects_only_verified_staging(
     monkeypatch.setattr(native_wheel_bootstrap, "stage_bundled_wheel", lambda *args, **kwargs: target)
     bootstrap._prepare_native()
     assert os.environ["MCP_NATIVE_MANAGED_SHA"] == ("a" * 64 if compatible else "disabled")
+
+
+def test_legacy_interpreter_rejected_before_bootstrap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bootstrap.sys, "version_info", (3, 10, 14))
+    with pytest.raises(bootstrap.BootstrapError, match=r"Python 3\.11") as exc:
+        bootstrap.validate()
+    assert exc.value.code == 12

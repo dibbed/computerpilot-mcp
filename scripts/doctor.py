@@ -418,8 +418,8 @@ def main() -> int:
     parser.add_argument("--codebase-memory", action="store_true", help="Also probe isolated Codebase Memory and its Git watcher")
     args = parser.parse_args()
     try:
-        if sys.version_info < (3, 10):  # noqa: UP036 - doctor diagnoses unsupported interpreters
-            raise RuntimeError("Python 3.10 or newer is required")
+        if sys.version_info < (3, 11):  # noqa: UP036 - doctor diagnoses unsupported interpreters
+            raise RuntimeError("Python 3.11 or newer is required")
         profile = args.profile
         if args.mode == "tunnel":
             if not profile:

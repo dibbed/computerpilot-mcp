@@ -7,8 +7,7 @@ anyio>=4.0,<5
 pydantic>=2.12,<3
 psutil>=7.0,<8
 charset-normalizer>=3.4,<4
-Pillow>=12.3,<13; python_version < "3.11"
-Pillow>=13,<14; python_version >= "3.11"
+Pillow>=13,<14
 openpyxl>=3.1,<4
 python-docx>=1.2,<2
 packaging>=24
