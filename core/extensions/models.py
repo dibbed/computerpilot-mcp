@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, cast
@@ -267,7 +267,7 @@ class ProviderToolHints:
     read_only: bool | None = None
     idempotent: bool | None = None
     destructive: bool | None = None
-    raw_hints: Mapping[str, Any] = MappingProxyType({})
+    raw_hints: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,7 +290,7 @@ class ExtensionCapabilityMetadata:
     intents: tuple[str, ...]
     required_env_refs: tuple[str, ...]
     source_type: Literal["external_mcp"] = "external_mcp"
-    provider_hints: ProviderToolHints = ProviderToolHints()
+    provider_hints: ProviderToolHints = field(default_factory=ProviderToolHints)
     classification_source: str = "operator_policy"
 
 
@@ -305,7 +305,7 @@ class ExtensionToolDescriptor:
     policy: ToolPolicy
     catalog_generation: int
     schema_fingerprint: str
-    provider_hints: ProviderToolHints = ProviderToolHints()
+    provider_hints: ProviderToolHints = field(default_factory=ProviderToolHints)
 
     @property
     def input_schema(self) -> dict[str, Any]:
@@ -413,7 +413,7 @@ class ExtensionCatalogSnapshot:
     total_tools: int
     total_bytes: int
     observed_at: str
-    withheld_tools: Mapping[str, str] = MappingProxyType({})
+    withheld_tools: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     @classmethod
     def empty(cls) -> ExtensionCatalogSnapshot:
