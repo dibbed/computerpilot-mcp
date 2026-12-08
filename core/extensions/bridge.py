@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any
+from copy import deepcopy
+from inspect import unwrap
+from typing import TYPE_CHECKING, Any, get_type_hints
 
 import anyio
 from mcp import types
@@ -15,11 +17,13 @@ from mcp.server.mcpserver.context import Context
 from mcp.server.subscriptions import InMemorySubscriptionBus
 from mcp.shared.subscriptions import ToolsListChanged
 
+from core.client_auth import CURRENT_CLIENT, request_identity
 from core.errors import ToolError
 from core.extensions.manager import ExtensionLifecycleManager
 from core.extensions.models import LIMITS
 from core.extensions.output import ExtensionResult, ResultLimits, finalize_envelope, public_tool_descriptor
 from core.response import failure
+from core.response_models import WireModel, WireRootModel
 
 _EXTERNAL_VISIBLE: ContextVar[bool] = ContextVar("external_catalog_visible", default=True)
 
@@ -31,9 +35,11 @@ class ExtensionMCPServer(MCPServer):
     def __init__(
         self, *args: Any, tool_profile: str = "full", native_allowlist: frozenset[str] | None = None, **kwargs: Any,
     ) -> None:
+        self.client_auth_required = False
         self.tool_profile = tool_profile
         self.native_allowlist = native_allowlist
         self.native_registered_names: set[str] = set()
+        self._native_wire_schemas: dict[str, dict[str, Any] | None] = {}
         self.job_store_getter: Callable[[], JobStore] | None = None
         self.runtime_started = False
         self.extension_manager: ExtensionLifecycleManager | None = None
@@ -82,8 +88,21 @@ class ExtensionMCPServer(MCPServer):
             fn, name=name, title=title, description=description, annotations=annotations,
             icons=icons, meta=meta, structured_output=structured_output,
         )
+        if effective_name not in self._native_wire_schemas:
+            self._native_wire_schemas[effective_name] = None
+            # SDK 2.2 uses TypeAdapter and bypasses custom model_json_schema.
+            # Publish our explicit wire contract, including conditional required
+            # fields, without changing SDK argument/result validation.
+            model = get_type_hints(unwrap(fn)).get("return") if structured_output is not False else None
+            if isinstance(model, type) and issubclass(model, (WireModel, WireRootModel)):
+                self._native_wire_schemas[effective_name] = model.model_json_schema(by_alias=True)
         if self.native_allowlist is not None:
             self.native_registered_names.add(effective_name)
+
+    def remove_tool(self, name: str) -> None:
+        super().remove_tool(name)
+        self._native_wire_schemas.pop(name, None)
+        self.native_registered_names.discard(name)
 
     async def observe_client(self, ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
         visible = True
@@ -95,9 +114,11 @@ class ExtensionMCPServer(MCPServer):
                 # SDK session wrappers are request-scoped; initialize params identify the live connection.
                 self._legacy_sessions[key] = ctx.session
         token = _EXTERNAL_VISIBLE.set(visible)
+        client_token = CURRENT_CLIENT.set(request_identity(ctx.request))
         try:
             return await call_next(ctx)
         finally:
+            CURRENT_CLIENT.reset(client_token)
             _EXTERNAL_VISIBLE.reset(token)
 
     async def notify_catalog_changes(self) -> None:
@@ -142,12 +163,31 @@ class ExtensionMCPServer(MCPServer):
             tools.append(tool)
         return tools
 
+    def _client_allows(self, name: str) -> bool:
+        identity = CURRENT_CLIENT.get()
+        return not self.client_auth_required or (identity is not None and identity.allows(name))
+
     async def list_tools(self) -> list[types.Tool]:
-        return [*(await super().list_tools()), *self.external_tools()]
+        native = await super().list_tools()
+        # Copy per response; callers must not mutate the cached contract.
+        tools = [
+            tool.model_copy(update={"output_schema": deepcopy(self._native_wire_schemas[tool.name])})
+            if self._native_wire_schemas.get(tool.name) is not None else tool
+            for tool in native
+        ]
+        return [tool for tool in [*tools, *self.external_tools()] if self._client_allows(tool.name)]
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None,
     ) -> types.CallToolResult | types.InputRequiredResult:
+        if not self._client_allows(name):
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text="The client is not authorized for this tool.")],
+                structured_content=failure(
+                    name, ToolError("client_tool_forbidden", "The client is not authorized for this tool."),
+                ),
+                is_error=True,
+            )
         if not name.startswith("external."):
             if self.native_allowlist is not None and name not in self.native_allowlist:
                 return types.CallToolResult(

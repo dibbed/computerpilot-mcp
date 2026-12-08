@@ -6,7 +6,8 @@
     "tests",
     "native",
     "main.py",
-    "local_pc_mcp.py"
+    "local_pc_mcp.py",
+    "pypi_entrypoint.py"
   ],
   "exclude": [
     "output",

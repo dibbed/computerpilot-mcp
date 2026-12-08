@@ -21,6 +21,15 @@ This directory contains the public technical documentation and release evidence 
 - [Changelog](../CHANGELOG.md) — published release history.
 - [Binary provenance](../BINARY_PROVENANCE.md) — managed tunnel-runtime verification model.
 
+## Maturity validation
+
+- [Engineering and product evidence](development/MATURITY-VALIDATION-2026-12-07.md)
+- [Client integration](client-integration.md)
+- [Executable demos](examples/product-demo.md)
+- [Registry readiness](registry-readiness.md)
+- [Duration soak and recovery verification](development/duration-soak.md)
+- [Raw committed-source performance evidence](benchmarks/evidence/2026-12-07-dcd20ec/)
+
 ## Development contracts
 
 - [Agent and contributor contract](development/contributor-contract.md) — scope, authority, safety and execution evidence.

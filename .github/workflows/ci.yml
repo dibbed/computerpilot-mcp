@@ -23,12 +23,13 @@ jobs:
   validate:
     name: Test & Validate (${{ matrix.platform }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Windows full-suite runs can exceed the old 15-minute job budget.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-        python-version: ["3.10", "3.12"]
+        python-version: ["3.10", "3.11", "3.12"]
         include:
           - os: windows-latest
             platform: Windows
@@ -51,7 +52,7 @@ jobs:
           python -m pip install -r requirements-dev.txt
 
       - name: Verify compilation and syntax
-        run: python -m compileall -q core tools scripts tests
+        run: python -m compileall -q core tools scripts tests main.py local_pc_mcp.py pypi_entrypoint.py
 
       - name: Lint with Ruff
         run: python -m ruff check .
@@ -60,7 +61,7 @@ jobs:
         run: python -m scripts.complexity_budget
 
       - name: Type check with Mypy
-        run: python -m mypy core tools scripts tests
+        run: python -m mypy core tools scripts tests main.py pypi_entrypoint.py
 
       - name: Verify MCP startup check
         run: python main.py --check

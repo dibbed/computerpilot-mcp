@@ -185,3 +185,20 @@ def test_provider_hints_and_capability_metadata_authority() -> None:
     assert meta.provider_hints.read_only is True
     assert meta.classification_source == "operator_policy"
 
+
+
+def test_immutable_dataclass_defaults_are_independent() -> None:
+    from core.extensions.models import ExtensionCatalogSnapshot, ProviderToolHints
+
+    first, second = ProviderToolHints(), ProviderToolHints()
+    assert first.raw_hints == second.raw_hints == {}
+    assert first.raw_hints is not second.raw_hints
+    with pytest.raises(TypeError):
+        first.raw_hints["readOnlyHint"] = True
+
+    a = ExtensionCatalogSnapshot(0, {}, {}, 0, 0, "")
+    b = ExtensionCatalogSnapshot(0, {}, {}, 0, 0, "")
+    assert a.withheld_tools == b.withheld_tools == {}
+    assert a.withheld_tools is not b.withheld_tools
+    with pytest.raises(TypeError):
+        a.withheld_tools["fixture"] = "denied"

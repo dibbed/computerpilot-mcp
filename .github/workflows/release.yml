@@ -19,6 +19,9 @@ jobs:
       github.event.workflow_run.repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 55
+    outputs:
+      publish: ${{ steps.release.outputs.publish }}
+      version: ${{ steps.release.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
       SHA: ${{ github.event.workflow_run.head_sha }}
@@ -93,6 +96,7 @@ jobs:
           }
           wait_for_workflow "ci.yml" >/dev/null
           wait_for_workflow "release-packaging.yml" >/dev/null
+          wait_for_workflow "pypi-validation.yml" >/dev/null
           native_run_id="$(wait_for_workflow "native-backend-acceptance.yml")"
           echo "native_run_id=$native_run_id" >> "$GITHUB_OUTPUT"
 
@@ -122,3 +126,57 @@ jobs:
             exit 0
           fi
           gh release create "$TAG" dist/*             --target "$SHA"             --title "ComputerPilot MCP $TAG - Cross-Platform Preview"             --notes-file "docs/V${VERSION}-RELEASE-NOTES.md"
+
+  build-pypi:
+    needs: publish
+    if: needs.publish.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build validated source distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHA"
+          python -m pip install uv==0.13.13 twine
+          python -m scripts.stage_pypi --ref "$SHA" --version "$VERSION" --output .agent_state/pypi-source
+          uv build --out-dir pypi-dist .agent_state/pypi-source
+          python -m twine check --strict pypi-dist/*
+          wheel=(pypi-dist/*.whl)
+          test "${#wheel[@]}" = 1
+          python -m scripts.verify_pypi --wheel "${wheel[0]}" --output .agent_state/pypi-verification.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pypi-release-distributions
+          path: pypi-dist/*
+          if-no-files-found: error
+
+  publish-pypi:
+    needs: [publish, build-pypi]
+    if: needs.publish.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/computerpilot-mcp/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: pypi-release-distributions
+          path: dist/
+      - name: Publish via PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

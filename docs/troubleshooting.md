@@ -312,3 +312,11 @@ Include:
 - sanitized logs.
 
 Never attach `.secrets/` or raw local state containing sensitive data.
+
+## Direct HTTP client authorization and MCPB
+
+If a direct HTTP client receives 401, verify the expected bearer token, the private digest file and the selected server endpoint. A valid observer token does not authorize file reads or command execution in the per-client bearer mode. Do not retry mutations with a different token merely to bypass a grant. Authenticated direct HTTP is a standalone entrypoint, not a Secure Tunnel identity mechanism.
+
+A source MCPB requires a dedicated absolute state directory outside the extracted bundle and UV support. Use the clean verification command in [Registry readiness](registry-readiness.md) to separate dependency resolution, catalog initialization and a synthetic read. A failed installation is not proof of an unsupported OS; record platform, interpreter and exact failing phase without exposing private state.
+
+On Windows, a virtual-environment Python redirector can have a different PID from the actual interpreter. Use positive process identity when matching UI Automation windows; a launcher PID alone is not proof that the target window is absent.

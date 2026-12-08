@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import os
 from collections.abc import Sequence
+from pathlib import Path
 
 from starlette.requests import Request
 from starlette.responses import Response
 
+from core.client_auth import ClientAuthMiddleware, ClientAuthPolicy
 from core.config import SETTINGS, ensure_runtime_dirs
+from core.extensions.bridge import ExtensionMCPServer
 from core.registry import create_server
 
 mcp = create_server()
@@ -28,6 +32,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--path", default="/mcp")
+    parser.add_argument(
+        "--client-auth-file", type=Path, help="Require locally provisioned bearer identities for direct loopback HTTP.",
+    )
     parser.add_argument("--check", action="store_true", help="Run startup checks and exit.")
     return parser
 
@@ -44,7 +51,25 @@ async def _check() -> dict[str, object]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.transport == "streamable-http":
+        try:
+            loopback = ipaddress.ip_address(args.host).is_loopback
+        except ValueError:
+            loopback = False
+        if not loopback:
+            parser.error("Direct HTTP requires a numeric loopback address; use Secure Tunnel for remote access.")
+    policy = None
+    if args.client_auth_file is not None:
+        if args.transport != "streamable-http" or args.host != "127.0.0.1":
+            parser.error("Client authorization requires direct IPv4 loopback streamable HTTP.")
+        if SETTINGS.extensions_enabled:
+            parser.error("Client authorization mode does not support external extensions.")
+        try:
+            policy = ClientAuthPolicy.load(args.client_auth_file)
+        except ValueError as exc:
+            parser.error(str(exc))
     ensure_runtime_dirs()
     if args.check:
         print(json.dumps(asyncio.run(_check()), separators=(",", ":")))
@@ -59,6 +84,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             async def local_readiness(_request: Request) -> Response:
                 return Response(status_code=204, headers={"X-ComputerPilot-Generation": generation})
 
+        if policy is not None:
+            import uvicorn
+
+            if not isinstance(mcp, ExtensionMCPServer):
+                raise RuntimeError("Client authorization requires the ComputerPilot MCP server.")
+            mcp.client_auth_required = True
+            app = mcp.streamable_http_app(
+                host=args.host, streamable_http_path=args.path,
+                json_response=True, stateless_http=True, max_request_body_size=2 * 1024 * 1024,
+            )
+            uvicorn.run(ClientAuthMiddleware(app, policy), host=args.host, port=args.port, log_level="warning")
+            return 0
         mcp.run(
             transport="streamable-http",
             host=args.host,

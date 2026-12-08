@@ -70,7 +70,15 @@ Use separate OS identities and least privilege for untrusted workloads. The curr
 
 ## Network exposure
 
-The local Streamable HTTP endpoint and control panel bind to loopback by default.
+### Opt-in direct HTTP client identity
+
+Start `python main.py --transport streamable-http --client-auth-file .secrets/clients.json` to require a separately provisioned bearer token on every direct HTTP request. This mode binds only to IPv4 loopback and rejects external extensions; it does not apply to the existing stdio Secure Tunnel path or to the separate control panel. Without the flag, the existing trusted-owner local mode is unchanged.
+
+Provision one cryptographically random 32-byte token per client (for example with `secrets.token_urlsafe(32)`), distribute each raw token privately, and put only its lowercase SHA-256 digest in the private configuration file. The file is a JSON object with a `clients` array of entries with `client_id`, `token_sha256`, and `role`. An owner has the full registered tool surface and must be trusted with the running OS account. An observer can only use an optional explicit subset of the metadata/discovery tools listed in `core/client_auth.py`; observers cannot invoke file access, command execution, workflows, jobs, cancellation, browser state, or external tools. Metadata may reveal operational information. Configure the client's `Authorization: Bearer <token>` HTTP header. Invalid, missing, or duplicate headers fail closed; duplicate identities or digests and unsupported tool grants are rejected at startup. Changing credentials requires an intentional server restart. The credential file must be a regular, nonlinked file. POSIX group/world-writable files are rejected. Keep the parent directory and, on Windows, the file ACL restricted to trusted administrators; these checks do not verify Windows ACLs or protect an untrusted parent directory.
+
+This is authentication and tool-level authorization for direct HTTP, not cross-tenant resource isolation, OAuth token issuance, or independent certification. A trusted owner retains ordinary OS access and can interfere with other owners. Separate OS identities and runtime state are still necessary for mutually untrusted operators. No client identity is inferred from unverified MCP arguments or stdio tunnel metadata.
+
+The direct Streamable HTTP entrypoint rejects non-loopback bind addresses, including wildcard addresses and hostnames. The control panel remains loopback-only by default. Local unauthenticated access is still trusted-owner access; loopback is not client authentication.
 
 Do not directly expose:
 
@@ -128,7 +136,7 @@ Native cooperative resource claims fence managed edits, jobs, workflows, analyze
 
 ## Terminal command coordination
 
-Arbitrary terminal commands (`run_process`, `run_shell`, `run_cmd`, `run_powershell`) take exclusive host coordination and a working-directory write claim. The optional `access="read"` field is accepted for wire compatibility and reported as a hint only; it never lets arbitrary shell code run concurrently, because a command cannot be proven read-only from its input. Native typed readers retain their read concurrency. This is a correctness and resource-safety boundary, not an authorization boundary: any client with MCP access can still execute commands permitted by the server account.
+Arbitrary terminal commands (`run_process`, `run_shell`, `run_cmd`, `run_powershell`) use cooperative resource coordination. The explicit `exclusive` mode fences host-wide effects; workspace-scoped or declared access must include every shared effect. The optional legacy `access="read"` hint is not a proof of read-only behavior and does not confer concurrent read access. Native typed readers retain their read concurrency. This is a correctness and resource-safety boundary, not an authorization boundary: any client with MCP access can still execute commands permitted by the server account.
 
 ## Operation cancellation identity
 
@@ -158,3 +166,7 @@ Release packaging is generated from tracked Git blobs and rejects forbidden runt
 GitHub release publication is gated on the repository's CI, platform validation, and packaging workflows for the same release SHA.
 
 These controls reduce accidental release drift; they are not a formal security certification or guarantee.
+
+## Dependency advisory validation (2026-12-07)
+
+The [OSV lock audit](docs/security/DEPENDENCY-AUDIT-2026-12-07.md) records dependency upgrades and remaining Python 3.10 Pillow exposure. Do not treat the Python 3.10 compatibility path as security-cleared. A zero-match result for other pinned versions does not establish host isolation, runtime security, or an independent security audit.

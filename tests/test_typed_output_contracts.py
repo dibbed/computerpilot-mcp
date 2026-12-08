@@ -1106,3 +1106,55 @@ def test_p08_catalogue_budget_and_non_output_metadata_are_preserved() -> None:
                     schemas[tool.name] = tool.output_schema
 
     asyncio.run(scenario())
+
+def test_advertised_native_wire_schema_preserves_custom_success_constraints() -> None:
+    import asyncio
+
+    from core.registry import create_server
+    from core.response_models import JobStatusResult
+
+    async def scenario() -> None:
+        from mcp import Client
+
+        server = create_server()
+        tools = await server.list_tools()
+        schema = next(tool.output_schema for tool in tools if tool.name == "job_status")
+        expected = JobStatusResult.model_json_schema(by_alias=True)
+        assert schema == expected
+        assert schema is not None
+        assert schema["allOf"]
+        schema.clear()
+        async with Client(server) as client:
+            response = await client.list_tools()
+            assert next(tool.output_schema for tool in response.tools if tool.name == "job_status") == expected
+
+    asyncio.run(scenario())
+
+def test_native_schema_cache_tracks_registration_lifecycle() -> None:
+    import asyncio
+
+    from core.extensions.bridge import ExtensionMCPServer
+    from core.response_models import JobStatusResult
+
+    def plain() -> dict[str, str]:
+        return {"value": "plain"}
+
+    def typed() -> Any:
+        raise AssertionError("Only catalogue metadata is tested.")
+
+    typed.__annotations__["return"] = JobStatusResult
+    server = ExtensionMCPServer("schema-lifecycle")
+
+    async def scenario() -> None:
+        server.add_tool(plain, name="example", structured_output=True)
+        original = (await server.list_tools())[0].output_schema
+        server.add_tool(typed, name="example", structured_output=True)
+        assert (await server.list_tools())[0].output_schema == original
+        server.remove_tool("example")
+        server.add_tool(typed, name="example", structured_output=True)
+        assert (await server.list_tools())[0].output_schema == JobStatusResult.model_json_schema(by_alias=True)
+        server.remove_tool("example")
+        server.add_tool(plain, name="example", structured_output=True)
+        assert (await server.list_tools())[0].output_schema == original
+
+    asyncio.run(scenario())
