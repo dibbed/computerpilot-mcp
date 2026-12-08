@@ -3,6 +3,7 @@
     "core",
     "tools",
     "scripts",
+    "docs",
     "tests",
     "native",
     "main.py",
