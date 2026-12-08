@@ -11,6 +11,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from core.authority_schema import is_preview_path, require_preview
 from core.config import SETTINGS, Settings
 from core.resource_locks import RESOURCE_LOCKS
 from core.state_paths import unlinked_directory_tree, unlinked_regular_file
@@ -155,12 +156,23 @@ def _delete_terminal_batch(
     with RESOURCE_LOCKS.sync(*paths):
         deleted_entries: list[JobHistoryEntry] = []
         with closing(sqlite3.connect(db_path, timeout=10)) as db:
+            db.execute("PRAGMA foreign_keys=ON")
             placeholders = ",".join("?" for _ in TERMINAL_JOB_STATUSES)
+            # A terminal job can still have an uncertain external effect.
+            # Preserve the binding and output until its resource is resolved.
+            protected = ""
+            if is_preview_path(db_path):
+                require_preview(db)
+                protected = (
+                    " AND NOT EXISTS (SELECT 1 FROM authority_job_admissions a "
+                    "JOIN workflow_resource_requests r ON r.request_id=a.request_id "
+                    "WHERE a.job_id=jobs.id AND r.state!='released')"
+                )
             db.execute("BEGIN IMMEDIATE")
             try:
                 for entry in entries:
                     deleted = db.execute(
-                        f"DELETE FROM jobs WHERE id=? AND updated<=? AND status IN ({placeholders})",
+                        f"DELETE FROM jobs WHERE id=? AND updated<=? AND status IN ({placeholders})" + protected,
                         (entry.job_id, entry.updated, *TERMINAL_JOB_STATUSES),
                     ).rowcount
                     if deleted:
@@ -350,7 +362,7 @@ def schedule_job_history_retention(
     *,
     settings: Settings = SETTINGS,
 ) -> None:
-    database = db_path or settings.state_dir / "jobs.sqlite3"
+    database = db_path or settings.job_db
     outputs = output_dir or database.parent / "jobs"
     policy = policy_from_settings(settings)
     key = (str(database.resolve(strict=False)).casefold(), str(outputs.resolve(strict=False)).casefold(), policy)

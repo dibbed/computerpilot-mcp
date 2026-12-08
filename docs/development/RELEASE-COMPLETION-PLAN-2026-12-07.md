@@ -39,7 +39,8 @@ Date: 2026-12-07. Scope: PR #125 (split-runtime maturity) and PR #126 (opt-in un
 ## 4. Reliability and duration (P0/P1)
 
 - [x] One-hour hosted split-runtime gate and prior local continuous evidence; interrupted 72h attempt ended after 106 completed cycles, with partial cycle 107. Preserve it; do not auto-resume a partial cycle.
-- [ ] Repeat 1h on exact candidate. Implement explicit unified-mode harness using the actual shared state and assert no split DB recreation. Check real job side effects and resource settlement.
+- [x] Implement schema-3 unified-mode duration harness, mode-bound resume, bounded sessions, exclusive-create job effect verification and real-worker test. Focused split/unified soak suite: 10 passed; full Ruff, Mypy (380 source files), complexity budget passed.
+- [ ] Repeat 1h on exact candidate in each authority layout; record full journal and completion footer.
 - [ ] Run 24h and 72h on dedicated stable hosts, exact SHA, pinned dependencies, fresh roots, append-only fsynced journal. Use clean segment boundaries for resumable cumulative testing if needed; explicitly distinguish cumulative from uninterrupted duration. A continuous gate requires one actual elapsed session. Neither a short test nor downtime counts toward it.
 - [ ] Capture fault injection: owned process kill, reconnect, network loss, cancellation, stale leases, cleanup, no duplicate execution; track latency, RSS/process-tree RSS, DB/WAL/output sizes, unresolved effects and orphan/leak counts.
 - [ ] Acceptance: footer with target elapsed time, verified completed cycles, zero unexpected leaks/orphans, bounded retention and memory safety, no hidden failure. Preserve raw evidence if run is interrupted.

@@ -88,7 +88,7 @@ def _single_file_bytes(path: Path) -> int:
 
 
 def _job_metrics() -> dict[str, int]:
-    db_path = SETTINGS.state_dir / "jobs.sqlite3"
+    db_path = SETTINGS.job_db
     output_dir = SETTINGS.state_dir / "jobs"
     counts: Counter[str] = Counter()
     terminal_ids: set[str] = set()
@@ -168,7 +168,7 @@ def collect_resource_metrics(browser: dict[str, int | float]) -> dict[str, Any]:
     from core.job_policy import adaptive_capacity_snapshot
 
     adaptive = adaptive_capacity_snapshot(
-        SETTINGS.state_dir / "jobs.sqlite3", SETTINGS.max_running_jobs, SETTINGS.adaptive_job_capacity,
+        SETTINGS.job_db, SETTINGS.max_running_jobs, SETTINGS.adaptive_job_capacity,
     )
     artifact_count, artifact_bytes = _files_usage(
         SETTINGS.state_dir / "artifacts", accept=lambda path: path.suffix.casefold() == ".bin"

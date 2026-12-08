@@ -28,6 +28,7 @@ This directory contains the public technical documentation and release evidence 
 - [Executable demos](examples/product-demo.md)
 - [Registry readiness](registry-readiness.md)
 - [Duration soak and recovery verification](development/duration-soak.md)
+- [Unified authority engineering preview](development/UNIFIED-AUTHORITY-PREVIEW.md)
 - [Raw committed-source performance evidence](benchmarks/evidence/2026-12-07-dcd20ec/)
 
 ## Development contracts

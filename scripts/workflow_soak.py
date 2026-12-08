@@ -17,6 +17,7 @@ from typing import Any
 
 import psutil
 
+from core.authority_schema import state_database
 from core.jobs import JobStore, same_process
 from core.resource_claims import path_claim
 from core.workflow_models import OperationState
@@ -140,22 +141,22 @@ asyncio.run(run())
     return payload
 
 
-def _run_jobs(root: Path, count: int, *, cycle: int = 0) -> dict[str, Any]:
+def _run_jobs(root: Path, count: int, *, cycle: int = 0, authority_mode: str = "split") -> dict[str, Any]:
     if count <= 0:
         return {"submitted": 0, "succeeded": 0, "active": 0}
-    store = JobStore(root / "jobs.sqlite3")
+    store = JobStore(state_database(root, authority_mode, "jobs"))
     jobs: list[dict[str, Any]] = []
-    for index in range(count):
+    markers = [root / f"result-{cycle}-{index}.txt" for index in range(count)]
+    for index, marker in enumerate(markers):
         jobs.append(
             store.submit(
-                [sys.executable, "-c", "from pathlib import Path;import sys;Path(sys.argv[1]).write_text('ok')",
-                 str(root / f"result-{index}.txt")],
+                [sys.executable, "-c", "from pathlib import Path;import sys;Path(sys.argv[1]).open('x').write('ok')", str(marker)],
                 root,
                 30,
                 f"workflow-soak-{cycle}-{index}",
                 "utf-8",
                 queue_timeout_sec=max(60, count * 5),
-                parallel_resources=(path_claim(root / f"result-{index}.txt", "write"),),
+                parallel_resources=(path_claim(marker, "write"),),
             )
         )
     succeeded = 0
@@ -180,7 +181,7 @@ def _run_jobs(root: Path, count: int, *, cycle: int = 0) -> dict[str, Any]:
             time.sleep(.05)
         else:
             raise RuntimeError("Soak durable workers did not settle")
-        health = WorkflowStore(root / "workflows.sqlite3", recover=False).health_summary()
+        health = WorkflowStore(state_database(root, authority_mode, "workflows"), recover=False).health_summary()
         if any(health[key] for key in ("active_resource_request_count", "pending_resource_request_count",
                                        "quarantined_resource_request_count")):
             raise RuntimeError("Soak left unresolved resource claims")
@@ -188,6 +189,11 @@ def _run_jobs(root: Path, count: int, *, cycle: int = 0) -> dict[str, Any]:
         for job_id in ids:
             if store.get(job_id)["status"] not in _TERMINAL_JOBS:
                 store.cancel(job_id)
+    if succeeded == count:
+        if any(not marker.is_file() or marker.read_text(encoding="utf-8") != "ok" for marker in markers):
+            raise RuntimeError("Soak durable job effect verification failed")
+        for marker in markers:
+            marker.unlink()
     with sqlite3.connect(store.path) as connection:
         active = int(
             connection.execute(
@@ -224,10 +230,10 @@ def run_soak(
 
 def _run_soak_cycle(
     root: Path, *, workflows: int, failures: int, uncertain: int,
-    restarts: int, durable_jobs: int, cycle: int, close_failed_fixtures: bool = False,
+    restarts: int, durable_jobs: int, cycle: int, close_failed_fixtures: bool = False, authority_mode: str = "split",
 ) -> dict[str, Any]:
     """Internal cycle; callers must own a dedicated disposable root."""
-    database = root / "workflows.sqlite3"
+    database = state_database(root, authority_mode, "workflows")
 
     process = psutil.Process()
     rss_before = process.memory_info().rss
@@ -379,7 +385,7 @@ def _run_soak_cycle(
             ).fetchone()[0]
         )
         connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    job_result = _run_jobs(root, durable_jobs, cycle=cycle)
+    job_result = _run_jobs(root, durable_jobs, cycle=cycle, authority_mode=authority_mode)
     gc.collect()
     rss_after = process.memory_info().rss
     rss_growth = max(rss_after - rss_before, 0)
@@ -401,6 +407,7 @@ def _run_soak_cycle(
 
     return {
         "ok": True,
+        "authority_mode": authority_mode,
         "workflows_requested": workflows,
         "completed": success_count + reconciled,
         "failed": failures,

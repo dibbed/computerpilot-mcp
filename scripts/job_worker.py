@@ -16,6 +16,8 @@ from typing import Any
 import psutil
 
 from core.audit import audit_action
+from core.authority_admission import UnifiedJobAdmission, claim_inherited_job
+from core.authority_dispatch import begin_unified_job_dispatch
 from core.config import SETTINGS
 from core.errors import ToolError
 from core.executor import _creation_flags
@@ -23,6 +25,7 @@ from core.jobs import QUEUE_TIMEOUT_ERROR, JobStore, job_resource_claims
 from core.process_ownership import OwnedProcess, spawn_owned_process, wait_for_owned_process
 from core.resource_claims import (
     RESOURCE_CAPABILITY_ENV,
+    DispatchAttempt,
     _parse_resource_capability,
     begin_owned_dispatch,
     managed_resource_claims,
@@ -32,6 +35,7 @@ from core.resource_claims import (
 )
 from core.timings import invocation_trace, timing_span
 from core.windows_job import NativeOwnershipRequiredError
+from core.workflow_store import WorkflowStore
 
 
 def _poll_interval(elapsed: float) -> float:
@@ -105,6 +109,88 @@ def _update(db: sqlite3.Connection, job_id: str, **values: Any) -> None:
         )
 
 
+def _begin_job_dispatch(
+    store: JobStore, authority: WorkflowStore, db: sqlite3.Connection, job_id: str,
+    capability: str, worker_created: float,
+) -> tuple[bool, DispatchAttempt | None]:
+    if store.unified_authority:
+        return begin_unified_job_dispatch(
+            store, authority, db, job_id, capability=capability,
+            worker_pid=os.getpid(), worker_created=worker_created,
+        )
+    dispatch = begin_owned_dispatch(authority)
+    admitted = store.mark_may_dispatch(job_id, worker_pid=os.getpid(), worker_created=worker_created, db=db)
+    return admitted, dispatch
+
+
+def _claim_job(
+    store: JobStore, db: sqlite3.Connection, job_id: str, launch_token: str | None, worker_created: float,
+) -> tuple[bool, UnifiedJobAdmission | None]:
+    reservation = None
+    inherited_authority = None
+    if store.unified_authority:
+        authority = WorkflowStore(store.resource_authority_path, recover=False)
+        if json.loads(_row(db, job_id)["spec"]).get("_resource_capability"):
+            inherited_authority = authority
+        else:
+            os.environ.pop(RESOURCE_CAPABILITY_ENV, None)
+            reservation = UnifiedJobAdmission(store, authority, job_id, os.getpid(), worker_created)
+    attempt = 0
+    while True:
+        if reservation is not None:
+            claim = reservation.claim(db, launch_token=launch_token, limit=SETTINGS.max_running_jobs)
+        elif inherited_authority is not None:
+            claim = claim_inherited_job(
+                store, inherited_authority, db, job_id, worker_pid=os.getpid(), worker_created=worker_created,
+                launch_token=launch_token, limit=SETTINGS.max_running_jobs,
+            )
+        else:
+            claim = store.claim_for_execution(
+                job_id, worker_pid=os.getpid(), worker_created=worker_created,
+                max_running=SETTINGS.max_running_jobs, launch_token=launch_token, db=db,
+            )
+        if claim == "claimed":
+            return True, reservation
+        if claim == "terminal":
+            return False, None
+        time.sleep(_admission_poll_interval(attempt))
+        attempt += 1
+
+
+def _finish_job(
+    db: sqlite3.Connection, job_id: str, reservation: UnifiedJobAdmission | None, *,
+    status: str, exit_code: int | None = None, error: str | None = None,
+) -> None:
+    if reservation is not None:
+        reservation.finish(db, status=status, exit_code=exit_code, error=error)
+    else:
+        _update(db, job_id, status=status, exit_code=exit_code, error=error)
+
+
+def _enter_job_resources(
+    stack: ExitStack, reservation: UnifiedJobAdmission | None, store: JobStore, db: sqlite3.Connection,
+    job_id: str, spec: dict[str, Any], admission_timeout: float,
+) -> str:
+    if reservation is not None:
+        return stack.enter_context(reservation.context())
+    return stack.enter_context(managed_resource_claims(
+        job_resource_claims(spec), category="native.job", timeout_sec=admission_timeout,
+        db_path=store.resource_authority_path, quarantine_on_error=True,
+        cancel_event=_DbCancellationEvent(db, job_id), active_job_limit=SETTINGS.max_running_jobs,
+    ))
+
+
+def _finish_rejected_dispatch(
+    db: sqlite3.Connection, job_id: str, reservation: UnifiedJobAdmission | None,
+) -> None:
+    if reservation is None:
+        return
+    row = _row(db, job_id)
+    if row["status"] not in {"cancelled", "timed_out"}:
+        raise ToolError("unified_dispatch_rejected", "Unified dispatch rejected without a terminal boundary.")
+    # The barrier committed release (or quarantine) with the terminal state.
+
+
 def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
     store = JobStore(path, initialize=False)
     process: OwnedProcess | None = None
@@ -118,29 +204,16 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
         tracing.enter_context(invocation_trace(metadata, new=True))
         tracing.enter_context(timing_span("job_worker", metadata={"job_id": job_id}))
         worker_created = psutil.Process().create_time()
-        admission_attempt = 0
-        while True:
-            claim = store.claim_for_execution(
-                job_id,
-                worker_pid=os.getpid(),
-                worker_created=worker_created,
-                max_running=SETTINGS.max_running_jobs,
-                launch_token=launch_token,
-                db=db,
-            )
-            if claim == "claimed":
-                break
-            if claim == "terminal":
-                _kick_successor(store)
-                return
-            time.sleep(_admission_poll_interval(admission_attempt))
-            admission_attempt += 1
+        claimed, reservation = _claim_job(store, db, job_id, launch_token, worker_created)
+        if not claimed:
+            _kick_successor(store)
+            return
         resource_stack: ExitStack | None = None
         queue_limited_admission = False
         try:
             row = _row(db, job_id)
             if row["cancel_requested"]:
-                _update(db, job_id, status="cancelled")
+                _finish_job(db, job_id, reservation, status="cancelled")
                 _kick_successor(store)
                 return
             spec = json.loads(row["spec"])
@@ -155,16 +228,8 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                 remaining = float(row["queue_deadline"]) - time.time()
                 queue_limited_admission = remaining <= admission_timeout
                 admission_timeout = max(0.001, min(admission_timeout, remaining))
-            capability = resource_stack.enter_context(
-                managed_resource_claims(
-                    job_resource_claims(spec),
-                    category="native.job",
-                    timeout_sec=admission_timeout,
-                    db_path=path.parent / "workflows.sqlite3",
-                    quarantine_on_error=True,
-                    cancel_event=_DbCancellationEvent(db, job_id),
-                    active_job_limit=SETTINGS.max_running_jobs,
-                )
+            capability = _enter_job_resources(
+                resource_stack, reservation, store, db, job_id, spec, admission_timeout,
             )
             resource_authority = validate_resource_capability(capability, ())
             directory = store.output_dir / job_id
@@ -173,15 +238,18 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
             env[RESOURCE_CAPABILITY_ENV] = capability
             require_native = resource_requires_native_ownership(capability, resource_authority)
             with (directory / "stdout.bin").open("ab") as stdout, (directory / "stderr.bin").open("ab") as stderr:
-                dispatch = begin_owned_dispatch(resource_authority)
-                # Perform potentially blocking preflight before the last durable
-                # no-effect boundary. A cancellation or expired queue must win
-                # here, before spawning an external process.
-                if not store.mark_may_dispatch(job_id, worker_pid=os.getpid(), worker_created=worker_created, db=db):
+                # Preflight precedes the final no-effect boundary. In the
+                # shared-file preview the job phase and resource ledger commit
+                # together; the split layout keeps its established ordering.
+                admitted, dispatch = _begin_job_dispatch(
+                    store, resource_authority, db, job_id, capability, worker_created,
+                )
+                if not admitted:
                     if dispatch is not None:
                         dispatch.settle()
                     resource_stack.close()
                     resource_stack = None
+                    _finish_rejected_dispatch(db, job_id, reservation)
                     _kick_successor(store)
                     return
                 started = time.monotonic()
@@ -261,7 +329,7 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                 )
             stack, resource_stack = resource_stack, None
             stack.close()
-            _update(db, job_id, status=status, exit_code=code)
+            _finish_job(db, job_id, reservation, status=status, exit_code=code)
         except BaseException as exc:
             error = exc.message if isinstance(exc, ToolError) else type(exc).__name__
             if resource_stack is not None:
@@ -291,14 +359,17 @@ def run(path: Path, job_id: str, launch_token: str | None = None) -> None:
                     queue_limited_admission and isinstance(exc, ToolError) and exc.code == "resource_admission_timeout"
                 )
                 status = "cancelled" if cancelled_during_admission else "timed_out" if expired_during_admission else "failed"
-                _update(
-                    db, job_id, status=status,
+                _finish_job(
+                    db, job_id, reservation, status=status,
                     error=None if cancelled_during_admission else QUEUE_TIMEOUT_ERROR if expired_during_admission else error,
                 )
             except sqlite3.Error:
                 # Recovery path only: a broken worker connection must still make
                 # the terminal state visible if the database itself is reachable.
-                store.update(job_id, status="failed", error=error)
+                if reservation is None:
+                    store.update(job_id, status="failed", error=error)
+                else:
+                    raise
         finally:
             if resource_stack is not None:
                 resource_stack.close()

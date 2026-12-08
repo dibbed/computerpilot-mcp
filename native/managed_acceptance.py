@@ -32,7 +32,7 @@ def verify(wheel: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="native-managed-acceptance-") as directory:
         root = Path(directory)
         for relative in (
-            "core/__init__.py", "core/config.py", "core/native_acceleration.py",
+            "core/__init__.py", "core/config.py", "core/authority_schema.py", "core/native_acceleration.py",
             "scripts/__init__.py", "scripts/native_wheel_artifact.py", "scripts/native_wheel_bootstrap.py",
             "native/pyproject.toml", "native/Cargo.toml", *(f"native/{name}" for name in files),
         ):
