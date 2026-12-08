@@ -100,8 +100,12 @@ def verify(wheel: Path, uv: str, python: str) -> dict[str, Any]:
         subprocess.run([uv, "pip", "check", "--python", str(installed)], env=env, check=True, timeout=30)
         response = subprocess.run(
             [str(installed), "-I", "-c", CLIENT, str(cli), str(root)],
-            cwd=root, env=env, capture_output=True, text=True, timeout=120, check=True,
+            cwd=root, env=env, capture_output=True, text=True, timeout=120, check=False,
         )
+        if response.returncode != 0:
+            # Fixture-only diagnostics: preserve the first failing child traceback
+            # instead of hiding it behind a generic CalledProcessError.
+            raise RuntimeError(f"Installed MCP probe exited {response.returncode}:\n{response.stderr[-12000:]}")
         result: dict[str, Any] = json.loads(response.stdout.strip().splitlines()[-1])
         if result.get("ok") is not True:
             raise RuntimeError("Installed runtime probe did not pass.")

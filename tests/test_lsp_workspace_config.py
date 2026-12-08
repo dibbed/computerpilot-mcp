@@ -14,7 +14,7 @@ def test_pyright_root_config_limits_source_inventory() -> None:
     config = json.loads(config_path.read_text(encoding="utf-8"))
     include = set(config["include"])
     exclude = set(config["exclude"])
-    assert {"core", "tools", "scripts", "tests", "main.py", "local_pc_mcp.py"} <= include
+    assert {"core", "tools", "scripts", "tests", "main.py", "local_pc_mcp.py", "pypi_entrypoint.py"} <= include
     assert {"output", "graphify-out", ".worktrees"} <= exclude
     assert not include & exclude
 
