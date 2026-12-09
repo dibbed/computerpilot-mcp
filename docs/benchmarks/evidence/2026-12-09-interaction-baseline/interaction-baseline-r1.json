@@ -1,0 +1,47 @@
+{
+  "source_sha": "d645328933d242de3f3b6a22bd07224273eb32ba",
+  "python": "3.12.8",
+  "dependencies": {
+    "mcp": "2.2.0",
+    "Pillow": "13.0.0",
+    "playwright": "1.65.3",
+    "uiautomation": "2.0.29"
+  },
+  "harness_rss_bytes": 100868096,
+  "runs": {
+    "browser": [
+      {
+        "status": "pass",
+        "open_observe_ms": 3524.529,
+        "act_verify_ms": 164.691,
+        "snapshot_bytes": 680
+      },
+      {
+        "status": "pass",
+        "open_observe_ms": 63.724,
+        "act_verify_ms": 54.391,
+        "snapshot_bytes": 680
+      },
+      {
+        "status": "pass",
+        "open_observe_ms": 60.626,
+        "act_verify_ms": 59.29,
+        "snapshot_bytes": 680
+      }
+    ],
+    "desktop": [
+      {
+        "status": "error",
+        "reason": "Owned fixture exited before discovery"
+      },
+      {
+        "status": "error",
+        "reason": "Owned fixture exited before discovery"
+      },
+      {
+        "status": "error",
+        "reason": "Owned fixture exited before discovery"
+      }
+    ]
+  }
+}

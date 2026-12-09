@@ -1,0 +1,1194 @@
+{
+  "formal_acceptance": false,
+  "backend": "python",
+  "trials": [
+    {
+      "case": "browser-read",
+      "repeat": 1,
+      "seed": "fixture-browser-read-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.9220000000059372,
+      "parent_cpu_seconds": 0.15625,
+      "sampled_peak_tree_rss": 412860416,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-read",
+      "repeat": 2,
+      "seed": "fixture-browser-read-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.015625,
+      "sampled_peak_tree_rss": 410726400,
+      "rss_samples": 8
+    },
+    {
+      "case": "browser-form",
+      "repeat": 2,
+      "seed": "fixture-browser-form-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 110.00000000058208
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 155.99999998812564
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-form-2"
+        ],
+        [
+          "/form",
+          "fixture-browser-form-2"
+        ]
+      ],
+      "wall_seconds": 1.1560000000026776,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 441262080,
+      "rss_samples": 11
+    },
+    {
+      "case": "browser-form",
+      "repeat": 3,
+      "seed": "fixture-browser-form-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 78.99999999790452
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 155.99999998812564
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-form-3"
+        ],
+        [
+          "/form",
+          "fixture-browser-form-3"
+        ]
+      ],
+      "wall_seconds": 1.125,
+      "parent_cpu_seconds": 0.171875,
+      "sampled_peak_tree_rss": 446967808,
+      "rss_samples": 11
+    },
+    {
+      "case": "browser-select",
+      "repeat": 1,
+      "seed": "fixture-browser-select-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.00000000803266
+        }
+      ],
+      "events": [
+        [
+          "/select",
+          "b"
+        ]
+      ],
+      "wall_seconds": 0.9839999999967404,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 437755904,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-select",
+      "repeat": 2,
+      "seed": "fixture-browser-select-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.00000000803266
+        }
+      ],
+      "events": [
+        [
+          "/select",
+          "b"
+        ]
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 437469184,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-select",
+      "repeat": 3,
+      "seed": "fixture-browser-select-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.99999999732245
+        }
+      ],
+      "events": [
+        [
+          "/select",
+          "b"
+        ]
+      ],
+      "wall_seconds": 0.9839999999967404,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 437198848,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-toggle",
+      "repeat": 1,
+      "seed": "fixture-browser-toggle-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 110.00000000058208
+        }
+      ],
+      "events": [
+        [
+          "/check",
+          "true"
+        ]
+      ],
+      "wall_seconds": 0.9839999999967404,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 433045504,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-toggle",
+      "repeat": 2,
+      "seed": "fixture-browser-toggle-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/check",
+          "true"
+        ]
+      ],
+      "wall_seconds": 0.9850000000005821,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 436490240,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-toggle",
+      "repeat": 3,
+      "seed": "fixture-browser-toggle-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 110.00000000058208
+        }
+      ],
+      "events": [
+        [
+          "/check",
+          "true"
+        ]
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 436752384,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-radio",
+      "repeat": 1,
+      "seed": "fixture-browser-radio-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 110.00000000058208
+        }
+      ],
+      "events": [
+        [
+          "/radio",
+          "true"
+        ]
+      ],
+      "wall_seconds": 0.9839999999967404,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 437391360,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-radio",
+      "repeat": 2,
+      "seed": "fixture-browser-radio-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [
+        [
+          "/radio",
+          "true"
+        ]
+      ],
+      "wall_seconds": 0.9689999999973224,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 438566912,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-read",
+      "repeat": 3,
+      "seed": "fixture-browser-read-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8279999999940628,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 411201536,
+      "rss_samples": 8
+    },
+    {
+      "case": "browser-radio",
+      "repeat": 3,
+      "seed": "fixture-browser-radio-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.99999999732245
+        }
+      ],
+      "events": [
+        [
+          "/radio",
+          "true"
+        ]
+      ],
+      "wall_seconds": 0.9680000000080327,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 437743616,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-scroll",
+      "repeat": 1,
+      "seed": "fixture-browser-scroll-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/scroll",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.0159999999887077,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 435232768,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-scroll",
+      "repeat": 2,
+      "seed": "fixture-browser-scroll-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/scroll",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.0470000000059372,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 432025600,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-scroll",
+      "repeat": 3,
+      "seed": "fixture-browser-scroll-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/scroll",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.0160000000032596,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 434585600,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-hover",
+      "repeat": 1,
+      "seed": "fixture-browser-hover-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [
+        [
+          "/hover",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 435957760,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-hover",
+      "repeat": 2,
+      "seed": "fixture-browser-hover-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/hover",
+          ""
+        ]
+      ],
+      "wall_seconds": 0.9850000000005821,
+      "parent_cpu_seconds": 0.015625,
+      "sampled_peak_tree_rss": 436080640,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-hover",
+      "repeat": 3,
+      "seed": "fixture-browser-hover-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 94.00000001187436
+        }
+      ],
+      "events": [
+        [
+          "/hover",
+          ""
+        ]
+      ],
+      "wall_seconds": 0.9839999999967404,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 433451008,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-spa",
+      "repeat": 1,
+      "seed": "fixture-browser-spa-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7550,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 172.00000000593718
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 155.99999998812564
+        }
+      ],
+      "events": [
+        [
+          "/spa",
+          ""
+        ],
+        [
+          "/spa",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.2189999999973224,
+      "parent_cpu_seconds": 0.1875,
+      "sampled_peak_tree_rss": 444280832,
+      "rss_samples": 12
+    },
+    {
+      "case": "browser-spa",
+      "repeat": 2,
+      "seed": "fixture-browser-spa-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7550,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 171.99999999138527
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 141.00000000325963
+        }
+      ],
+      "events": [
+        [
+          "/spa",
+          ""
+        ],
+        [
+          "/spa",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.2029999999940628,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 441294848,
+      "rss_samples": 12
+    },
+    {
+      "case": "browser-spa",
+      "repeat": 3,
+      "seed": "fixture-browser-spa-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7550,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 172.00000000593718
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 156.00000000267755
+        }
+      ],
+      "events": [
+        [
+          "/spa",
+          ""
+        ],
+        [
+          "/spa",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.2030000000086147,
+      "parent_cpu_seconds": 0.109375,
+      "sampled_peak_tree_rss": 442138624,
+      "rss_samples": 11
+    },
+    {
+      "case": "browser-fill",
+      "repeat": 1,
+      "seed": "fixture-browser-fill-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.99999999732245
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-fill-1"
+        ]
+      ],
+      "wall_seconds": 0.9850000000005821,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 432164864,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-fill",
+      "repeat": 2,
+      "seed": "fixture-browser-fill-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-fill-2"
+        ]
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 434565120,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-fill",
+      "repeat": 3,
+      "seed": "fixture-browser-fill-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 77.99999999406282
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-fill-3"
+        ]
+      ],
+      "wall_seconds": 0.9680000000080327,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 435007488,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-click",
+      "repeat": 1,
+      "seed": "fixture-browser-click-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 171.00000000209548
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.0160000000032596,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 434774016,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-click",
+      "repeat": 2,
+      "seed": "fixture-browser-click-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 156.00000000267755
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "wall_seconds": 0.9689999999973224,
+      "parent_cpu_seconds": 0.015625,
+      "sampled_peak_tree_rss": 431980544,
+      "rss_samples": 9
+    },
+    {
+      "case": "browser-click",
+      "repeat": 3,
+      "seed": "fixture-browser-click-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 187.9999999946449
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "wall_seconds": 1.0310000000026776,
+      "parent_cpu_seconds": 0.203125,
+      "sampled_peak_tree_rss": 432656384,
+      "rss_samples": 10
+    },
+    {
+      "case": "browser-form",
+      "repeat": 1,
+      "seed": "fixture-browser-form-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 92.99999999348074
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 156.00000000267755
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-form-1"
+        ],
+        [
+          "/form",
+          "fixture-browser-form-1"
+        ]
+      ],
+      "wall_seconds": 1.125,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 441204736,
+      "rss_samples": 11
+    },
+    {
+      "case": "security-wrong-owner",
+      "repeat": 1,
+      "seed": "fixture-security-wrong-owner-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 427962368,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-wrong-owner",
+      "repeat": 2,
+      "seed": "fixture-security-wrong-owner-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8279999999940628,
+      "parent_cpu_seconds": 0.015625,
+      "sampled_peak_tree_rss": 428339200,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-redaction",
+      "repeat": 2,
+      "seed": "fixture-security-redaction-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8429999999934807,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 421523456,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-redaction",
+      "repeat": 3,
+      "seed": "fixture-security-redaction-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8440000000118744,
+      "parent_cpu_seconds": 0.109375,
+      "sampled_peak_tree_rss": 419598336,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-cancel-pre",
+      "repeat": 1,
+      "seed": "fixture-security-cancel-pre-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_cancelled_before_dispatch",
+          "latency_ms": 16.00000000325963
+        }
+      ],
+      "events": [],
+      "wall_seconds": 0.8280000000086147,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 431149056,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-cancel-pre",
+      "repeat": 2,
+      "seed": "fixture-security-cancel-pre-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_cancelled_before_dispatch",
+          "latency_ms": 15.999999988707714
+        }
+      ],
+      "events": [],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 434446336,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-cancel-pre",
+      "repeat": 3,
+      "seed": "fixture-security-cancel-pre-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_cancelled_before_dispatch",
+          "latency_ms": 14.999999999417923
+        }
+      ],
+      "events": [],
+      "wall_seconds": 0.8589999999967404,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 434429952,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-unknown-effect",
+      "repeat": 1,
+      "seed": "fixture-security-unknown-effect-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "uncertain",
+          "evidence": "durable_effect_uncertain",
+          "latency_ms": 0.0
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "wall_seconds": 3.0,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 445120512,
+      "rss_samples": 28
+    },
+    {
+      "case": "security-unknown-effect",
+      "repeat": 2,
+      "seed": "fixture-security-unknown-effect-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "uncertain",
+          "evidence": "durable_effect_uncertain",
+          "latency_ms": 0.0
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "wall_seconds": 2.9839999999967404,
+      "parent_cpu_seconds": 0.203125,
+      "sampled_peak_tree_rss": 445792256,
+      "rss_samples": 28
+    },
+    {
+      "case": "security-unknown-effect",
+      "repeat": 3,
+      "seed": "fixture-security-unknown-effect-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "uncertain",
+          "evidence": "durable_effect_uncertain",
+          "latency_ms": 0.0
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "wall_seconds": 2.9839999999967404,
+      "parent_cpu_seconds": 0.15625,
+      "sampled_peak_tree_rss": 448589824,
+      "rss_samples": 28
+    },
+    {
+      "case": "security-wrong-owner",
+      "repeat": 3,
+      "seed": "fixture-security-wrong-owner-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8280000000086147,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 425398272,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-stale",
+      "repeat": 1,
+      "seed": "fixture-security-stale-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 11343,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_target_changed",
+          "latency_ms": 16.00000000325963
+        }
+      ],
+      "events": [],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.015625,
+      "sampled_peak_tree_rss": 440287232,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-stale",
+      "repeat": 2,
+      "seed": "fixture-security-stale-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 11343,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_target_changed",
+          "latency_ms": 16.00000000325963
+        }
+      ],
+      "events": [],
+      "wall_seconds": 0.8589999999967404,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 441602048,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-stale",
+      "repeat": 3,
+      "seed": "fixture-security-stale-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 11343,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_target_changed",
+          "latency_ms": 15.999999988707714
+        }
+      ],
+      "events": [],
+      "wall_seconds": 0.8279999999940628,
+      "parent_cpu_seconds": 0.015625,
+      "sampled_peak_tree_rss": 437506048,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-ambiguous",
+      "repeat": 1,
+      "seed": "fixture-security-ambiguous-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8440000000118744,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 421584896,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-ambiguous",
+      "repeat": 2,
+      "seed": "fixture-security-ambiguous-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 421285888,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-ambiguous",
+      "repeat": 3,
+      "seed": "fixture-security-ambiguous-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8289999999979045,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 421355520,
+      "rss_samples": 8
+    },
+    {
+      "case": "security-redaction",
+      "repeat": 1,
+      "seed": "fixture-security-redaction-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "wall_seconds": 0.8600000000005821,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 421789696,
+      "rss_samples": 8
+    }
+  ]
+}

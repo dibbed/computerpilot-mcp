@@ -1,0 +1,220 @@
+{
+  "scenario": "one live Chromium fixture, 120 stable controls, 30 verified counter changes",
+  "initial_bytes": 29281,
+  "full_bytes": 907775,
+  "delta_bytes": 118046,
+  "byte_reduction": 0.8699611687918262,
+  "samples": [
+    {
+      "index": 1,
+      "full_bytes": 29281,
+      "delta_bytes": 2956,
+      "observe_delta_ns": 22943800,
+      "apply_delta_ns": 735600
+    },
+    {
+      "index": 2,
+      "full_bytes": 29281,
+      "delta_bytes": 2956,
+      "observe_delta_ns": 19971900,
+      "apply_delta_ns": 643200
+    },
+    {
+      "index": 3,
+      "full_bytes": 29281,
+      "delta_bytes": 2956,
+      "observe_delta_ns": 18711900,
+      "apply_delta_ns": 630800
+    },
+    {
+      "index": 4,
+      "full_bytes": 29281,
+      "delta_bytes": 2956,
+      "observe_delta_ns": 21740700,
+      "apply_delta_ns": 657600
+    },
+    {
+      "index": 5,
+      "full_bytes": 29281,
+      "delta_bytes": 2956,
+      "observe_delta_ns": 19124100,
+      "apply_delta_ns": 650800
+    },
+    {
+      "index": 6,
+      "full_bytes": 29281,
+      "delta_bytes": 2956,
+      "observe_delta_ns": 18135500,
+      "apply_delta_ns": 636400
+    },
+    {
+      "index": 7,
+      "full_bytes": 29281,
+      "delta_bytes": 2956,
+      "observe_delta_ns": 17175100,
+      "apply_delta_ns": 635300
+    },
+    {
+      "index": 8,
+      "full_bytes": 29281,
+      "delta_bytes": 2956,
+      "observe_delta_ns": 18030200,
+      "apply_delta_ns": 661000
+    },
+    {
+      "index": 9,
+      "full_bytes": 29282,
+      "delta_bytes": 2957,
+      "observe_delta_ns": 22399300,
+      "apply_delta_ns": 1178700
+    },
+    {
+      "index": 10,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 17218400,
+      "apply_delta_ns": 642700
+    },
+    {
+      "index": 11,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 18204800,
+      "apply_delta_ns": 779300
+    },
+    {
+      "index": 12,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 20289200,
+      "apply_delta_ns": 634100
+    },
+    {
+      "index": 13,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 21402700,
+      "apply_delta_ns": 657000
+    },
+    {
+      "index": 14,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 17595500,
+      "apply_delta_ns": 672400
+    },
+    {
+      "index": 15,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 69065400,
+      "apply_delta_ns": 764000
+    },
+    {
+      "index": 16,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 19617000,
+      "apply_delta_ns": 636000
+    },
+    {
+      "index": 17,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 18028600,
+      "apply_delta_ns": 669900
+    },
+    {
+      "index": 18,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 22415400,
+      "apply_delta_ns": 668100
+    },
+    {
+      "index": 19,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 24882600,
+      "apply_delta_ns": 1226100
+    },
+    {
+      "index": 20,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 19087700,
+      "apply_delta_ns": 764700
+    },
+    {
+      "index": 21,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 17971000,
+      "apply_delta_ns": 642400
+    },
+    {
+      "index": 22,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 19702600,
+      "apply_delta_ns": 664100
+    },
+    {
+      "index": 23,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 19429500,
+      "apply_delta_ns": 1087000
+    },
+    {
+      "index": 24,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 19677700,
+      "apply_delta_ns": 669500
+    },
+    {
+      "index": 25,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 18124100,
+      "apply_delta_ns": 663600
+    },
+    {
+      "index": 26,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 18132800,
+      "apply_delta_ns": 650700
+    },
+    {
+      "index": 27,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 18867200,
+      "apply_delta_ns": 635800
+    },
+    {
+      "index": 28,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 17182200,
+      "apply_delta_ns": 656900
+    },
+    {
+      "index": 29,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 17981900,
+      "apply_delta_ns": 653700
+    },
+    {
+      "index": 30,
+      "full_bytes": 29284,
+      "delta_bytes": 2960,
+      "observe_delta_ns": 19077800,
+      "apply_delta_ns": 660700
+    }
+  ],
+  "limitations": "JSON bytes only; not token savings, formal acceptance resets, or end-to-end speedup"
+}

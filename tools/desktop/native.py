@@ -9,6 +9,7 @@ from ctypes import wintypes
 from typing import Any
 
 from core.errors import ToolError
+from tools.desktop.admission import desktop_input_admission
 
 
 def require_windows() -> None:
@@ -135,13 +136,17 @@ def _send_key(vk: int, key_up: bool = False) -> None:
 
 def type_unicode(text: str, interval_ms: int) -> None:
     require_windows()
-    encoded = text.encode("utf-16-le")
-    for index in range(0, len(encoded), 2):
-        unit = int.from_bytes(encoded[index : index + 2], "little")
-        _send_input(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE, 0, 0)))
-        _send_input(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)))
-        if interval_ms:
-            time.sleep(interval_ms / 1_000)
+    with desktop_input_admission():
+        encoded = text.encode("utf-16-le")
+        for index in range(0, len(encoded), 2):
+            unit = int.from_bytes(encoded[index : index + 2], "little")
+            _send_input(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE, 0, 0)))
+            try:
+                _send_input(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)))
+            except BaseException as exc:
+                raise ToolError("process_cleanup_incomplete", "Unicode key release was not confirmed.") from exc
+            if interval_ms:
+                time.sleep(interval_ms / 1_000)
 
 
 def virtual_key(name: str) -> int:
@@ -161,30 +166,53 @@ def virtual_key(name: str) -> int:
 
 def send_hotkey(keys: list[str], hold_ms: int) -> None:
     require_windows()
-    codes = [virtual_key(key) for key in keys]
-    pressed: list[int] = []
-    try:
-        for code in codes:
-            _send_key(code)
-            pressed.append(code)
-        if hold_ms:
-            time.sleep(hold_ms / 1_000)
-    finally:
-        # A failed SendInput or interrupted delay must not leave Ctrl/Alt held.
-        for code in reversed(pressed):
-            _send_key(code, key_up=True)
+    with desktop_input_admission():
+        codes = [virtual_key(key) for key in keys]
+        pressed: list[int] = []
+        try:
+            for code in codes:
+                _send_key(code)
+                pressed.append(code)
+            if hold_ms:
+                time.sleep(hold_ms / 1_000)
+        finally:
+            # A failed SendInput or interrupted delay must not leave Ctrl/Alt held.
+            failed = False
+            for code in reversed(pressed):
+                try:
+                    _send_key(code, key_up=True)
+                except BaseException:
+                    failed = True
+            if failed:
+                raise ToolError("process_cleanup_incomplete", "One or more hotkey releases were not confirmed.")
 
 
 def click_mouse(x: int, y: int, button: str, clicks: int, interval_ms: int) -> None:
     require_windows()
-    if not _user32().SetCursorPos(x, y):
-        raise _win_error()
-    down, up = MOUSE_FLAGS[button]
-    for index in range(clicks):
-        _send_input(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down, 0, 0)))
-        _send_input(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up, 0, 0)))
-        if interval_ms and index + 1 < clicks:
-            time.sleep(interval_ms / 1_000)
+    with desktop_input_admission():
+        if not _user32().SetCursorPos(x, y):
+            raise _win_error()
+        down, up = MOUSE_FLAGS[button]
+        for index in range(clicks):
+            _send_input(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down, 0, 0)))
+            try:
+                _send_input(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up, 0, 0)))
+            except BaseException as exc:
+                raise ToolError("process_cleanup_incomplete", "Mouse button release was not confirmed.") from exc
+            if interval_ms and index + 1 < clicks:
+                time.sleep(interval_ms / 1_000)
+
+
+def foreground_identity() -> tuple[int, int] | None:
+    """Read only HWND and PID; no foreground title or clipboard content."""
+    user = _user32()
+    handle = user.GetForegroundWindow()
+    if not handle:
+        return None
+    pid = wintypes.DWORD()
+    if not user.GetWindowThreadProcessId(handle, ctypes.byref(pid)) or not pid.value:
+        return None
+    return int(handle), int(pid.value)
 
 
 def foreground_window() -> dict[str, Any]:

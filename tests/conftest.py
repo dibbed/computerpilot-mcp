@@ -11,11 +11,19 @@ the runtime.
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+# Only an explicit test-run selector survives isolation, never the live MCP
+# backend, storage paths, credentials or resource capabilities.
+_TEST_BACKEND = os.getenv("CP_TEST_NATIVE_BACKEND", "")
+if _TEST_BACKEND not in {"", "auto", "python", "rust"}:
+    raise pytest.UsageError("CP_TEST_NATIVE_BACKEND must be auto, python, rust or unset")
 
 # Remove ambient runtime configuration before any test module imports core.config.
 for _name in list(os.environ):
@@ -30,6 +38,38 @@ os.environ["MCP_RUNTIME_STATE_DIR"] = str(_TEST_ROOT / "state")
 os.environ["MCP_RUNTIME_MEMORY_DIR"] = str(_TEST_ROOT / "memory")
 # Tunnel resolution has its own existing state override.
 os.environ["MCP_STATE_DIR"] = str(_TEST_ROOT / "tunnel-state")
+if _TEST_BACKEND:
+    os.environ["MCP_NATIVE_BACKEND"] = _TEST_BACKEND
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    if not _TEST_BACKEND:
+        return
+    # Probe in a fresh child so the probe cannot contaminate the suite's lazy
+    # loader cache or the tests that intentionally substitute a fake backend.
+    code = """
+import json
+from core.native_acceleration import native_kernels, native_backend_status
+kernels = native_kernels()
+print(json.dumps(native_backend_status()))
+if kernels is not None:
+    assert kernels.changed_bytes(b"abc", b"axc") == 1
+    assert kernels.scan_json_depth_utf8(b"[[0]]", 2) == 2
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise pytest.UsageError(f"Native test backend preflight failed ({_TEST_BACKEND})")
+    import json
+
+    status = json.loads(result.stdout)
+    if status["mode"] != _TEST_BACKEND or (
+        _TEST_BACKEND in {"python", "rust"} and status["selected"] != _TEST_BACKEND
+    ):
+        raise pytest.UsageError("Native test backend did not match the explicit request")
+    reporter = session.config.pluginmanager.getplugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line("Native test backend preflight: " + json.dumps(status))
+
 
 
 @pytest.fixture(autouse=True)

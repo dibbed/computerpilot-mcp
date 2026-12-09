@@ -1,0 +1,53 @@
+{
+  "source_sha": "d645328933d242de3f3b6a22bd07224273eb32ba",
+  "python": "3.12.8",
+  "dependencies": {
+    "mcp": "2.2.0",
+    "Pillow": "13.0.0",
+    "playwright": "1.65.3",
+    "uiautomation": "2.0.29"
+  },
+  "harness_rss_bytes": 90181632,
+  "runs": {
+    "browser": [
+      {
+        "status": "pass",
+        "open_observe_ms": 1001.302,
+        "act_verify_ms": 55.389,
+        "snapshot_bytes": 680
+      },
+      {
+        "status": "pass",
+        "open_observe_ms": 68.514,
+        "act_verify_ms": 64.225,
+        "snapshot_bytes": 680
+      },
+      {
+        "status": "pass",
+        "open_observe_ms": 68.888,
+        "act_verify_ms": 55.403,
+        "snapshot_bytes": 680
+      }
+    ],
+    "desktop": [
+      {
+        "status": "pass",
+        "open_observe_ms": 639.258,
+        "act_verify_ms": 1174.149,
+        "snapshot_bytes": 1823
+      },
+      {
+        "status": "pass",
+        "open_observe_ms": 611.399,
+        "act_verify_ms": 1151.082,
+        "snapshot_bytes": 1833
+      },
+      {
+        "status": "pass",
+        "open_observe_ms": 614.229,
+        "act_verify_ms": 1160.375,
+        "snapshot_bytes": 1834
+      }
+    ]
+  }
+}

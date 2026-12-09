@@ -173,6 +173,7 @@ jobs:
       - name: Validate ABI and guarded runtime on Python 3.11
         env:
           MCP_NATIVE_BACKEND: rust
+          CP_TEST_NATIVE_BACKEND: rust
         run: |
           python -m native.verify --output native-parity-311.json
           python -m pytest -o addopts= -q --basetemp=.pytest-native-311 tests/test_native_acceleration.py tests/test_extension_transport.py tests/test_filesystem_registry.py tests/test_mcp_integration.py

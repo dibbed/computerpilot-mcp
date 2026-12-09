@@ -1,0 +1,82 @@
+"""Opt-in real focused fixture; never steals focus or overwrites a clipboard."""
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+import uuid
+from pathlib import Path
+
+import pytest
+
+from core.errors import ToolError
+from core.interaction.actions import ActionRequest, Expectation, Verb
+from core.interaction.models import DesktopLaunch, Locator
+from core.interaction.native import native_engine
+from core.recovery import OPERATION_RECOVERY
+from core.recovery_models import NativeUIATarget
+from tools.desktop.interaction_physical import require_edit_scope
+
+
+@pytest.mark.skipif(
+    os.name != "nt" or os.getenv("CP_RUN_PHYSICAL_INTERACTION") != "1",
+    reason="Requires separately opted-in foreground owned fixture and empty clipboard for paste",
+)
+@pytest.mark.parametrize("verb", ["physical_type","physical_paste"])
+def test_real_owned_physical_edit(tmp_path: Path, verb: Verb) -> None:
+    import win32clipboard
+
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    source = Path(__file__).parent / "fixtures/interaction_winforms.cs"
+    exe = tmp_path / "fixture.exe"
+    effect = tmp_path / "effect.txt"
+    subprocess.run([str(compiler), "/nologo", "/target:winexe", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
+                    f"/out:{exe}", str(source)], check=True, capture_output=True, timeout=30)
+    OPERATION_RECOVERY.configure(tmp_path/"recovery.jsonl",uuid.uuid4().hex)
+    title="CP physical fixture "+uuid.uuid4().hex
+
+    async def run() -> None:
+        async with native_engine(allow_physical_pilot=True) as engine:
+            ref=await engine.open("fixture",DesktopLaunch(executable=str(exe),argv=(title,str(effect)),window_title=title))
+            loc=Locator(role="textbox",name="Fixture input")
+            snap=await engine.observe("fixture",ref)
+            target=await engine.find("fixture",ref,snap.snapshot_id,loc)
+            prepared=engine._surfaces[ref.surface_id].prepared
+            assert prepared is not None and isinstance(prepared[2],NativeUIATarget)
+            try:
+                require_edit_scope(prepared[2])
+            except ToolError as exc:
+                pytest.skip("Owned fixture not safely foreground: "+exc.code)
+            if verb == "physical_paste":
+                try:
+                    win32clipboard.OpenClipboard(prepared[2].window_handle)
+                except OSError:
+                    pytest.skip("Clipboard is not available")
+                try:
+                    if win32clipboard.CountClipboardFormats():
+                        pytest.skip("Existing clipboard content is not touched")
+                finally:
+                    win32clipboard.CloseClipboard()
+            request=ActionRequest(
+                request_id=uuid.uuid4().hex,target=target,verb=verb,value="fixture text",
+                expected=Expectation(locator=loc,property="value",equals="fixture text"),timeout_sec=15,
+            )
+            await engine.approve("fixture",request)
+            result=await engine.act("fixture",request)
+            assert result.outcome=="verified",result
+            assert await engine.act("fixture",request)==result
+            snap=await engine.observe("fixture",ref)
+            target=await engine.find("fixture",ref,snap.snapshot_id,Locator(name="Apply fixture",role="button"))
+            request=ActionRequest(
+                request_id=uuid.uuid4().hex,target=target,verb="click",
+                expected=Expectation(locator=Locator(name="Applied: fixture text"),property="name",equals="Applied: fixture text"),
+                timeout_sec=10,
+            )
+            await engine.approve("fixture",request)
+            assert (await engine.act("fixture",request)).outcome=="verified"
+            assert effect.read_text(encoding="utf-8-sig")=="fixture text"
+
+    try:
+        asyncio.run(run())
+    finally:
+        OPERATION_RECOVERY.configure(None,None)

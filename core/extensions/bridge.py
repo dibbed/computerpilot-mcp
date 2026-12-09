@@ -28,6 +28,7 @@ from core.response_models import WireModel, WireRootModel
 _EXTERNAL_VISIBLE: ContextVar[bool] = ContextVar("external_catalog_visible", default=True)
 
 if TYPE_CHECKING:
+    from core.interaction.engine import InteractionEngine
     from core.jobs import JobStore
 
 
@@ -42,6 +43,8 @@ class ExtensionMCPServer(MCPServer):
         self._native_wire_schemas: dict[str, dict[str, Any] | None] = {}
         self.job_store_getter: Callable[[], JobStore] | None = None
         self.runtime_started = False
+        self.interaction_preview_enabled = False
+        self.interaction_engine: InteractionEngine | None = None
         self.extension_manager: ExtensionLifecycleManager | None = None
         subscriptions = kwargs.pop("subscriptions", None)
         self.catalog_subscriptions = subscriptions if subscriptions is not None else InMemorySubscriptionBus()

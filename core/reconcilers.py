@@ -440,6 +440,25 @@ def _browser_state(expected: dict[str, Any]) -> Evidence:
     return Evidence("browser", {"conclusive": True, "satisfied": wanted_url is None or actual_url == wanted_url, "url": actual_url})
 
 
+def _interaction_pending(expected: dict[str, Any]) -> Evidence:
+    return Evidence("interaction_journal", {"conclusive": False, "satisfied": False, "reason": "interaction_not_bound"})
+
+
+def _interaction_receipt(expected: dict[str, Any]) -> Evidence:
+    from core.recovery import OPERATION_RECOVERY
+
+    try:
+        if set(expected) != {"owner", "request_id", "digest"}:
+            raise ToolError("interaction_invalid_receipt", "Invalid receipt binding.")
+        evidence = OPERATION_RECOVERY.interaction_receipt_evidence(
+            _required_string(expected, "owner"), _required_string(expected, "request_id"),
+            _required_string(expected, "digest"),
+        )
+    except ToolError as exc:
+        evidence = {"conclusive": False, "satisfied": False, "reason": exc.code}
+    return Evidence("interaction_journal", evidence)
+
+
 @dataclass(frozen=True, slots=True)
 class PostconditionDescriptor:
     kind: str
@@ -466,6 +485,8 @@ _DESCRIPTORS = {
         PostconditionDescriptor("http_response", _http_response, "http"),
         PostconditionDescriptor("ui_element_state", _ui_element_state, "uia"),
         PostconditionDescriptor("browser_state", _browser_state, "browser"),
+        PostconditionDescriptor("interaction_receipt", _interaction_receipt, "interaction_journal"),
+        PostconditionDescriptor("interaction_pending", _interaction_pending, "interaction_journal"),
     )
 }
 

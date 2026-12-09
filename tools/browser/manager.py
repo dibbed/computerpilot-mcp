@@ -46,6 +46,7 @@ class Session:
     semantic_refs: dict[str, dict[str, Any]] = field(default_factory=dict)
     page_refs: dict[str, Any] = field(default_factory=dict)
     next_page_id: int = 1
+    scope_token: str | None = field(default=None, repr=False)
 
 
 class BrowserManager:
@@ -146,7 +147,7 @@ class BrowserManager:
 
     @asynccontextmanager
     async def session(
-        self, session_id: str, *, touch: bool = True, allow_shutdown: bool = False,
+        self, session_id: str, *, touch: bool = True, allow_shutdown: bool = False, scope_token: str | None = None,
     ) -> AsyncIterator[None]:
         if self._shutdown_incomplete and not allow_shutdown:
             raise ToolError("browser_runtime_stopping", "Browser runtime cleanup is in progress.")
@@ -155,6 +156,10 @@ class BrowserManager:
         self._session_locks[session_id] = (lock, users + 1)
         try:
             async with lock:
+                existing = self._sessions.get(session_id)
+                if (not allow_shutdown and existing is not None and existing.scope_token is not None
+                        and existing.scope_token != scope_token):
+                    raise ToolError("browser_session_owner_required", "This session is reserved for its interaction owner.")
                 if self._shutdown_incomplete and not allow_shutdown:
                     raise ToolError("browser_runtime_stopping", "Browser runtime cleanup is in progress.")
                 if touch:
@@ -404,9 +409,12 @@ class BrowserManager:
         headless: bool,
         timeout_ms: int,
         wait_until: str,
+        scope_token: str | None = None,
     ) -> dict[str, Any]:
-        async with self.session(session_id):
+        async with self.session(session_id, scope_token=scope_token):
             existing = self._sessions.get(session_id)
+            if existing is not None and existing.scope_token != scope_token:
+                raise ToolError("browser_session_owner_required", "Cannot change an existing session owner.")
             if (
                 existing is not None
                 and self._compatible(existing, browser_name=browser_name, headless=headless)
@@ -448,6 +456,7 @@ class BrowserManager:
                     reserved_slot = True
             try:
                 replacement = await self._new_session(browser_name=browser_name, headless=headless)
+                replacement.scope_token = scope_token
                 try:
                     result = await self._navigate(replacement, url, timeout_ms=timeout_ms, wait_until=wait_until)
                 except BaseException:
@@ -579,6 +588,43 @@ class BrowserManager:
             if any(page is current for current in pages)
         ]
 
+    def _owned_pages(
+        self, session_id: str, scope_token: str, current_page: Any, allowed: Callable[[Any], bool],
+    ) -> tuple[Session, dict[str, Any]]:
+        session = self._sessions.get(session_id)
+        if session is None or session.scope_token is None or session.scope_token != scope_token:
+            raise ToolError("browser_session_owner_required", "An owned browser session is required.")
+        if not self._session_usable(session) or session.page is not current_page or not allowed(current_page):
+            raise ToolError("interaction_stale_surface", "The bound browser page or origin changed.")
+        raw_pages = getattr(session.context, "pages", None)
+        if raw_pages is not None and len(raw_pages) > 64:
+            raise ToolError("interaction_tab_limit", "Owned tab enumeration exceeds the supported bound.")
+        pages = dict(self._sync_session_pages(session))
+        if session.page is not current_page:
+            raise ToolError("interaction_stale_surface", "The bound browser page changed.")
+        return session, {key: page for key, page in pages.items() if allowed(page)}
+
+    async def list_owned_tabs(
+        self, session_id: str, scope_token: str, current_page: Any, allowed: Callable[[Any], bool],
+    ) -> tuple[tuple[str, bool], ...]:
+        """Internal scoped metadata only; never enumerate another origin's title or URL."""
+        async with self.session(session_id, scope_token=scope_token):
+            session, pages = self._owned_pages(session_id, scope_token, current_page, allowed)
+            return tuple((key, page is session.page) for key, page in pages.items())
+
+    async def select_owned_tab(
+        self, session_id: str, scope_token: str, current_page: Any, allowed: Callable[[Any], bool], page_id: str,
+    ) -> Any:
+        """Logical selection only, not a physical foreground/focus operation."""
+        async with self.session(session_id, scope_token=scope_token):
+            session, pages = self._owned_pages(session_id, scope_token, current_page, allowed)
+            page = pages.get(page_id)
+            if page is None:
+                raise ToolError("interaction_tab_unavailable", "The tab is missing or outside the allowed origin.")
+            session.page = page
+            self.invalidate_semantics(session_id)
+            return page
+
     async def tabs(self, session_id: str) -> list[dict[str, Any]]:
         async with self.session(session_id):
             session = self._sessions.get(session_id)
@@ -672,8 +718,8 @@ class BrowserManager:
                 "generation": generation,
             }
 
-    async def close(self, session_id: str) -> dict[str, Any]:
-        async with self.session(session_id):
+    async def close(self, session_id: str, *, scope_token: str | None = None) -> dict[str, Any]:
+        async with self.session(session_id, scope_token=scope_token):
             session = self._sessions.pop(session_id, None)
             if session is None:
                 return {"ok": True, "session_id": session_id, "closed": False, "reason": "not_found"}
@@ -734,7 +780,7 @@ class BrowserManager:
                 stale = not self._session_usable(candidate)
                 if not stale and now - candidate.last_used < self._session_idle_sec:
                     continue
-                async with self.session(session_id, touch=False):
+                async with self.session(session_id, touch=False, scope_token=candidate.scope_token):
                     current = self._sessions.get(session_id)
                     if current is not candidate:
                         continue

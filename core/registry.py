@@ -69,6 +69,14 @@ REGISTRARS = {
 }
 
 
+def _register_interaction_preview(server: ExtensionMCPServer, profile_name: str, active_domains: tuple[str, ...]) -> None:
+    if SETTINGS.interaction_preview_enabled and profile_name == "full" and "browser" in active_domains:
+        from tools.interaction.registry import register as register_interaction
+
+        server.interaction_preview_enabled = True
+        register_interaction(server, lambda: server.interaction_engine)
+
+
 def create_server() -> MCPServer:
     install_sdk_timing_hooks()
     ArgModelBase.model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
@@ -121,6 +129,8 @@ def create_server() -> MCPServer:
                 register_language(server, manager=manager)
             else:
                 registrar(server)
+
+    _register_interaction_preview(server, profile.name, tuple(active_domains))
 
     if profile.name == "sandbox":
         from core.sandbox import launch_windows_sandbox, sandbox_status

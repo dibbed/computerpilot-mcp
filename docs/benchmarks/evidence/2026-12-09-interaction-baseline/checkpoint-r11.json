@@ -1,0 +1,42 @@
+{
+  "checkpoint": "R11",
+  "prior_checkpoint": "checkpoint-r10.json",
+  "prior_checkpoint_sha256": "8d31b1ae58a5221680287b3d9b81578e8fc3d7314a5bee1404ed0c2fa3868fdb",
+  "base_commit": "d645328933d242de3f3b6a22bd07224273eb32ba",
+  "clean_candidate": false,
+  "formal_acceptance": false,
+  "full_matrix_rerun": false,
+  "source_sha256": {
+    "core/interaction/recipe_program.py": "e900b84bce3888cd919494d694a5cd702784c5c1365daea574471485eacfe7bd",
+    "core/interaction/recipe_recording.py": "178269d991d213661f4d80ff246f079d2bd5e1ff410c4341d2c5f10479280f37",
+    "tests/test_interaction_recipe_program.py": "e46219914e7df3324d063039fcd20c4ee73ab6c3b871cf9079d939b0648a0f2b"
+  },
+  "checks": {
+    "ruff": "pass",
+    "mypy_files": 462,
+    "complexity_regressions": 0,
+    "diff_check": "pass",
+    "default_tools": 158,
+    "preview_tools": 165
+  },
+  "focused_regression": {
+    "python": {
+      "tests": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 10,
+      "time_sec": 60.954,
+      "junit_sha256": "f733f1a67fe00bb7ba3dcb5af7446bab2fa1dd6af135bfc8a3ca4e118761adcc"
+    },
+    "rust": {
+      "tests": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 10,
+      "time_sec": 60.972,
+      "junit_sha256": "2cceb5e05c29afe43a311c63813ac519bb4a2d3a686e11bf4f9b6e1c9f05d944"
+    }
+  }
+}

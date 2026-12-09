@@ -32,6 +32,32 @@ RUNTIME_HEALTH_PUBLISH_INTERVAL_SEC = 10.0
 BROWSER_LIFESPAN_TIMEOUT_SEC = 5.25
 
 
+def _start_interaction_preview(server: Any) -> None:
+    if getattr(server, "interaction_preview_enabled", False):
+        from core.interaction.engine import InteractionEngine
+        from core.interaction.models import SurfaceKind
+        from core.interaction.policy import native_policy
+        from tools.browser.interaction_adapter import BrowserInteractionDriver
+
+        kinds: tuple[SurfaceKind, ...] = ("browser",)
+        server.interaction_engine = InteractionEngine(
+            {"browser": BrowserInteractionDriver(BROWSER_MANAGER)},
+            recovery=OPERATION_RECOVERY,
+            policy=native_policy(kinds),
+        )
+
+
+async def _stop_interaction_preview(server: Any) -> None:
+    interaction_engine = getattr(server, "interaction_engine", None)
+    if interaction_engine is None:
+        return
+    server.interaction_engine = None
+    try:
+        await asyncio.wait_for(interaction_engine.shutdown(), timeout=BROWSER_LIFESPAN_TIMEOUT_SEC)
+    except Exception:
+        logging.getLogger(__name__).warning("Interaction preview resource shutdown did not complete.")
+
+
 @asynccontextmanager
 async def lifespan(server: Any) -> AsyncIterator[dict[str, Any]]:
     ensure_runtime_dirs()
@@ -121,6 +147,7 @@ async def lifespan(server: Any) -> AsyncIterator[dict[str, Any]]:
 
     try:
         await asyncio.wait_for(BROWSER_MANAGER.start_lifespan(), timeout=BROWSER_LIFESPAN_TIMEOUT_SEC)
+        _start_interaction_preview(server)
     except BaseException:
         startup_tasks = [item for item in (task, health_task, lifecycle_task, maintenance_task) if item is not None]
         for item in startup_tasks:
@@ -160,6 +187,7 @@ async def lifespan(server: Any) -> AsyncIterator[dict[str, Any]]:
                 lsp_manager.close_all(timeout_sec=0)
 
         async def finish_lifespan() -> None:
+            await _stop_interaction_preview(server)
             try:
                 await asyncio.wait_for(BROWSER_MANAGER.stop_lifespan(), timeout=BROWSER_LIFESPAN_TIMEOUT_SEC)
             except Exception:

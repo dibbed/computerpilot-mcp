@@ -1,0 +1,404 @@
+{
+  "checkpoint": "R14",
+  "candidate": {
+    "head": "d645328933d242de3f3b6a22bd07224273eb32ba",
+    "clean": false,
+    "source_sha256": "74ef816aa0badd2d26cebb82a64542c12d80fc517f81e67502e7eb0ba26634dc",
+    "source_count": 529,
+    "manifest_sha256": "859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb"
+  },
+  "formal_acceptance": false,
+  "static": {
+    "ruff": "pass",
+    "mypy_files": 490,
+    "complexity_regressions": 0,
+    "diff_check": "pass; CRLF warnings"
+  },
+  "verification": {
+    "python": {
+      "acceptance": {
+        "tests": 111,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "acceptance_evidence": {
+        "path": "docs/benchmarks/evidence/interaction-acceptance-r14-python.json",
+        "sha256": "5cfc1c273f71df31b03138b5f742f2873123f42e7a49d85297ef98c44b381fe2"
+      },
+      "focused": {
+        "tests": 66,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 2
+      },
+      "focused_time_seconds": 237.133,
+      "focused_junit_sha256": "32ce49d7e751aae9bec00835018200e51a6c813ade622ec35ad948eb53d6948f",
+      "skip_names": [
+        "test_real_owned_physical_edit[physical_type]",
+        "test_real_owned_physical_edit[physical_paste]"
+      ]
+    },
+    "rust": {
+      "acceptance": {
+        "tests": 111,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "acceptance_evidence": {
+        "path": "docs/benchmarks/evidence/interaction-acceptance-r14-rust.json",
+        "sha256": "3e88cbd78cd18b2b1ce6ec7461ab70c97dc7724023f023fe2877ed3e6b6a63dc"
+      },
+      "focused": {
+        "tests": 66,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 2
+      },
+      "focused_time_seconds": 180.06,
+      "focused_junit_sha256": "367a3f67f8c9c9a53df81d854f782e9fe12af5ec8e71176c66846aff75754d5f",
+      "skip_names": [
+        "test_real_owned_physical_edit[physical_type]",
+        "test_real_owned_physical_edit[physical_paste]"
+      ]
+    }
+  },
+  "benchmarks": {
+    "r12-browser-bench": {
+      "summary": {
+        "legacy": {
+          "open_observe_ms": {
+            "p50": 82.62484999431763,
+            "p95": 130.24499999301042
+          },
+          "act_verify_ms": {
+            "p50": 85.14289999584435,
+            "p95": 94.56119999231305
+          },
+          "total_ms": {
+            "p50": 181.56304999865824,
+            "p95": 224.91530000115745
+          },
+          "snapshot_bytes": {
+            "p50": 655.0,
+            "p95": 655
+          },
+          "peak_sampled_tree_rss_bytes": {
+            "p50": 381835264.0,
+            "p95": 432115712
+          },
+          "sampled_tree_cpu_sec": {
+            "p50": 0.1171875,
+            "p95": 0.25
+          }
+        },
+        "unified": {
+          "open_observe_ms": {
+            "p50": 86.67334999336163,
+            "p95": 131.01549999555573
+          },
+          "act_verify_ms": {
+            "p50": 377.30480000027455,
+            "p95": 417.95069999352563
+          },
+          "total_ms": {
+            "p50": 484.9764500031597,
+            "p95": 553.6713000037707
+          },
+          "snapshot_bytes": {
+            "p50": 1442.0,
+            "p95": 1442
+          },
+          "peak_sampled_tree_rss_bytes": {
+            "p50": 389244928.0,
+            "p95": 435847168
+          },
+          "sampled_tree_cpu_sec": {
+            "p50": 0.265625,
+            "p95": 0.375
+          }
+        }
+      },
+      "evidence": {
+        "path": "docs/benchmarks/evidence/interaction-r12-browser-bench.json",
+        "sha256": "e9eb5372457d3de72e03b7598c8978dd0bf0ca0ff965bc6f683a7407313d96cf"
+      }
+    },
+    "r13-desktop-bench": {
+      "summary": {
+        "legacy": {
+          "open_observe_ms": {
+            "p50": 398.6845000035828,
+            "p95": 524.3564999982482
+          },
+          "act_verify_ms": {
+            "p50": 1223.70800000499,
+            "p95": 1231.7334999970626
+          },
+          "task_total_ms": {
+            "p50": 2432.7827999950387,
+            "p95": 2548.2485000102315
+          },
+          "process_total_ms": {
+            "p50": 2718.0377999902703,
+            "p95": 2827.5292000034824
+          },
+          "snapshot_bytes": {
+            "p50": 2091,
+            "p95": 2100
+          },
+          "peak_sampled_tree_rss_bytes": {
+            "p50": 147120128,
+            "p95": 147427328
+          },
+          "sampled_tree_cpu_sec": {
+            "p50": 1.40625,
+            "p95": 1.4375
+          }
+        },
+        "unified": {
+          "open_observe_ms": {
+            "p50": 9354.489200006356,
+            "p95": 11312.54070000432
+          },
+          "act_verify_ms": {
+            "p50": 6265.508199998294,
+            "p95": 7428.481799986912
+          },
+          "task_total_ms": {
+            "p50": 15915.75919999741,
+            "p95": 17774.155800012522
+          },
+          "process_total_ms": {
+            "p50": 17281.58579999581,
+            "p95": 18052.21390000952
+          },
+          "snapshot_bytes": {
+            "p50": 5210,
+            "p95": 5210
+          },
+          "peak_sampled_tree_rss_bytes": {
+            "p50": 245530624,
+            "p95": 246280192
+          },
+          "sampled_tree_cpu_sec": {
+            "p50": 7.171875,
+            "p95": 7.484375
+          }
+        }
+      },
+      "evidence": {
+        "path": "docs/benchmarks/evidence/interaction-r13-desktop-bench.json",
+        "sha256": "f0f22a396bb6609c6d88af7f13a88de7cd62034054cb16ff5e1c7debc7453867"
+      }
+    },
+    "r14-desktop-bench": {
+      "summary": {
+        "legacy": {
+          "open_observe_ms": {
+            "p50": 521.9257999997353,
+            "p95": 775.1274000038393
+          },
+          "act_verify_ms": {
+            "p50": 1224.1052000026684,
+            "p95": 1232.3687999887625
+          },
+          "task_total_ms": {
+            "p50": 2568.863099993905,
+            "p95": 2822.8699000028428
+          },
+          "process_total_ms": {
+            "p50": 3218.506300006993,
+            "p95": 3225.063699996099
+          },
+          "snapshot_bytes": {
+            "p50": 2083,
+            "p95": 2083
+          },
+          "peak_sampled_tree_rss_bytes": {
+            "p50": 146640896,
+            "p95": 147296256
+          },
+          "sampled_tree_cpu_sec": {
+            "p50": 1.5625,
+            "p95": 1.71875
+          }
+        },
+        "unified": {
+          "open_observe_ms": {
+            "p50": 1343.1157000013627,
+            "p95": 1821.2348999950336
+          },
+          "act_verify_ms": {
+            "p50": 7914.234199997736,
+            "p95": 9049.401700001908
+          },
+          "task_total_ms": {
+            "p50": 9569.080799992662,
+            "p95": 11178.735199995572
+          },
+          "process_total_ms": {
+            "p50": 11015.870600007474,
+            "p95": 11491.39070000092
+          },
+          "snapshot_bytes": {
+            "p50": 5210,
+            "p95": 5210
+          },
+          "peak_sampled_tree_rss_bytes": {
+            "p50": 245084160,
+            "p95": 245526528
+          },
+          "sampled_tree_cpu_sec": {
+            "p50": 6.109375,
+            "p95": 6.75
+          }
+        }
+      },
+      "evidence": {
+        "path": "docs/benchmarks/evidence/interaction-r14-desktop-bench.json",
+        "sha256": "7555c7f54381b1f93c91289c3b663379d6173c465c7be33cd10bd8271f792fa3"
+      }
+    }
+  },
+  "prior_regression": {
+    "r13_python": {
+      "passed": 470,
+      "failed": 3,
+      "skipped": 3
+    },
+    "resolution": "exact HWND resolution; affected tests rerun successfully in R13 and R14; full expanded regression not rerun"
+  },
+  "changed_source_sha256": {
+    ".github/workflows/native-backend-acceptance.yml": "f506e3addf7c51a51feee1570ed6be5174615c51917664b0d09fcbb25a8436ec",
+    "core/config.py": "84c6ce80f14d6bbacae611eca20b8557ac4b47dea45ac079e52409d213b764c8",
+    "core/extensions/bridge.py": "01817cf98ba25f40dc6cea01b54312e4713dfe9185f3e634da6fc8f57dbe8756",
+    "core/heartbeat.py": "25384c3c194ab5aa4ffcb593d7219f380b09d5ba2380075a1aa1ae70655c45aa",
+    "core/interaction/__init__.py": "3234f00933a42c7b5c7bed6d3df4fc9b31e9ae27f560284eb0918927e4d71651",
+    "core/interaction/actions.py": "bad81e91199be5b39a9060b4d60ce9baabb15615a3e61ffeda70bdeb5e11ab2f",
+    "core/interaction/cli.py": "db051fd6ad23736068abb6db13b24c68798706eb9540e6c0468e0904b42afd16",
+    "core/interaction/concurrency.py": "0228be91fd1d8592f10fbc82fb01150a3ebf6f583775900f7ba2366372d4d37e",
+    "core/interaction/delta.py": "e1549ba6552d2754a88348a6c9b4084d4c4724e7b748a46b78b41aeaaef31dbb",
+    "core/interaction/engine.py": "2f492adfe7612b99b80a59ae9d989e2cdfbd3278e1726a33ee18d97b78d19317",
+    "core/interaction/goal.py": "2714e951111fdae12e70a248809dd6ca735646185db3edd268f1b8821fcae4dc",
+    "core/interaction/goal_program.py": "1456197ae5aa5a00413409ddd19b02f61783dca2f78302b6a2ae70496442e06d",
+    "core/interaction/matching.py": "625594998eb72210b9822d0cf757c79ff9414eee13778a77bcf604a6626091b0",
+    "core/interaction/memory.py": "9565f08c7c704555a4e498046461f33243e503200ae4f4a0201ca1c78c4af3cd",
+    "core/interaction/models.py": "3272c523fc8c26c8e83a8fcd03278f62817f12e65e58c2b68b2d45faf8e94f96",
+    "core/interaction/native.py": "6ccf4adddf78ab31c5b268e9b0f391817cd4906e7e10cffc20c135f5b91f9b31",
+    "core/interaction/plan.py": "74fa7216da12284e40e24ccb7cde088f305de8a3877ea5a6a8d7b2ea3ec3563c",
+    "core/interaction/policy.py": "95306a3c31db706d6daef45170330339c6bd1415f0693014e983561eb511cc9a",
+    "core/interaction/query.py": "bc4dd400e500b20d475a19fab01a5a83dc9cc02aec49c1e6e14f0d03c2a98c90",
+    "core/interaction/recipe.py": "261a83d33773f05a6f4a2977cf28a7763c6018e2697d514dcf8a8a14910a0b39",
+    "core/interaction/recipe_catalog.py": "b275c7e25fb4f25f7aac2d112eb176aea8f823c3705af50c3c81c928ddff97c6",
+    "core/interaction/recipe_program.py": "e900b84bce3888cd919494d694a5cd702784c5c1365daea574471485eacfe7bd",
+    "core/interaction/recipe_recording.py": "178269d991d213661f4d80ff246f079d2bd5e1ff410c4341d2c5f10479280f37",
+    "core/interaction/recipe_runtime.py": "0e82ae663f136e736c6e9c709c2a523c66c9e7e307189d3977a2ba6932d06b6d",
+    "core/interaction/task.py": "3da52bf6887b6630b09b8ae9d6140bef7a0cb108b1b2d1f7d502e5fea81592d7",
+    "core/interaction/vision.py": "a230b163f634b2b06ba8c3348a7da1980b4e47c234561cdccac6f87a2d899bff",
+    "core/interaction/workflow.py": "e302036bc48b99906f5f4e62d1fd5cad472178d1b2ab3d7adb958f0f8c696037",
+    "core/interaction_identity.py": "7f8b71f484cefbb2d74d59ad012aaf953a83d95a9db9a374c4ce51aa2d56b8a0",
+    "core/reconcilers.py": "094a313b06a4397a6ed2b3a17edd09aa60c6722a5f660d908daa05cb00888e21",
+    "core/recovery.py": "49907b9f3d41c47b12a31951b09cc3ca73cc371fc078dfda3d7a6e402573d1ba",
+    "core/registry.py": "41ea7bca5e473f9d0a0362fea7c72609e7b77d46a498194ba0406ecf29533dd5",
+    "core/workflow_actions.py": "32d4b4c895fa0f11a9fed72c8de7ec83eec21ad09f8c90350a3b85b82f4c44ed",
+    "core/workflow_executor.py": "d7499e713321ae49239789853419a26835a9e129655b3369ce6ca86bfd46acaf",
+    "scripts/interaction_acceptance.py": "c7b03307bc24047c4b8d72db484df5d64665f5ee14c6f70d21426cdbef304abb",
+    "scripts/interaction_baseline.py": "598628a054462c0e7862107970a58d0aad0aebe70f02b67133676c11da75e361",
+    "scripts/interaction_benchmark.py": "a171c305e60ec7f5612bb47c799bfb5edee3897bddc268924f10db6ba9c0859c",
+    "scripts/interaction_desktop_benchmark.py": "008d379cec20068115ed590aa48a34a5fb408348e4bda6850a7351d304d3602a",
+    "scripts/interaction_profile.py": "18b6a6365e7559b67f5c700415d1429f941a4aa7b22b6611496d52ed34f4dbe8",
+    "tests/conftest.py": "bb63e4b5c3dfe3adb096b74c6e926e512499cb66d3baba26b4c1856f9fe46b20",
+    "tests/fixtures/interaction_vision.cs": "507c1ee5bb5a285e26b0f5d2acaab4f8602cb003a365e142bb3f39abaf668150",
+    "tests/fixtures/interaction_visual_root.cs": "718957d66fbad79db5877bdf8ca52e3dea82926229012e662ae450df2ab4cf65",
+    "tests/fixtures/interaction_winforms.cs": "be04080ee0b207a446aa20af5739d80691c21ccc2a9548c5889cd15830def129",
+    "tests/fixtures/interaction_wpf_corpus.cs": "07a82e9b3ebfe61b5e46a058b54bc3cc35b019c42feffae86eaac56e451b2a5c",
+    "tests/fixtures/interaction_wpf_patterns.cs": "fdee684e83e257176033ecf1fe210fa3f78d56f0d3dbf8a5589c2fdd07bceeff",
+    "tests/fixtures/interaction_wpf_rebind.cs": "fb1c5c7b94f859ed42f14265cae3221c44281e03ae5ded0c126afc2eaf9c4f12",
+    "tests/fixtures/interaction_wpf_scroll.cs": "9ec5746174587c4b6e64cbcb08727e099c4ea244faea42eb162f326f7a6b639a",
+    "tests/interaction_advanced_trials.py": "bb865a0175ea68f772f5a1d5bd977ccfd83625f2d3a44a2e62d6f4a4704d6360",
+    "tests/test_interaction_acceptance_trials.py": "298c5dca694994dff621b84193a0e1c7adfa4b4c191c15ec3ae6f7d3684a2608",
+    "tests/test_interaction_actions.py": "86a1149e3aa47c9d96d2fd8a46f85cd8c7a39914f9aa51c425a7bef25b8efcb5",
+    "tests/test_interaction_backend_selection.py": "6bf4aa3649ea06e35951d6ac48db624bfaf66303d2285e96f118659f5496e75d",
+    "tests/test_interaction_browser_actions_native.py": "5c76b10e93ac72f6db323219f5d31db19719c44bc10319ca61cb9fb4a7ffa59b",
+    "tests/test_interaction_browser_dialog_native.py": "f0d3688f15831c955ac5db15f7430ae2f5ad78c116f553696e11ea5bf0240311",
+    "tests/test_interaction_browser_drag_native.py": "b63a65911fd48022ed14f8444db269ba494f2503319ddf9e312a1b4f9fe95ad0",
+    "tests/test_interaction_browser_navigation_native.py": "6d8e618519ae7087b28248648892ccd4b0ef168dc526d0c9faf6b5e75cd18c5d",
+    "tests/test_interaction_browser_scopes_native.py": "2735bdd6bb38764ac53c1d45d31f18fe1da1e5c6e4a62d578953ece6fc716246",
+    "tests/test_interaction_browser_transfer_native.py": "41b5f071702c3b2a9d4944b4c9614692404d511f01b6a65a3186a18acdc091c0",
+    "tests/test_interaction_cancellation_native.py": "1d5d34b0588387d6bfe4d671133e98a8487be63c463c98bf46cbf3317a2ba08b",
+    "tests/test_interaction_cli.py": "7f91c18dfeae879d76e69aaa9c52690c3a552a121648940a981ddab83144be44",
+    "tests/test_interaction_cli_native.py": "025df1e5d75732d794b820a469cddfe1fdec33a42c4542740a7fa770735c95f9",
+    "tests/test_interaction_context_native.py": "3d96bf488da75c1ed7c25f3ef4306cdec90832c8366e01560a93034bcad62b88",
+    "tests/test_interaction_cross_task_native.py": "0068c68de8aedfc2c479e6d685ff79fa9cb77164ff90f0f91919fcf0a966780c",
+    "tests/test_interaction_delta.py": "1af330816816335f8cdcc070ce421d9ff70360b8f2c11d8a72c2cf4fc1b524df",
+    "tests/test_interaction_desktop_acceptance_trials.py": "b44cc2692f3d84c937405e382bf501d6c58e16afc35bf9ac58b2f95478f5cbf3",
+    "tests/test_interaction_desktop_claims.py": "bd6d272913200a3bb43312dee724edce48f958834531134288fcab0962cb2c12",
+    "tests/test_interaction_desktop_drain.py": "b0759c45126decc4e9ea77134268a2aa91d0d545c82434d5ea28ab998c48ca1d",
+    "tests/test_interaction_desktop_patterns_native.py": "67c1442b066ed45fc42de6a85b1047f25ae67afaba753435b8ebba84245c387f",
+    "tests/test_interaction_desktop_scroll_native.py": "45dfc40560c349b25daf610c774c3cd481bcd89e401f209433c3593207b7fc6f",
+    "tests/test_interaction_desktop_visual_pilot_native.py": "a7fadfe9fb9d233840d74b370ca426f35e992724cbc8d702ab1a6bd14f5e3938",
+    "tests/test_interaction_durable_identity.py": "92d82346f909a7d68d934a7bbe94d486ee8c5c1116c1f679b431b66d33d90d8f",
+    "tests/test_interaction_durable_replay.py": "76b358badc8a1ddb37927f47f4b91494ca3da012e807688875dbcc7763845d56",
+    "tests/test_interaction_dynamic_native.py": "6b94f5dcec15f5e8de84e26ed7e54c48f2940986d908d37063c9807db465983f",
+    "tests/test_interaction_engine.py": "4d07606ee4e1475d45de164810f42b5abec6835296ba8a49161619773d667aab",
+    "tests/test_interaction_exact_window.py": "4a6505dd3b1da34e1d0717bfb44ecc445d3c472cb5ca3bd907245726c4b5b0a1",
+    "tests/test_interaction_fault_authority.py": "6f5bc8f95cf523fafdda9c52c6710426c9b30f4207a575f8444467adeee11300",
+    "tests/test_interaction_goal.py": "b137351392156a54f457f462145fcdaf4b7861a41ef913c0c6647b4ae477e7c9",
+    "tests/test_interaction_goal_program.py": "75b3d8eb1601273e4de82a47374d364380b5e4bd4a643058de2b74e1a35f582d",
+    "tests/test_interaction_launch_discovery.py": "aa5db449749a40f353a492afa164141f08d265aa4ec5e3cc1dbb6f51296431fa",
+    "tests/test_interaction_lifecycle.py": "17ffe0020098b721bda3aaa6151192af409d069015d0289fc3afda38653e54d6",
+    "tests/test_interaction_locator_corpus_native.py": "08ac9f4da0b6c89f3beab4e0d93e02559dfcd8a8e73aecd7f176f26743617b39",
+    "tests/test_interaction_matching.py": "d160f878d445f3457156d5b0560fc0194f3ebf4bda0d69bc4dca7ce548790a28",
+    "tests/test_interaction_mcp_native.py": "be22bddff99cc6ffc21f4af69b1c669c0aee9414cd3a79a11791472c7a1be43d",
+    "tests/test_interaction_mcp_preview.py": "d15056b37b76ee162d0bc05f5326ed9e27932f5353cfde2174890d0fae2730c0",
+    "tests/test_interaction_memory_recipe.py": "a186a79adb5bf29495ae23b17dab9ac39f774ee250a388fe293aefc087bf8302",
+    "tests/test_interaction_native.py": "2a83e8090780b08f282e48c379550ddf6b0378a1c2a72033e02633e36deaf188",
+    "tests/test_interaction_nested_frames_native.py": "1ead9e3668cdd18a71f0c3b132237901a330af999bbf9ccb4debedca96605139",
+    "tests/test_interaction_notepad_save_native.py": "0bd323d379ec9151442ac98bc1efb3cda7496a8c820972a22fdf045ed17559f1",
+    "tests/test_interaction_observation_native.py": "df2314e3d937e8b107b9ceedb74c5a003f92cd173d24d91e7f8251760ad3bedc",
+    "tests/test_interaction_physical_guard.py": "b43224198c7bb5b809374468045d0b6e3b92e6efa9a368bbccf1babd37c5cbf1",
+    "tests/test_interaction_physical_native.py": "3a35e6bf28119f9789e022933b13ed53bf0a402f48ba92b2724b5421b286efde",
+    "tests/test_interaction_plan.py": "4a94967eae1d4783f4be626cb6c0ab9082f5825c3cb941f8a2e4b4933a048600",
+    "tests/test_interaction_policy.py": "d8e396d4ba608bc19d138b3ccb71eef85eea4f904a8337efa3527c54e60462ce",
+    "tests/test_interaction_query.py": "47d3b550917bb9180b66e33fc803d4b79214b19238aa8b7d6b1c687142239677",
+    "tests/test_interaction_rebind_native.py": "9ea0d0f4a8099cb3280e08b860e8ce21ba9d48e2056072bab2b27619fbeecc6a",
+    "tests/test_interaction_recipe_catalog.py": "c988af6be6b741abefb3e416fbf8535968fd6cb8c60142cd398884c32a84f400",
+    "tests/test_interaction_recipe_program.py": "e46219914e7df3324d063039fcd20c4ee73ab6c3b871cf9079d939b0648a0f2b",
+    "tests/test_interaction_recipe_runtime_native.py": "acc6eb03af2ad2805aa94c25740c2ffa376d1920c83f389e04b0c7656600ff30",
+    "tests/test_interaction_rejection_native.py": "c0757038b6c5e25ee1b82b30563518e743a1cbe3ec86d2280490cf7f15fd2841",
+    "tests/test_interaction_replay_native.py": "f58953013ddd30ac8e2e9f42d292009a38db33a444f70a93a887a81847ab76f5",
+    "tests/test_interaction_tabs.py": "1a465572d04faf4273e9a8678f63130a7246ea79ca23e75d810be09b00733c8d",
+    "tests/test_interaction_tabs_native.py": "eecac163e3a760367585c5e1a7066cbd1bfad92fa9309f6095f68cb78d8bbbb7",
+    "tests/test_interaction_task_native.py": "ae2fc451214721a20dd6341c0906fb90e07d7d5af00732812a7b513e46737368",
+    "tests/test_interaction_transport_parity_native.py": "8a445692baa7c593bc58f3dbc3aa8e41f581c4f9940bb798901576401dcd1660",
+    "tests/test_interaction_uia_worker.py": "0966314fe3e7f6bd8ddbf03011d15d20473af98f27ba003860f3cb6d50a914ab",
+    "tests/test_interaction_uncertain.py": "e4aba2dda8dbc757ee50d485bb880de399c2f986f18d4cd9d92822150b4f1d56",
+    "tests/test_interaction_vision_native.py": "0f9530869d1e7a447963a5a7efd15c6ebf1f32bdfa9a025077ab420fad5f1494",
+    "tests/test_interaction_visual_pilot_native.py": "c77377108de09d5faff10ad5a620bb4bdc021832ad3fc78cc37690a403a48d73",
+    "tests/test_interaction_window_native.py": "bcf4ea3ffbd2750b905453dba81793ea3ad983ea8bdf9cd4be373894b2ff804c",
+    "tests/test_interaction_workflow_native.py": "ef87ac7ba4b1b8888bfe078ea633e5bdf35f52a18c41ea25e205110223347c1c",
+    "tools/browser/__init__.py": "38a6289c5dd59d196ec970f558ecb6a87cc48067e28f6eecc31f1290d19a3171",
+    "tools/browser/interaction_adapter.py": "7c02cb3c4eb67c5880e150361994eae07ab4e4265f3455d3fabb1b9f3ce9678d",
+    "tools/browser/interaction_dialog.py": "92d56b1ea861ff915babc9918aab70da0875638ffa178b10cb1b9f03314378b2",
+    "tools/browser/interaction_drag.py": "b956617f1e7c26c841eb8a426a109eba225668505bc5dc7968d7a4c789892eff",
+    "tools/browser/interaction_transfer.py": "59aff7d0b4a431b3fec66a80d6ad8dcda7df5663bb0ec79828fed3cc62d6a3c4",
+    "tools/browser/interaction_visual.py": "8dd8151223d67bf0ab48e1a9df1e0e528fbbaa8ecfb0dfacf07de5a34d4d93fa",
+    "tools/browser/manager.py": "21cb18131d8bd2fa90435bcd45f289ecefb3601ac7b51e847632e72e819ec769",
+    "tools/browser/semantics.py": "41eb4e560944ef09334d267e18a5307308ded081437a3806eb50729b15083a25",
+    "tools/desktop/__init__.py": "f7e006f96120e8fe4a06ada99f09438ed6deefffbbf04fe76e0f882568221d5c",
+    "tools/desktop/admission.py": "ff92a88c039ff6203e71b3c20a4478ff082a89221514a12fa00180b7ae521620",
+    "tools/desktop/interaction_adapter.py": "e02cc5b733bbb36dfa686fb0b7ca693d02ecf73e8a25194138e16923fe8a0211",
+    "tools/desktop/interaction_capture.py": "f1c38f45ca67bb9f9fb2a54a56c5043b2873423174ee2809603d5b53a08be7b2",
+    "tools/desktop/interaction_notepad.py": "f9fdb70c697209ecad89b8cd8525d9e958dd1aea92d37456e3acabc72cf652c1",
+    "tools/desktop/interaction_physical.py": "95e3480d7639b8b2168395bd39380bc2d424f205c43cdff8374d1e87022ff08a",
+    "tools/desktop/interaction_visual.py": "d5bd83877163274c3d4a24ddfe8b9320153a264f8706e65c18611427c09ca2c6",
+    "tools/desktop/interaction_window.py": "849985121ec20b9dfd45c63a0ab675af7908d0568e33c22f54744b4823c8b6ae",
+    "tools/desktop/interaction_worker.py": "e5f986cc415c758fe5a2474c85592059917e3f3ed3cbedbe0c66e2bd330d00b7",
+    "tools/desktop/native.py": "902c9e48e93174ba86b5a50c91fd14cbecc3142d83cfe565203c6a1db918585d",
+    "tools/desktop/uia.py": "5a4e334f57751fb9c8991478ca93521cab99da5acfd344dfc7d92338895bddaf",
+    "tools/interaction/registry.py": "8402c11a6b0b082df902ba97f2f5ab70fd01d0ac8178e03123aba31618428baf",
+    "tools/interaction/task_registry.py": "5c2111d7e5ca2584b14a8e655d307b8443d0e373e731d4d1368fafd41ce09c9b"
+  }
+}

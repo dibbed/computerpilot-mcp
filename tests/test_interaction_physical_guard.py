@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import os
+import sys
+import time
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from core.errors import ToolError
+from core.recovery_models import NativeUIATarget
+from tools.desktop import interaction_physical as physical
+
+
+class Clipboard:
+    def __init__(self, *, occupied: bool = False) -> None:
+        self.sequence = 7
+        self.count = int(occupied)
+        self.cleared = 0
+        self.open = False
+
+    def OpenClipboard(self, hwnd: int) -> None:
+        assert hwnd == 10 and not self.open
+        self.open = True
+
+    def CloseClipboard(self) -> None:
+        assert self.open
+        self.open = False
+
+    def CountClipboardFormats(self) -> int:
+        assert self.open
+        return self.count
+
+    def GetClipboardSequenceNumber(self) -> int:
+        return self.sequence
+
+    def EmptyClipboard(self) -> None:
+        assert self.open
+        self.cleared += 1
+        self.count = 0
+        self.sequence += 1
+
+    def SetClipboardText(self, text: str, kind: int) -> None:
+        assert self.open and text == "fixture" and kind == 13
+        self.count = 1
+        self.sequence += 1
+
+
+@pytest.mark.parametrize("scenario", ["empty", "occupied", "foreign"])
+def test_clipboard_lease_never_overwrites_foreign_data(monkeypatch: pytest.MonkeyPatch, scenario: str) -> None:
+    fake = Clipboard(occupied=scenario == "occupied")
+    monkeypatch.setitem(sys.modules, "win32clipboard", fake)
+    if scenario == "occupied":
+        with pytest.raises(ToolError, match="Existing clipboard"):
+            with physical.empty_clipboard_lease(10,"fixture"):
+                pytest.fail("Occupied clipboard admitted")
+        assert fake.cleared == 0 and fake.count == 1
+    elif scenario == "foreign":
+        with pytest.raises(ToolError) as failure:
+            with physical.empty_clipboard_lease(10,"fixture"):
+                fake.sequence += 1
+                fake.count = 3
+        assert failure.value.code == "process_cleanup_incomplete"
+        assert fake.cleared == 1 and fake.count == 3
+    else:
+        with physical.empty_clipboard_lease(10,"fixture") as verify:
+            verify()
+            assert fake.count == 1
+        assert fake.cleared == 2 and fake.count == 0
+    assert not fake.open
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native input structure")
+def test_physical_edit_stops_when_focus_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    target = NativeUIATarget(pid=10,process_created=1.0,window_handle=20,element_handle=21,element_runtime_id=(42,21))
+    seen: list[tuple[int,int]] = []
+    calls = 0
+    def focus(_: NativeUIATarget) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise physical.NotDispatched("interaction_foreground_changed","Focus changed")
+    def send(entries: list[Any], releases: list[Any]) -> None:
+        seen.extend((entry.ki.wScan,entry.ki.dwFlags) for entry in entries)
+        assert len(releases) == 1
+    monkeypatch.setattr(physical,"require_focus",focus)
+    monkeypatch.setattr(physical,"require_idle_keys",lambda:None)
+    monkeypatch.setattr(physical,"_send_batch",send)
+    with pytest.raises(ToolError, match="Focus changed"):
+        physical.type_guarded(target,"ab",time.monotonic()+2)
+    assert seen == [(ord("a"),4),(ord("a"),6)]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native input structure")
+def test_partial_sendinput_releases_or_quarantines(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcomes = iter((1,0))
+    monkeypatch.setattr(physical,"_user32",lambda:SimpleNamespace(SendInput=lambda *args:next(outcomes)))
+    key = physical._key(0x41)
+    up = physical._key(0x41,2)
+    with pytest.raises(ToolError) as failure:
+        physical._send_batch([key,up],[up])
+    assert failure.value.code == "process_cleanup_incomplete"

@@ -1,0 +1,1387 @@
+{
+  "formal_acceptance": false,
+  "backend": "rust",
+  "trial_count": 48,
+  "trials": [
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser0/trial.json",
+      "sha256": "c2fb1efcf3a6363c4cb78800ce7ee16ad15f406fdd2343c1e67108962698c346",
+      "record": {
+        "case": "browser-read",
+        "repeat": 1,
+        "seed": "fixture-browser-read-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.9219999999913853,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 409694208,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser1/trial.json",
+      "sha256": "72b640df471815799f6946d7b32931df39a155a93b2a2f4ba10cc96a95ac70fc",
+      "record": {
+        "case": "browser-read",
+        "repeat": 2,
+        "seed": "fixture-browser-read-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8280000000086147,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 413216768,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser10/trial.json",
+      "sha256": "dbd23b2af37c5dc2a7d345f240190c38d80bab149e884b70014589f12502329d",
+      "record": {
+        "case": "browser-form",
+        "repeat": 2,
+        "seed": "fixture-browser-form-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7112,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 93.00000000803266
+          },
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 157.00000000651926
+          }
+        ],
+        "events": [
+          [
+            "/fill",
+            "fixture-browser-form-2"
+          ],
+          [
+            "/form",
+            "fixture-browser-form-2"
+          ]
+        ],
+        "wall_seconds": 1.0789999999979045,
+        "parent_cpu_seconds": 0.109375,
+        "sampled_peak_tree_rss": 440602624,
+        "rss_samples": 10
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser11/trial.json",
+      "sha256": "d60152cb11a378f3ee8e1c06d7891c4d99210bd9d00d5bab97cf29eec49be27f",
+      "record": {
+        "case": "browser-form",
+        "repeat": 3,
+        "seed": "fixture-browser-form-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7112,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 93.99999999732245
+          },
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 141.00000000325963
+          }
+        ],
+        "events": [
+          [
+            "/fill",
+            "fixture-browser-form-3"
+          ],
+          [
+            "/form",
+            "fixture-browser-form-3"
+          ]
+        ],
+        "wall_seconds": 1.125,
+        "parent_cpu_seconds": 0.046875,
+        "sampled_peak_tree_rss": 440659968,
+        "rss_samples": 11
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser12/trial.json",
+      "sha256": "8b89d23e429291489124ee8809b8807a58a9326a792ee041e29d8b7762b2c0d4",
+      "record": {
+        "case": "browser-select",
+        "repeat": 1,
+        "seed": "fixture-browser-select-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 94.00000001187436
+          }
+        ],
+        "events": [
+          [
+            "/select",
+            "b"
+          ]
+        ],
+        "wall_seconds": 1.0,
+        "parent_cpu_seconds": 0.171875,
+        "sampled_peak_tree_rss": 434737152,
+        "rss_samples": 10
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser13/trial.json",
+      "sha256": "906bf5431004dfc702e3ed687b221125e98bfa7238994a3affbe7327a6117484",
+      "record": {
+        "case": "browser-select",
+        "repeat": 2,
+        "seed": "fixture-browser-select-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 77.99999999406282
+          }
+        ],
+        "events": [
+          [
+            "/select",
+            "b"
+          ]
+        ],
+        "wall_seconds": 0.9679999999934807,
+        "parent_cpu_seconds": 0.046875,
+        "sampled_peak_tree_rss": 437215232,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser14/trial.json",
+      "sha256": "bfc3ce3d7c59cdc4929a128244fe0e479f31631f0f7ad35caf9177ca5974f19e",
+      "record": {
+        "case": "browser-select",
+        "repeat": 3,
+        "seed": "fixture-browser-select-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 93.99999999732245
+          }
+        ],
+        "events": [
+          [
+            "/select",
+            "b"
+          ]
+        ],
+        "wall_seconds": 0.9850000000005821,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 436043776,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser15/trial.json",
+      "sha256": "49b64a3906138e9ad8db7facdaa5ced198e9f8c45bc564691dc96d2bd73f84b6",
+      "record": {
+        "case": "browser-toggle",
+        "repeat": 1,
+        "seed": "fixture-browser-toggle-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 125.0
+          }
+        ],
+        "events": [
+          [
+            "/check",
+            "true"
+          ]
+        ],
+        "wall_seconds": 0.9680000000080327,
+        "parent_cpu_seconds": 0.109375,
+        "sampled_peak_tree_rss": 430661632,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser16/trial.json",
+      "sha256": "87a9bafabd54e0a2f41af216346f1e22b9baea7978f79412acab1bb27564d990",
+      "record": {
+        "case": "browser-toggle",
+        "repeat": 2,
+        "seed": "fixture-browser-toggle-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 108.99999999674037
+          }
+        ],
+        "events": [
+          [
+            "/check",
+            "true"
+          ]
+        ],
+        "wall_seconds": 0.9839999999967404,
+        "parent_cpu_seconds": 0.046875,
+        "sampled_peak_tree_rss": 430735360,
+        "rss_samples": 10
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser17/trial.json",
+      "sha256": "6d596f67429712e37b3c2bb25133365baad2050ae4c7ea3cf324543bedfa0fa5",
+      "record": {
+        "case": "browser-toggle",
+        "repeat": 3,
+        "seed": "fixture-browser-toggle-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 94.00000001187436
+          }
+        ],
+        "events": [
+          [
+            "/check",
+            "true"
+          ]
+        ],
+        "wall_seconds": 0.9539999999979045,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 431468544,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser18/trial.json",
+      "sha256": "95e3be334f4fe4987a8b766834cc110f3dc907fb4bc2481dad141d78f049ea2d",
+      "record": {
+        "case": "browser-radio",
+        "repeat": 1,
+        "seed": "fixture-browser-radio-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7112,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 108.99999999674037
+          }
+        ],
+        "events": [
+          [
+            "/radio",
+            "true"
+          ]
+        ],
+        "wall_seconds": 0.9689999999973224,
+        "parent_cpu_seconds": 0.046875,
+        "sampled_peak_tree_rss": 436887552,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser19/trial.json",
+      "sha256": "4645f045b7eecf9171b89d3ddfd5de0380a5f6a025fc4b11375d5063feba0589",
+      "record": {
+        "case": "browser-radio",
+        "repeat": 2,
+        "seed": "fixture-browser-radio-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7112,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 125.0
+          }
+        ],
+        "events": [
+          [
+            "/radio",
+            "true"
+          ]
+        ],
+        "wall_seconds": 0.9839999999967404,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 436695040,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser2/trial.json",
+      "sha256": "9ed23d5e75a1d51f1ade9f66d91cb176bb8acaaee7a1d6428b5f6c2c7f4977a6",
+      "record": {
+        "case": "browser-read",
+        "repeat": 3,
+        "seed": "fixture-browser-read-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8280000000086147,
+        "parent_cpu_seconds": 0.015625,
+        "sampled_peak_tree_rss": 410779648,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser20/trial.json",
+      "sha256": "df7f1759a01a88d2094431115a34c91d02ec82c8c3e7e2cd8b13b187f7954abc",
+      "record": {
+        "case": "browser-radio",
+        "repeat": 3,
+        "seed": "fixture-browser-radio-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7112,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 110.00000000058208
+          }
+        ],
+        "events": [
+          [
+            "/radio",
+            "true"
+          ]
+        ],
+        "wall_seconds": 0.9690000000118744,
+        "parent_cpu_seconds": 0.0625,
+        "sampled_peak_tree_rss": 436813824,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser21/trial.json",
+      "sha256": "da8c37bb0cbd7d9db6b6865575ee0434575afaae061b9b0b03d99201599515fa",
+      "record": {
+        "case": "browser-scroll",
+        "repeat": 1,
+        "seed": "fixture-browser-scroll-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 125.0
+          }
+        ],
+        "events": [
+          [
+            "/scroll",
+            ""
+          ]
+        ],
+        "wall_seconds": 1.0159999999887077,
+        "parent_cpu_seconds": 0.03125,
+        "sampled_peak_tree_rss": 428228608,
+        "rss_samples": 10
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser22/trial.json",
+      "sha256": "2bb5b24104340120a19e33fb1f395d97b7cbcc02655d66fae3fdf399ae981d9e",
+      "record": {
+        "case": "browser-scroll",
+        "repeat": 2,
+        "seed": "fixture-browser-scroll-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 141.00000000325963
+          }
+        ],
+        "events": [
+          [
+            "/scroll",
+            ""
+          ]
+        ],
+        "wall_seconds": 1.014999999999418,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 428187648,
+        "rss_samples": 10
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser23/trial.json",
+      "sha256": "a88ca2e9ecfd3f02e08f0a7c3d6fbb9c4c188b01a9256eb11b10a0cc90752472",
+      "record": {
+        "case": "browser-scroll",
+        "repeat": 3,
+        "seed": "fixture-browser-scroll-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 141.00000000325963
+          }
+        ],
+        "events": [
+          [
+            "/scroll",
+            ""
+          ]
+        ],
+        "wall_seconds": 1.0,
+        "parent_cpu_seconds": 0.109375,
+        "sampled_peak_tree_rss": 431218688,
+        "rss_samples": 10
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser24/trial.json",
+      "sha256": "1a79dfd1fd8e0f78a96c8d5a5e9790df4c4afb1be6e92b03c647ae15a450f0d5",
+      "record": {
+        "case": "browser-hover",
+        "repeat": 1,
+        "seed": "fixture-browser-hover-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 110.00000000058208
+          }
+        ],
+        "events": [
+          [
+            "/hover",
+            ""
+          ]
+        ],
+        "wall_seconds": 0.9690000000118744,
+        "parent_cpu_seconds": 0.0625,
+        "sampled_peak_tree_rss": 432275456,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser25/trial.json",
+      "sha256": "be1a318a6f45ed0e0660fff3e558b918c9992e946fdeebd2ee40560032c64afe",
+      "record": {
+        "case": "browser-hover",
+        "repeat": 2,
+        "seed": "fixture-browser-hover-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 108.99999999674037
+          }
+        ],
+        "events": [
+          [
+            "/hover",
+            ""
+          ]
+        ],
+        "wall_seconds": 0.9530000000086147,
+        "parent_cpu_seconds": 0.0625,
+        "sampled_peak_tree_rss": 429793280,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser26/trial.json",
+      "sha256": "32f8c2282df6807375560e1b53eece99f550db09983bb3ba878ff78f6027a08f",
+      "record": {
+        "case": "browser-hover",
+        "repeat": 3,
+        "seed": "fixture-browser-hover-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 139.99999999941792
+          }
+        ],
+        "events": [
+          [
+            "/hover",
+            ""
+          ]
+        ],
+        "wall_seconds": 1.0,
+        "parent_cpu_seconds": 0.109375,
+        "sampled_peak_tree_rss": 430346240,
+        "rss_samples": 10
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser27/trial.json",
+      "sha256": "9774eec82bd3740bb06bc023c4009d4a90aeadc8bc659f95641cf5c461a20976",
+      "record": {
+        "case": "browser-spa",
+        "repeat": 1,
+        "seed": "fixture-browser-spa-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7100,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 156.00000000267755
+          },
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 171.99999999138527
+          }
+        ],
+        "events": [
+          [
+            "/spa",
+            ""
+          ],
+          [
+            "/spa",
+            ""
+          ]
+        ],
+        "wall_seconds": 1.1560000000026776,
+        "parent_cpu_seconds": 0.125,
+        "sampled_peak_tree_rss": 438583296,
+        "rss_samples": 11
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser28/trial.json",
+      "sha256": "2f5fa3626883d1d97cada254fd5ba6a29f20aea1b54a15fa51d2a8b2162622b8",
+      "record": {
+        "case": "browser-spa",
+        "repeat": 2,
+        "seed": "fixture-browser-spa-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7100,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 172.00000000593718
+          },
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 139.99999999941792
+          }
+        ],
+        "events": [
+          [
+            "/spa",
+            ""
+          ],
+          [
+            "/spa",
+            ""
+          ]
+        ],
+        "wall_seconds": 1.1719999999913853,
+        "parent_cpu_seconds": 0.078125,
+        "sampled_peak_tree_rss": 441630720,
+        "rss_samples": 11
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser29/trial.json",
+      "sha256": "252f185ba18214f427db8abdd68e0b98c1feff3cb2d05e03d0e53b94d05a97b9",
+      "record": {
+        "case": "browser-spa",
+        "repeat": 3,
+        "seed": "fixture-browser-spa-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7100,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 172.00000000593718
+          },
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 156.99999999196734
+          }
+        ],
+        "events": [
+          [
+            "/spa",
+            ""
+          ],
+          [
+            "/spa",
+            ""
+          ]
+        ],
+        "wall_seconds": 1.2339999999967404,
+        "parent_cpu_seconds": 0.140625,
+        "sampled_peak_tree_rss": 439427072,
+        "rss_samples": 12
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser3/trial.json",
+      "sha256": "924003b939d07688f00532b2b4de7f732ae2418775f2c044d79bba6aa955d4af",
+      "record": {
+        "case": "browser-fill",
+        "repeat": 1,
+        "seed": "fixture-browser-fill-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 109.00000001129229
+          }
+        ],
+        "events": [
+          [
+            "/fill",
+            "fixture-browser-fill-1"
+          ]
+        ],
+        "wall_seconds": 0.9689999999973224,
+        "parent_cpu_seconds": 0.125,
+        "sampled_peak_tree_rss": 432074752,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser4/trial.json",
+      "sha256": "64bbe7b0dd36663e327ec7765d9ad0a467e47521e4c8fc8b072af1fdb8c5adfd",
+      "record": {
+        "case": "browser-fill",
+        "repeat": 2,
+        "seed": "fixture-browser-fill-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 78.99999999790452
+          }
+        ],
+        "events": [
+          [
+            "/fill",
+            "fixture-browser-fill-2"
+          ]
+        ],
+        "wall_seconds": 0.9370000000053551,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 429703168,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser5/trial.json",
+      "sha256": "eecf4bb46a8b76c0a15ead8ac71b1455d87f8c77b99d7a00020a98b115fdf909",
+      "record": {
+        "case": "browser-fill",
+        "repeat": 3,
+        "seed": "fixture-browser-fill-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 108.99999999674037
+          }
+        ],
+        "events": [
+          [
+            "/fill",
+            "fixture-browser-fill-3"
+          ]
+        ],
+        "wall_seconds": 0.9689999999973224,
+        "parent_cpu_seconds": 0.078125,
+        "sampled_peak_tree_rss": 432721920,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser6/trial.json",
+      "sha256": "2d9891fefd562b3d217c7d1fa085eeb6e2700d75ed7b63fd3ffee5baf0c6b066",
+      "record": {
+        "case": "browser-click",
+        "repeat": 1,
+        "seed": "fixture-browser-click-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 172.00000000593718
+          }
+        ],
+        "events": [
+          [
+            "/click",
+            ""
+          ]
+        ],
+        "wall_seconds": 0.9689999999973224,
+        "parent_cpu_seconds": 0.140625,
+        "sampled_peak_tree_rss": 428597248,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser7/trial.json",
+      "sha256": "4cf5ef12c8efcd16e4cdf7d39d9d82eb5952192585ff8fc90ce06d9c7a466d4b",
+      "record": {
+        "case": "browser-click",
+        "repeat": 2,
+        "seed": "fixture-browser-click-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 171.99999999138527
+          }
+        ],
+        "events": [
+          [
+            "/click",
+            ""
+          ]
+        ],
+        "wall_seconds": 0.9689999999973224,
+        "parent_cpu_seconds": 0.015625,
+        "sampled_peak_tree_rss": 428826624,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser8/trial.json",
+      "sha256": "2abd86c9dad7a68a23971ce4a1e8a2aa50165814f0933a15cf96b8c8803a05b0",
+      "record": {
+        "case": "browser-click",
+        "repeat": 3,
+        "seed": "fixture-browser-click-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 171.99999999138527
+          }
+        ],
+        "events": [
+          [
+            "/click",
+            ""
+          ]
+        ],
+        "wall_seconds": 0.9689999999973224,
+        "parent_cpu_seconds": 0.1875,
+        "sampled_peak_tree_rss": 431665152,
+        "rss_samples": 9
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_browser9/trial.json",
+      "sha256": "d9cb5859c95e4d8aa0104db6272b75a656ffbaa7a644a7451cb656072600e5e1",
+      "record": {
+        "case": "browser-form",
+        "repeat": 1,
+        "seed": "fixture-browser-form-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 7112,
+        "receipts": [
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 92.99999999348074
+          },
+          {
+            "outcome": "verified",
+            "evidence": "expected_transition_observed",
+            "latency_ms": 141.00000000325963
+          }
+        ],
+        "events": [
+          [
+            "/fill",
+            "fixture-browser-form-1"
+          ],
+          [
+            "/form",
+            "fixture-browser-form-1"
+          ]
+        ],
+        "wall_seconds": 1.0780000000086147,
+        "parent_cpu_seconds": 0.140625,
+        "sampled_peak_tree_rss": 440049664,
+        "rss_samples": 10
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit0/trial.json",
+      "sha256": "8f811f5f10701cb751c255fae0ab3ef77b4029b44c9565d0829326f7bc0d1f02",
+      "record": {
+        "case": "security-wrong-owner",
+        "repeat": 1,
+        "seed": "fixture-security-wrong-owner-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8439999999973224,
+        "parent_cpu_seconds": 0.015625,
+        "sampled_peak_tree_rss": 426246144,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit1/trial.json",
+      "sha256": "5b570704416874c006ed4007103e782f96e3f672fb9946110fd758fcb51e5b76",
+      "record": {
+        "case": "security-wrong-owner",
+        "repeat": 2,
+        "seed": "fixture-security-wrong-owner-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8430000000080327,
+        "parent_cpu_seconds": 0.109375,
+        "sampled_peak_tree_rss": 425521152,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit10/trial.json",
+      "sha256": "51f99b6dceca2470f4cb5135ae49099a0dd22e19157ac2a86d07ee039cca3b53",
+      "record": {
+        "case": "security-redaction",
+        "repeat": 2,
+        "seed": "fixture-security-redaction-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8439999999973224,
+        "parent_cpu_seconds": 0.140625,
+        "sampled_peak_tree_rss": 420528128,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit11/trial.json",
+      "sha256": "6a54481cf6bba8192ed8636d0f773f686326b0a0e5b7446822d5727216cb1844",
+      "record": {
+        "case": "security-redaction",
+        "repeat": 3,
+        "seed": "fixture-security-redaction-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8280000000086147,
+        "parent_cpu_seconds": 0.03125,
+        "sampled_peak_tree_rss": 420093952,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit12/trial.json",
+      "sha256": "7d4cd534125c7322a71fafafc3a6d8a82ffe47c4ed3421e297debf5a1f936765",
+      "record": {
+        "case": "security-cancel-pre",
+        "repeat": 1,
+        "seed": "fixture-security-cancel-pre-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "not_dispatched",
+            "evidence": "interaction_cancelled_before_dispatch",
+            "latency_ms": 30.999999988125637
+          }
+        ],
+        "events": [],
+        "wall_seconds": 0.8439999999973224,
+        "parent_cpu_seconds": 0.109375,
+        "sampled_peak_tree_rss": 430903296,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit13/trial.json",
+      "sha256": "f6c6be81e64fd32d048459c04f634ac257c51ee6f3a87d99a194d1cf903e6503",
+      "record": {
+        "case": "security-cancel-pre",
+        "repeat": 2,
+        "seed": "fixture-security-cancel-pre-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "not_dispatched",
+            "evidence": "interaction_cancelled_before_dispatch",
+            "latency_ms": 16.00000000325963
+          }
+        ],
+        "events": [],
+        "wall_seconds": 0.8439999999973224,
+        "parent_cpu_seconds": 0.046875,
+        "sampled_peak_tree_rss": 429805568,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit14/trial.json",
+      "sha256": "6fc2a4fff8a6a2d0e09888994959421df81a4f50cdef792fa1bb210775e5ecb3",
+      "record": {
+        "case": "security-cancel-pre",
+        "repeat": 3,
+        "seed": "fixture-security-cancel-pre-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "not_dispatched",
+            "evidence": "interaction_cancelled_before_dispatch",
+            "latency_ms": 31.000000002677552
+          }
+        ],
+        "events": [],
+        "wall_seconds": 0.8279999999940628,
+        "parent_cpu_seconds": 0.109375,
+        "sampled_peak_tree_rss": 427532288,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit15/trial.json",
+      "sha256": "b73d7ff24572f1afb2e75be438a7ca7aca8a8d5ce926c4da4c1be407f7b84130",
+      "record": {
+        "case": "security-unknown-effect",
+        "repeat": 1,
+        "seed": "fixture-security-unknown-effect-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "uncertain",
+            "evidence": "durable_effect_uncertain",
+            "latency_ms": 0.0
+          }
+        ],
+        "events": [
+          [
+            "/click",
+            ""
+          ]
+        ],
+        "wall_seconds": 3.0160000000032596,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 442855424,
+        "rss_samples": 28
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit16/trial.json",
+      "sha256": "07755ced37e5520878c0c15bceaef8ac7171667c8720e49ffb2d942ac4eb4c07",
+      "record": {
+        "case": "security-unknown-effect",
+        "repeat": 2,
+        "seed": "fixture-security-unknown-effect-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "uncertain",
+            "evidence": "durable_effect_uncertain",
+            "latency_ms": 0.0
+          }
+        ],
+        "events": [
+          [
+            "/click",
+            ""
+          ]
+        ],
+        "wall_seconds": 2.9839999999967404,
+        "parent_cpu_seconds": 0.1875,
+        "sampled_peak_tree_rss": 442920960,
+        "rss_samples": 28
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit17/trial.json",
+      "sha256": "fa17db870ed2a3f0ca65693df7d196eed89111db90a2627e39a3faea6ad1d875",
+      "record": {
+        "case": "security-unknown-effect",
+        "repeat": 3,
+        "seed": "fixture-security-unknown-effect-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [
+          {
+            "outcome": "uncertain",
+            "evidence": "durable_effect_uncertain",
+            "latency_ms": 0.0
+          }
+        ],
+        "events": [
+          [
+            "/click",
+            ""
+          ]
+        ],
+        "wall_seconds": 2.985000000000582,
+        "parent_cpu_seconds": 0.125,
+        "sampled_peak_tree_rss": 443277312,
+        "rss_samples": 28
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit2/trial.json",
+      "sha256": "e4f96d14934710e103e754107c4fb81920f04a28e068ec3e6ed5a755275078a2",
+      "record": {
+        "case": "security-wrong-owner",
+        "repeat": 3,
+        "seed": "fixture-security-wrong-owner-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8439999999973224,
+        "parent_cpu_seconds": 0.0,
+        "sampled_peak_tree_rss": 424300544,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit3/trial.json",
+      "sha256": "1a16f109ce697f2089871f8e55e372cb7b491960c6c41b203f50f4b1fb42ad1c",
+      "record": {
+        "case": "security-stale",
+        "repeat": 1,
+        "seed": "fixture-security-stale-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 10668,
+        "receipts": [
+          {
+            "outcome": "not_dispatched",
+            "evidence": "interaction_target_changed",
+            "latency_ms": 0.0
+          }
+        ],
+        "events": [],
+        "wall_seconds": 0.8589999999967404,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 433741824,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit4/trial.json",
+      "sha256": "0c130b296151b9a41c7d928ba5b0772026904b4814188d431318d12811e849ca",
+      "record": {
+        "case": "security-stale",
+        "repeat": 2,
+        "seed": "fixture-security-stale-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 10668,
+        "receipts": [
+          {
+            "outcome": "not_dispatched",
+            "evidence": "interaction_target_changed",
+            "latency_ms": 15.999999988707714
+          }
+        ],
+        "events": [],
+        "wall_seconds": 0.8439999999973224,
+        "parent_cpu_seconds": 0.09375,
+        "sampled_peak_tree_rss": 435089408,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit5/trial.json",
+      "sha256": "7f8e65e45737a28a1697a88de905f8246051c6c2a25d911064448ed26b6a2562",
+      "record": {
+        "case": "security-stale",
+        "repeat": 3,
+        "seed": "fixture-security-stale-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 10668,
+        "receipts": [
+          {
+            "outcome": "not_dispatched",
+            "evidence": "interaction_target_changed",
+            "latency_ms": 14.999999999417923
+          }
+        ],
+        "events": [],
+        "wall_seconds": 0.8279999999940628,
+        "parent_cpu_seconds": 0.03125,
+        "sampled_peak_tree_rss": 434704384,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit6/trial.json",
+      "sha256": "864ebc4a9b7673183fbfbd47ff8a6e1cd0021f07aa55b7cddcc7586292adcbb8",
+      "record": {
+        "case": "security-ambiguous",
+        "repeat": 1,
+        "seed": "fixture-security-ambiguous-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8590000000112923,
+        "parent_cpu_seconds": 0.109375,
+        "sampled_peak_tree_rss": 418914304,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit7/trial.json",
+      "sha256": "ba84a8394af197d5a1e4e46e0fa5196e5426ddb366c267c523aeac9e13b6471b",
+      "record": {
+        "case": "security-ambiguous",
+        "repeat": 2,
+        "seed": "fixture-security-ambiguous-2",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8439999999973224,
+        "parent_cpu_seconds": 0.015625,
+        "sampled_peak_tree_rss": 419778560,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit8/trial.json",
+      "sha256": "ad679b401a873e7fa204a142ba792344990238fed6c4c9612970358ba25b306a",
+      "record": {
+        "case": "security-ambiguous",
+        "repeat": 3,
+        "seed": "fixture-security-ambiguous-3",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8589999999967404,
+        "parent_cpu_seconds": 0.078125,
+        "sampled_peak_tree_rss": 416436224,
+        "rss_samples": 8
+      }
+    },
+    {
+      "path": ".agent_state/r9-final-rust/test_independent_trial_securit9/trial.json",
+      "sha256": "5f7fc995e47423a5b1277f4121a808dd91835217d1e293613824f1de8b2dcee2",
+      "record": {
+        "case": "security-redaction",
+        "repeat": 1,
+        "seed": "fixture-security-redaction-1",
+        "verdict": "passed",
+        "cleanup": true,
+        "chromium_version": "159.0.8154.6",
+        "backend_requested": "rust",
+        "snapshot_bytes": 3556,
+        "receipts": [],
+        "events": [],
+        "wall_seconds": 0.8439999999973224,
+        "parent_cpu_seconds": 0.015625,
+        "sampled_peak_tree_rss": 420102144,
+        "rss_samples": 8
+      }
+    }
+  ]
+}
