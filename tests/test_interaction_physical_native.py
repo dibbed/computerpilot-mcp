@@ -15,7 +15,7 @@ from core.interaction.models import DesktopLaunch, Locator
 from core.interaction.native import native_engine
 from core.recovery import OPERATION_RECOVERY
 from core.recovery_models import NativeUIATarget
-from tools.desktop.interaction_physical import require_edit_scope
+from tools.desktop.interaction_physical import pointer_coordinates, require_edit_scope, require_pointer_target
 
 
 @pytest.mark.skipif(
@@ -27,6 +27,7 @@ from tools.desktop.interaction_physical import require_edit_scope
     ("physical_paste", "fixture text فارسی‌", "fixture text فارسی‌"),
     ("physical_press", "Backspace", ""),
     ("physical_hotkey", "Ctrl+Z", ""),
+    ("physical_click", "", "clicked"),
 ])
 def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expected: str) -> None:
     import win32clipboard
@@ -43,6 +44,31 @@ def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expect
     async def run() -> None:
         async with native_engine(allow_physical_pilot=True) as engine:
             ref=await engine.open("fixture",DesktopLaunch(executable=str(exe),argv=(title,str(effect)),window_title=title))
+            if verb == "physical_click":
+                snap = await engine.observe("fixture", ref)
+                status = next(n for n in snap.nodes if n.name == "Waiting" and n.identifier)
+                loc = Locator(role=status.role, identifier=status.identifier)
+                target = await engine.find("fixture", ref, snap.snapshot_id, Locator(name="Apply fixture", role="button"))
+                prepared = engine._surfaces[ref.surface_id].prepared
+                assert prepared is not None and isinstance(prepared[2], NativeUIATarget)
+                try:
+                    with pointer_coordinates():
+                        require_pointer_target(prepared[2])
+                except ToolError as exc:
+                    pytest.skip("Owned button not safely foreground: " + exc.code)
+                request = ActionRequest(
+                    request_id=uuid.uuid4().hex, target=target, verb="physical_click",
+                    expected=Expectation(locator=loc, property="name", equals="Applied: "), timeout_sec=15,
+                )
+                assert not effect.exists()
+                await engine.approve("fixture", request)
+                result = await engine.act("fixture", request)
+                assert result.outcome == "verified", result
+                assert effect.read_text(encoding="utf-8-sig") == ""
+                timestamp = effect.stat().st_mtime_ns
+                assert await engine.act("fixture", request) == result
+                assert effect.stat().st_mtime_ns == timestamp
+                return
             loc=Locator(role="textbox",name="Fixture input")
             snap=await engine.observe("fixture",ref)
             target=await engine.find("fixture",ref,snap.snapshot_id,loc)
@@ -83,7 +109,7 @@ def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expect
             target=await engine.find("fixture",ref,snap.snapshot_id,Locator(name="Apply fixture",role="button"))
             request=ActionRequest(
                 request_id=uuid.uuid4().hex,target=target,verb="click",
-                expected=Expectation(locator=Locator(name="Applied: fixture text"),property="name",equals="Applied: "+expected),
+                expected=Expectation(locator=Locator(name="Applied: "+expected),property="name",equals="Applied: "+expected),
                 timeout_sec=10,
             )
             await engine.approve("fixture",request)

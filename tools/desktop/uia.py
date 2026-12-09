@@ -556,7 +556,7 @@ class UIAutomationService:
     ) -> None:
         from contextlib import nullcontext
 
-        from core.interaction.actions import PHYSICAL_KEY_VERBS, PHYSICAL_VERBS
+        from core.interaction.actions import PHYSICAL_EDIT_VERBS, PHYSICAL_KEY_VERBS
         from tools.desktop.interaction_physical import (
             key_guarded,
             last_input_tick,
@@ -566,7 +566,7 @@ class UIAutomationService:
             type_guarded,
         )
 
-        if verb not in PHYSICAL_VERBS:
+        if verb not in PHYSICAL_EDIT_VERBS:
             raise NotDispatched("interaction_unsupported", "Unsupported physical edit verb.")
         deadline = time.monotonic() + timeout_sec
         with desktop_input_admission(timeout_sec=timeout_sec):
@@ -603,6 +603,51 @@ class UIAutomationService:
                             return
                         time.sleep(.05)
                     raise TimeoutError("Physical text effect was not verified.")
+
+    @_uia_thread
+    def interaction_physical_click(
+        self, window: WindowLocator, locator: ElementLocator, prepared: NativeUIATarget,
+        *, expected_locator: ElementLocator, property_name: str, expected: str, timeout_sec: float,
+        interaction_request: tuple[str, str], interaction_payload: bytes,
+    ) -> None:
+        from tools.desktop.interaction_physical import (
+            click_guarded,
+            last_input_tick,
+            pointer_coordinates,
+            require_pointer_target,
+        )
+
+        if locator.control_type != "ButtonControl" or property_name not in {"name", "text"}:
+            raise NotDispatched("interaction_input_scope", "Physical click requires a native button and text effect.")
+        deadline = time.monotonic() + timeout_sec
+        with desktop_input_admission(timeout_sec=timeout_sec), pointer_coordinates():
+            _, current = self._interaction_target(window, locator)
+            _, expected_target = self._interaction_target(window, expected_locator)
+            if current != prepared or current == expected_target:
+                raise NotDispatched("interaction_input_scope", "Exact button and distinct effect control required.")
+            if self._interaction_expected(window, expected_locator, property_name, expected, identity=expected_target):
+                raise NotDispatched("interaction_expectation_already_true", "Expected click effect already exists.")
+            point = require_pointer_target(current)
+            tick = last_input_tick()
+            if time.monotonic() >= deadline:
+                raise NotDispatched("interaction_deadline", "Pointer preconditions consumed the deadline.")
+            with native_uia_mutation(
+                "interaction_physical_click", current, interaction_request=interaction_request, interaction_payload=interaction_payload,
+            ):
+                _, fresh = self._interaction_target(window, locator)
+                if fresh != current:
+                    raise RuntimeError("Native button identity changed at dispatch.")
+                click_guarded(current, point, tick, deadline)
+                consecutive = 0
+                while time.monotonic() < deadline:
+                    if require_pointer_target(current) != point:
+                        raise RuntimeError("Native pointer target changed during verification.")
+                    matched = self._interaction_expected(window, expected_locator, property_name, expected, identity=expected_target)
+                    consecutive = consecutive + 1 if matched else 0
+                    if consecutive >= 2:
+                        return
+                    time.sleep(.05)
+                raise TimeoutError("Physical click effect was not verified.")
 
     @_uia_thread
     def interaction_save_notepad(

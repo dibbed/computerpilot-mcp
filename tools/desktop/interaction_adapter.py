@@ -20,7 +20,7 @@ import psutil
 from pydantic import TypeAdapter
 
 from core.errors import ToolError
-from core.interaction.actions import PHYSICAL_VERBS, ActionReceipt, ActionRequest, Expectation
+from core.interaction.actions import PHYSICAL_EDIT_VERBS, PHYSICAL_VERBS, ActionReceipt, ActionRequest, Expectation
 from core.interaction.concurrency import CancelledBeforeDispatch, await_settled
 from core.interaction.engine import NotDispatched
 from core.interaction.models import DesktopAttach, DesktopLaunch, DriverObservation, Locator, OpenRequest, UINode
@@ -429,7 +429,7 @@ class DesktopInteractionDriver:
     ) -> None:
         roles = {
             "click": {"button"}, "fill": {"textbox"}, "clear": {"textbox"}, "save": {"textbox"},
-            **{verb: {"textbox"} for verb in PHYSICAL_VERBS},
+            **{verb: {"textbox"} for verb in PHYSICAL_EDIT_VERBS}, "physical_click": {"button"},
             "select": {"listitem", "radio", "tabitem", "treeitem"}, "toggle": {"checkbox"},
             "expand": {"treeitem", "combobox"}, "collapse": {"treeitem", "combobox"},
             "scroll": {"listitem", "treeitem"}, "focus": {"button", "textbox", "checkbox", "listitem", "treeitem", "tabitem", "combobox"},
@@ -448,7 +448,15 @@ class DesktopInteractionDriver:
         locator = _node_element(node) if node.visible else _element(
             Locator(role=node.role, identifier=node.identifier, ancestors=node.ancestors),
         )
-        if request.verb in PHYSICAL_VERBS:
+        if request.verb == "physical_click":
+            self.service.interaction_physical_click(
+                window, locator, prepared, expected_locator=_element(request.expected.locator),
+                property_name=request.expected.property, expected=request.expected.equals, timeout_sec=request.timeout_sec,
+                interaction_request=(receipt.surface.owner, receipt.request_id),
+                interaction_payload=request.model_dump_json().encode("utf-8"),
+            )
+            return
+        if request.verb in PHYSICAL_EDIT_VERBS:
             assert request.value is not None
             self.service.interaction_physical_edit(
                 window, locator, prepared, verb=request.verb, value=request.value,

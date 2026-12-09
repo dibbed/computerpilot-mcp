@@ -21,7 +21,7 @@ from core.interaction.models import Contract, Locator, OpaqueId, SurfaceRef, Tar
 Verb = Literal[
     "click", "fill", "select", "clear", "toggle", "double_click", "right_click", "focus", "hover",
     "expand", "collapse", "type", "press", "scroll", "confirm_accept", "confirm_dismiss", "drag", "upload", "download", "save",
-    "minimize", "restore", "visual_click", "physical_type", "physical_paste", "physical_press", "physical_hotkey",
+    "minimize", "restore", "visual_click", "physical_type", "physical_paste", "physical_press", "physical_hotkey", "physical_click",
 ]
 ExpectationProperty = Literal[
     "text", "value", "name", "checked", "focused", "selected", "expanded", "url", "in_viewport", "file_sha256", "window_state",
@@ -29,12 +29,13 @@ ExpectationProperty = Literal[
 CONFIRM_VERBS = frozenset({"confirm_accept", "confirm_dismiss"})
 PHYSICAL_TEXT_VERBS = frozenset({"physical_type", "physical_paste"})
 PHYSICAL_KEY_VERBS = frozenset({"physical_press", "physical_hotkey"})
-PHYSICAL_VERBS = PHYSICAL_TEXT_VERBS | PHYSICAL_KEY_VERBS
+PHYSICAL_EDIT_VERBS = PHYSICAL_TEXT_VERBS | PHYSICAL_KEY_VERBS
+PHYSICAL_VERBS = PHYSICAL_EDIT_VERBS | {"physical_click"}
 PHYSICAL_PRESS_KEYS = frozenset({"Backspace", "Delete"})
 PHYSICAL_HOTKEYS = frozenset({"Ctrl+Z"})
 VALUE_VERBS = frozenset({
     "fill", "select", "toggle", "type", "press", "drag", "upload", "download", "save", "visual_click",
-}) | CONFIRM_VERBS | PHYSICAL_VERBS
+}) | CONFIRM_VERBS | PHYSICAL_EDIT_VERBS
 PRESS_KEYS = frozenset({"Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"})
 BOOLEAN_PROPERTIES = frozenset({"checked", "focused", "selected", "expanded", "in_viewport"})
 
@@ -65,10 +66,16 @@ class ActionRequest(Contract):
             raise ValueError("Value-bearing verbs require values; other verbs take none")
         if self.verb == "toggle" and self.value not in {"true", "false"}:
             raise ValueError("Toggle requires an explicit desired boolean state")
-        if self.verb in PHYSICAL_VERBS and (
-            self.target.surface.kind != "desktop" or self.expected.property != "value"
-        ):
+        if self.verb in PHYSICAL_VERBS and self.target.surface.kind != "desktop":
+            raise ValueError("Physical input requires a desktop surface")
+        if self.verb in PHYSICAL_EDIT_VERBS and self.expected.property != "value":
             raise ValueError("Physical edit pilot requires an exact desktop value predicate")
+        if self.verb == "physical_click" and (
+            self.expected.property not in {"name", "text"} or not self.expected.locator.identifier
+            or not self.expected.locator.role or self.expected.locator.name is not None
+            or self.expected.locator.text is not None or self.expected.locator.label is not None
+        ):
+            raise ValueError("Physical click requires a stable structural effect locator")
         if self.verb in PHYSICAL_TEXT_VERBS and (
             not self.value or len(self.value) > 128
             or any(not ch.isprintable() and ch not in "\u200c\u200d" for ch in self.value)

@@ -90,7 +90,7 @@ _ALLOWED_DISPATCH_STAGES = frozenset({"prepared", "may_dispatch"})
 _NATIVE_UIA_OPERATIONS = frozenset({
     "ui_invoke", "ui_set_value", "ui_select", "interaction_ui_toggle", "interaction_ui_expand", "interaction_ui_collapse",
     "interaction_ui_focus", "interaction_ui_scroll", "interaction_notepad_save", "interaction_window_state",
-    "interaction_visual_click", "interaction_physical_edit",
+    "interaction_visual_click", "interaction_physical_edit", "interaction_physical_click",
 })
 _NATIVE_UIA_DISPATCH_PROTOCOL_VERSION = 1
 _NATIVE_UIA_DISPATCH_RULE = "may_dispatch_checkpoint_before_effect"

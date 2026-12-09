@@ -1,7 +1,7 @@
-"""Explicit owned focused edit pilot. Only bounded edit keys; no arbitrary hotkey or cursor movement.
+"""Explicit owned foreground input pilot. No arbitrary hotkeys or caller-supplied pointer coordinates.
 
 This pilot requires a real default input desktop, equal medium integrity,
-and the exact focused native edit HWND. It is not a tenant sandbox.
+and an exact owned native child HWND (keyboard focus for edits). It is not a tenant sandbox.
 """
 from __future__ import annotations
 
@@ -21,9 +21,11 @@ from core.recovery_models import NativeUIATarget
 from tools.desktop.native import (
     INPUT,
     INPUT_KEYBOARD,
+    INPUT_MOUSE,
     KEYBDINPUT,
     KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE,
+    MOUSEINPUT,
     _user32,
     _windows_dll,
     foreground_identity,
@@ -98,7 +100,7 @@ def last_input_tick() -> int:
     return int(info.dwTime)
 
 
-def require_focus(target: NativeUIATarget) -> None:
+def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool) -> None:
     import win32gui
     import win32process
 
@@ -106,17 +108,18 @@ def require_focus(target: NativeUIATarget) -> None:
 
     require_default_desktop()
     if not target.pid or not target.window_handle or not target.element_handle or not target.process_created:
-        raise NotDispatched("interaction_input_scope", "An exact native edit HWND is required.")
+        raise NotDispatched("interaction_input_scope", "An exact native target HWND is required.")
     try:
         if (
             psutil.Process(target.pid).create_time() != target.process_created
             or windows_session_id(target.pid) != windows_session_id(os.getpid())
             or foreground_identity() != (target.window_handle, target.pid)
             or not win32gui.IsWindow(target.element_handle) or not win32gui.IsWindowEnabled(target.element_handle)
+            or not win32gui.IsWindowVisible(target.element_handle)
             or win32gui.GetAncestor(target.element_handle, 2) != target.window_handle
             or win32process.GetWindowThreadProcessId(target.element_handle)[1] != target.pid
         ):
-            raise NotDispatched("interaction_foreground_changed", "Exact owned foreground edit identity required.")
+            raise NotDispatched("interaction_foreground_changed", "Exact owned foreground target identity required.")
         user = _user32()
         thread_id = win32process.GetWindowThreadProcessId(target.window_handle)[0]
         info = _GUIThreadInfo()
@@ -125,11 +128,15 @@ def require_focus(target: NativeUIATarget) -> None:
         user.GetGUIThreadInfo.restype = wintypes.BOOL
         if (
             not user.GetGUIThreadInfo(thread_id, ctypes.byref(info)) or info.active != target.window_handle
-            or info.focus != target.element_handle or info.capture or info.menu or info.move or info.flags & 0x1e
+            or (keyboard and info.focus != target.element_handle) or info.capture or info.menu or info.move or info.flags & 0x1e
         ):
             raise NotDispatched("interaction_foreground_changed", "Native keyboard focus or window interaction state changed.")
     except (OSError, psutil.Error):
         raise NotDispatched("interaction_foreground_changed", "Native focus could not be established.") from None
+
+
+def require_focus(target: NativeUIATarget) -> None:
+    _require_foreground_target(target, keyboard=True)
 
 
 def require_idle_keys() -> None:
@@ -156,7 +163,7 @@ def _send_batch(entries: list[INPUT], releases: list[INPUT]) -> None:
         # Partial insertion is uncertain. Only release the attempted keys.
         cleanup = (INPUT * len(releases))(*releases)
         if user.SendInput(len(cleanup), cleanup, ctypes.sizeof(INPUT)) != len(cleanup):
-            raise ToolError("process_cleanup_incomplete", "Physical key release could not be confirmed.")
+            raise ToolError("process_cleanup_incomplete", "Physical input release could not be confirmed.")
         raise RuntimeError("Physical input insertion was incomplete.")
 
 
@@ -181,6 +188,66 @@ def key_guarded(target: NativeUIATarget, verb: str, value: str, deadline: float)
     if time.monotonic() >= deadline:
         raise TimeoutError("Physical edit deadline expired.")
     _send_batch(entries, releases)
+
+
+@contextmanager
+def pointer_coordinates() -> Iterator[None]:
+    """The pilot accepts physical coordinates only in an explicit PMv2 context."""
+    user = _user32()
+    awareness = user.SetThreadDpiAwarenessContext
+    awareness.argtypes = [ctypes.c_void_p]
+    awareness.restype = ctypes.c_void_p
+    previous = awareness(ctypes.c_void_p(-4))
+    if not previous:
+        raise NotDispatched("interaction_input_geometry", "Physical pointer coordinates are unavailable.")
+    try:
+        yield
+    finally:
+        if not awareness(previous):
+            raise ToolError("process_cleanup_incomplete", "Pointer DPI context could not be restored.")
+
+
+def require_pointer_target(target: NativeUIATarget) -> tuple[int, int]:
+    import win32gui
+
+    _require_foreground_target(target, keyboard=False)
+    assert target.pid is not None and target.window_handle is not None and target.element_handle is not None
+    if target.window_handle == target.element_handle or integrity(os.getpid()) != 8192 or integrity(target.pid) != 8192:
+        raise NotDispatched("interaction_input_scope", "Pointer pilot requires an exact native child and medium integrity.")
+    require_idle_keys()
+    dpi = _user32().GetDpiForWindow
+    dpi.argtypes = [wintypes.HWND]
+    dpi.restype = wintypes.UINT
+    if dpi(target.window_handle) != 96 or dpi(target.element_handle) != 96:
+        raise NotDispatched("interaction_input_geometry", "Pointer pilot is limited to 96 DPI.")
+    left, top, right, bottom = win32gui.GetClientRect(target.element_handle)
+    if not (0 <= left < right <= 8192 and 0 <= top < bottom <= 8192):
+        raise NotDispatched("interaction_input_geometry", "Native control client rectangle is invalid.")
+    client_points = ((left, top), (right - 1, top), (left, bottom - 1), (right - 1, bottom - 1),
+                     ((left + right) // 2, (top + bottom) // 2))
+    points = tuple(win32gui.ClientToScreen(target.element_handle, point) for point in client_points)
+    if any(win32gui.WindowFromPoint(point) != target.element_handle for point in points):
+        raise NotDispatched("interaction_input_hit_test", "Native button is occluded or its hit identity changed.")
+    return int(points[-1][0]), int(points[-1][1])
+
+
+def click_guarded(target: NativeUIATarget, point: tuple[int, int], tick: int, deadline: float) -> None:
+    """Move once to the live native button center, then revalidate before a single click."""
+    import win32gui
+
+    if require_pointer_target(target) != point or last_input_tick() != tick:
+        raise RuntimeError("Physical pointer target or input activity changed.")
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Physical pointer deadline expired.")
+    if not _user32().SetCursorPos(*point):
+        raise RuntimeError("Physical cursor move failed.")
+    if require_pointer_target(target) != point or tuple(win32gui.GetCursorPos()) != point:
+        raise RuntimeError("Physical pointer geometry or cursor position changed.")
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Physical pointer deadline expired before click.")
+    down = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, 2, 0, 0))
+    up = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, 4, 0, 0))
+    _send_batch([down, up], [up])
 
 
 def type_guarded(target: NativeUIATarget, text: str, deadline: float) -> None:

@@ -41,7 +41,7 @@ class NativeInteractionPolicy:
 
     def require_physical(self, request: ActionRequest) -> RouteClass:
         if request.target.surface.kind != "desktop" or request.verb not in PHYSICAL_VERBS:
-            raise ToolError("interaction_route_unavailable", "Only explicit physical edit is supported.")
+            raise ToolError("interaction_route_unavailable", "Only explicit scoped physical input is supported.")
         decision = self.router.recommend(
             ExecutionIntent(name="desktop.raw.interact", allow_raw_desktop=True, destructive=False), explain=False,
         )
