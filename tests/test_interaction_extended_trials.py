@@ -13,12 +13,13 @@ import subprocess
 import threading
 import time
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
 import psutil
 import pytest
+from interaction_fixture_http import browser_fixture_server
 from interaction_local_model_fixture import local_model
 
 from core.errors import ToolError
@@ -282,7 +283,7 @@ document.querySelector('[data-testid=result]').textContent='Opened'">Open child<
             self.end_headers()
         def log_message(self,format: str,*args: object) -> None:
             pass
-    server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+    server=browser_fixture_server(Handler)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
     OPERATION_RECOVERY.configure(tmp_path/"recovery.jsonl",uuid.uuid4().hex)

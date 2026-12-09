@@ -12,12 +12,13 @@ import os
 import threading
 import time
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
 import psutil
 import pytest
+from interaction_fixture_http import browser_fixture_server
 from interaction_advanced_trials import CASES as ADVANCED_CASES
 from interaction_advanced_trials import response, run_advanced
 
@@ -256,7 +257,7 @@ def test_independent_trial(case: str, repeat: int, tmp_path: Path) -> None:
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = browser_fixture_server(Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     journal = tmp_path / "recovery.jsonl"

@@ -6,11 +6,11 @@ import os
 import subprocess
 import threading
 import uuid
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
+from interaction_fixture_http import browser_fixture_server
 from mcp.types import CallToolResult
 from test_interaction_native import Handler
 
@@ -42,7 +42,7 @@ def test_trusted_host_desktop_transport_cross_app_task(tmp_path: Path) -> None:
     seed = "Cross app fixture seed"
     store = WorkflowStore(tmp_path / "workflow.sqlite3")
     Handler.events.clear()
-    fixture = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    fixture = browser_fixture_server(Handler)
     thread = threading.Thread(target=fixture.serve_forever, daemon=True)
     thread.start()
     OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", uuid.uuid4().hex)

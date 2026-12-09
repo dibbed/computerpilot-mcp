@@ -9,12 +9,13 @@ import sys
 import threading
 import time
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
 import psutil
 import pytest
+from interaction_fixture_http import browser_fixture_server
 from test_interaction_desktop_patterns_native import run_crash_post
 
 from core.workflow_store import WorkflowStore
@@ -108,7 +109,7 @@ def _reconnect(root: Path) -> dict[str, Any]:
             self.wfile.write(data)
         def log_message(self,format: str,*args: object) -> None:
             pass
-    server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+    server=browser_fixture_server(Handler)
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
     task=uuid.uuid4().hex
