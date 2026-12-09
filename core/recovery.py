@@ -782,13 +782,21 @@ class OperationRecoveryJournal:
             self._lock.release()
 
     def ensure_workspace_edit_capacity(self) -> None:
-        if not self._enabled:
-            return
-        if not self.has_workspace_edit_capacity():
-            raise ToolError(
-                "workspace_edit_limit",
-                f"Unresolved workspace-edit limit ({self._max_unresolved_workspace}) reached; reconcile before retrying.",
-            )
+        # The nonblocking health probe is intentionally pessimistic during
+        # lock contention. Mutation admission must distinguish a busy journal
+        # from a genuinely full unresolved-operation ledger.
+        if not self._lock.acquire(timeout=_JOURNAL_LOCK_WAIT_SEC):
+            raise ToolError("operation_journal_unavailable", "Recovery journal is busy; no workspace edit was admitted.")
+        try:
+            if not self._enabled:
+                return
+            if self._path is None or self.unresolved_workspace_count() >= self._max_unresolved_workspace:
+                raise ToolError(
+                    "workspace_edit_limit",
+                    f"Unresolved workspace-edit limit ({self._max_unresolved_workspace}) reached; reconcile before retrying.",
+                )
+        finally:
+            self._lock.release()
 
     def _append_unlocked_file(self, record: dict[str, Any]) -> None:
         path = self._path

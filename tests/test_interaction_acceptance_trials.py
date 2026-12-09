@@ -18,9 +18,9 @@ from typing import Any
 
 import psutil
 import pytest
-from interaction_fixture_http import browser_fixture_server
 from interaction_advanced_trials import CASES as ADVANCED_CASES
 from interaction_advanced_trials import response, run_advanced
+from interaction_fixture_http import browser_fixture_server
 
 from core.errors import ToolError
 from core.interaction.actions import ActionReceipt, ActionRequest, Expectation, Verb
