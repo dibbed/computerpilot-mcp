@@ -11,7 +11,7 @@ from PIL import Image
 from core.errors import ToolError
 from core.interaction.models import DesktopAttach
 from core.interaction.vision import MAX_PIXELS, PixelBox, crop_redacted_png
-from tools.desktop.native import require_windows
+from tools.desktop.native import _windows_dll, require_windows
 from tools.desktop.uia import UIAutomationService
 
 
@@ -114,8 +114,8 @@ def capture_client(window: DesktopAttach, crop: PixelBox, service: UIAutomationS
     from tools.desktop.interaction_adapter import verify_window
 
     require_windows()
-    user = ctypes.WinDLL("user32", use_last_error=True)
-    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+    user = _windows_dll("user32")
+    gdi = _windows_dll("gdi32")
     dpi_context = _function(user, "SetThreadDpiAwarenessContext", [ctypes.c_void_p], ctypes.c_void_p)
     previous = dpi_context(ctypes.c_void_p(-4))
     if not previous:

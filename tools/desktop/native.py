@@ -17,6 +17,15 @@ def require_windows() -> None:
         raise ToolError("windows_only", "Desktop automation requires Windows.")
 
 
+def _windows_dll(name: str) -> Any:
+    """Load a Windows DLL only on Windows, without a platform-specific stub import."""
+    require_windows()
+    win_dll = getattr(ctypes, "WinDLL", None)
+    if win_dll is None:
+        raise OSError("ctypes.WinDLL is unavailable on this Windows runtime.")
+    return win_dll(name, use_last_error=True)
+
+
 ULONG_PTR = wintypes.WPARAM
 
 
@@ -52,10 +61,7 @@ class INPUT(ctypes.Structure):
 
 _USER32: Any = None
 if os.name == "nt":
-    win_dll = getattr(ctypes, "WinDLL", None)
-    if win_dll is None:
-        raise OSError("ctypes.WinDLL is unavailable on this Windows runtime.")
-    _USER32 = win_dll("user32", use_last_error=True)
+    _USER32 = _windows_dll("user32")
     _USER32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
     _USER32.SendInput.restype = wintypes.UINT
     _USER32.SetCursorPos.argtypes = (ctypes.c_int, ctypes.c_int)

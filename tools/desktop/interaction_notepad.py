@@ -19,6 +19,7 @@ import psutil
 from core.interaction.engine import NotDispatched
 from core.recovery_models import NativeUIATarget
 from core.state_paths import unlinked_directory_tree, unlinked_regular_file
+from tools.desktop.native import _windows_dll
 
 _MAX_BYTES = 1024 * 1024
 
@@ -42,7 +43,7 @@ def _bytes(path: Path) -> bytes:
 
 
 def _menu_label(menu: int, index: int) -> str:
-    user = ctypes.WinDLL("user32", use_last_error=True)
+    user = _windows_dll("user32")
     fn = user.GetMenuStringW
     fn.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
     fn.restype = ctypes.c_int

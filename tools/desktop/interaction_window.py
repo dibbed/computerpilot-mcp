@@ -12,6 +12,7 @@ import psutil
 from core.errors import ToolError
 from core.interaction.engine import NotDispatched
 from core.interaction.models import DesktopAttach
+from tools.desktop.native import _windows_dll
 
 OWNED_WINDOW_ID = "__cp_owned_window__"
 
@@ -47,7 +48,7 @@ def set_window_state(binding: DesktopAttach, desired: str) -> None:
     if desired not in {"normal", "minimized"}:
         raise ValueError("Unsupported window state")
     window_state(binding)
-    user = ctypes.WinDLL("user32", use_last_error=True)
+    user = _windows_dll("user32")
     fn = user.ShowWindowAsync
     fn.argtypes = [wintypes.HWND, ctypes.c_int]
     fn.restype = wintypes.BOOL

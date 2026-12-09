@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -146,23 +147,23 @@ def observation_profiles(
         locator = Locator(role="button")
         expected = tuple(node for node in target.nodes if locator.matches(node))
         page, query = measure_operation(
-            lambda target=target, locator=locator: page_observation(target, locator), repetitions,
+            partial(page_observation, target, locator), repetitions,
         )
         if (page.nodes != expected[:100] or page.total_matches != len(expected)
                 or page.next_offset != (100 if len(expected) > 100 else None)
                 or page.snapshot_id != target.snapshot_id or len(page.model_dump_json().encode("utf-8")) > 262144):
             raise AssertionError("Query differs from the reference projection")
-        delta, creation = measure_operation(lambda base=base, target=target: make_delta(base, target), repetitions)
+        delta, creation = measure_operation(partial(make_delta, base, target), repetitions)
         if delta is None:
             raise AssertionError("Expected a smaller lossless delta for ten percent changes")
         reconstructed, application = measure_operation(
-            lambda base=base, delta=delta: apply_delta(base, delta), repetitions,
+            partial(apply_delta, base, delta), repetitions,
         )
         if reconstructed != target:
             raise AssertionError("Snapshot delta did not reconstruct the exact target")
         encoded, serialization = measure_operation(target.model_dump_json, repetitions)
         parsed, validation = measure_operation(
-            lambda encoded=encoded: Observation.model_validate_json(encoded), repetitions,
+            partial(Observation.model_validate_json, encoded), repetitions,
         )
         if parsed != target:
             raise AssertionError("Serialized snapshot did not round-trip")

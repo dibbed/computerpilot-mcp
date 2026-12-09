@@ -123,7 +123,8 @@ jobs:
                    "tests/test_interaction_delta.py", "tests/test_interaction_query.py",
                    "tests/test_interaction_profile.py", "tests/test_interaction_engine.py",
                    "tests/test_interaction_fault_authority.py", "tests/test_interaction_goal.py",
-                   "tests/test_interaction_goal_program.py", "tests/test_interaction_model_provider.py"]
+                   "tests/test_interaction_goal_program.py", "tests/test_interaction_model_provider.py",
+                   "tests/test_interaction_windows_dll.py"]
           failed = []
           for mode in ("python", "rust"):
               env = dict(os.environ, CP_TEST_NATIVE_BACKEND=mode)
@@ -224,7 +225,8 @@ jobs:
                    "tests/test_interaction_delta.py", "tests/test_interaction_query.py",
                    "tests/test_interaction_profile.py", "tests/test_interaction_engine.py",
                    "tests/test_interaction_fault_authority.py", "tests/test_interaction_goal.py",
-                   "tests/test_interaction_goal_program.py", "tests/test_interaction_model_provider.py"]
+                   "tests/test_interaction_goal_program.py", "tests/test_interaction_model_provider.py",
+                   "tests/test_interaction_windows_dll.py"]
           failed = []
           for mode in ("python", "rust"):
               env = dict(os.environ, CP_TEST_NATIVE_BACKEND=mode)

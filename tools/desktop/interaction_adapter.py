@@ -33,13 +33,13 @@ from tools.desktop import interaction_worker as worker
 from tools.desktop.admission import desktop_input_admission
 from tools.desktop.interaction_visual import DesktopVisualProof, root_hit_test
 from tools.desktop.interaction_window import OWNED_WINDOW_ID, set_window_state, window_state
-from tools.desktop.native import require_windows
+from tools.desktop.native import _windows_dll, require_windows
 from tools.desktop.uia import ElementLocator, UIAutomationService, WindowLocator
 
 
 def windows_session_id(pid: int) -> int:
     require_windows()
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = _windows_dll("kernel32")
     fn = kernel.ProcessIdToSessionId
     fn.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
     fn.restype = wintypes.BOOL

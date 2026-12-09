@@ -19,6 +19,7 @@ from core.recovery_models import NativeUIATarget
 from tools.desktop.admission import desktop_input_admission
 from tools.desktop.interaction_capture import _function, _geometry, capture_client
 from tools.desktop.interaction_window import window_state
+from tools.desktop.native import _windows_dll
 from tools.desktop.uia import UIAutomationService
 
 
@@ -38,7 +39,7 @@ def root_hit_test(window: DesktopAttach, crop: PixelBox, candidate: GroundCandid
 
     if window_state(window) != "normal":
         raise NotDispatched("interaction_visual_hit_test", "Pilot requires a normal owned root window.")
-    user = ctypes.WinDLL("user32", use_last_error=True)
+    user = _windows_dll("user32")
     awareness = _function(user, "SetThreadDpiAwarenessContext", [ctypes.c_void_p], ctypes.c_void_p)
     previous = awareness(ctypes.c_void_p(-4))
     if not previous:

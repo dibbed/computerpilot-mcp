@@ -18,7 +18,16 @@ import psutil
 from core.errors import ToolError
 from core.interaction.engine import NotDispatched
 from core.recovery_models import NativeUIATarget
-from tools.desktop.native import INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, _user32, foreground_identity
+from tools.desktop.native import (
+    INPUT,
+    INPUT_KEYBOARD,
+    KEYBDINPUT,
+    KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE,
+    _user32,
+    _windows_dll,
+    foreground_identity,
+)
 
 
 class _GUIThreadInfo(ctypes.Structure):
@@ -45,7 +54,7 @@ def _desktop_name(user: Any, handle: int) -> str:
 
 def require_default_desktop() -> None:
     user = _user32()
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = _windows_dll("kernel32")
     user.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     user.OpenInputDesktop.restype = wintypes.HANDLE
     user.GetThreadDesktop.argtypes = [wintypes.DWORD]
