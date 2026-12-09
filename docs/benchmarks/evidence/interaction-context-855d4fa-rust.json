@@ -1,0 +1,362 @@
+{
+  "source_commit": "855d4fa468e856fcce03a4eb669756d1c502b2e0",
+  "backend_requested": "rust",
+  "job_id": "4878bf61dfec482fb92525e7c17c0476",
+  "scope": "development_workload_only",
+  "scenario": "one live Chromium fixture, 120 stable controls, 30 verified counter changes",
+  "initial_bytes": 31111,
+  "full_bytes": 964505,
+  "delta_bytes": 120326,
+  "byte_reduction": 0.8752458514989554,
+  "samples": [
+    {
+      "index": 1,
+      "full_bytes": 31111,
+      "delta_bytes": 2971,
+      "observe_delta_ns": 24032200,
+      "apply_delta_ns": 654800
+    },
+    {
+      "index": 2,
+      "full_bytes": 31111,
+      "delta_bytes": 2971,
+      "observe_delta_ns": 20533700,
+      "apply_delta_ns": 431400
+    },
+    {
+      "index": 3,
+      "full_bytes": 31111,
+      "delta_bytes": 2971,
+      "observe_delta_ns": 20251100,
+      "apply_delta_ns": 528400
+    },
+    {
+      "index": 4,
+      "full_bytes": 31111,
+      "delta_bytes": 2971,
+      "observe_delta_ns": 52144000,
+      "apply_delta_ns": 479700
+    },
+    {
+      "index": 5,
+      "full_bytes": 31111,
+      "delta_bytes": 2971,
+      "observe_delta_ns": 19870200,
+      "apply_delta_ns": 418200
+    },
+    {
+      "index": 6,
+      "full_bytes": 31111,
+      "delta_bytes": 2971,
+      "observe_delta_ns": 19314500,
+      "apply_delta_ns": 422200
+    },
+    {
+      "index": 7,
+      "full_bytes": 31111,
+      "delta_bytes": 2971,
+      "observe_delta_ns": 18408400,
+      "apply_delta_ns": 442700
+    },
+    {
+      "index": 8,
+      "full_bytes": 31111,
+      "delta_bytes": 2971,
+      "observe_delta_ns": 19313200,
+      "apply_delta_ns": 426200
+    },
+    {
+      "index": 9,
+      "full_bytes": 31112,
+      "delta_bytes": 2972,
+      "observe_delta_ns": 22846900,
+      "apply_delta_ns": 419000
+    },
+    {
+      "index": 10,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 22593900,
+      "apply_delta_ns": 446000
+    },
+    {
+      "index": 11,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 19181000,
+      "apply_delta_ns": 452100
+    },
+    {
+      "index": 12,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 21200200,
+      "apply_delta_ns": 614800
+    },
+    {
+      "index": 13,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 18868500,
+      "apply_delta_ns": 463200
+    },
+    {
+      "index": 14,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 19259300,
+      "apply_delta_ns": 426700
+    },
+    {
+      "index": 15,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 53894000,
+      "apply_delta_ns": 470800
+    },
+    {
+      "index": 16,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 20017000,
+      "apply_delta_ns": 433500
+    },
+    {
+      "index": 17,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 19842400,
+      "apply_delta_ns": 435100
+    },
+    {
+      "index": 18,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 20802000,
+      "apply_delta_ns": 423300
+    },
+    {
+      "index": 19,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 19335100,
+      "apply_delta_ns": 414900
+    },
+    {
+      "index": 20,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 20479800,
+      "apply_delta_ns": 418700
+    },
+    {
+      "index": 21,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 18789500,
+      "apply_delta_ns": 412700
+    },
+    {
+      "index": 22,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 18576500,
+      "apply_delta_ns": 425300
+    },
+    {
+      "index": 23,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 18849700,
+      "apply_delta_ns": 428800
+    },
+    {
+      "index": 24,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 18786100,
+      "apply_delta_ns": 438800
+    },
+    {
+      "index": 25,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 18723500,
+      "apply_delta_ns": 448800
+    },
+    {
+      "index": 26,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 18302000,
+      "apply_delta_ns": 473000
+    },
+    {
+      "index": 27,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 19210400,
+      "apply_delta_ns": 435100
+    },
+    {
+      "index": 28,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 18597900,
+      "apply_delta_ns": 468900
+    },
+    {
+      "index": 29,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 23224200,
+      "apply_delta_ns": 454900
+    },
+    {
+      "index": 30,
+      "full_bytes": 31114,
+      "delta_bytes": 2975,
+      "observe_delta_ns": 19175800,
+      "apply_delta_ns": 414600
+    }
+  ],
+  "limitations": "Actual pinned Qwen tokenizer on serialized synthetic observations; no chat template/model context overhead.",
+  "tokenizer": {
+    "model": "Qwen2.5-0.5B-Instruct-Q4_K_M",
+    "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+    "model_revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+    "server_revision": "llama.cpp-b6500-a7a98e0f",
+    "server_sha256": "62e6a5fec588ff3ea6d26a507db4373e56c850db19b39239bd30f5e7d87751cd",
+    "startup_seconds": 0.4370000000053551,
+    "cleanup": true
+  },
+  "full_tokens": 265638,
+  "delta_tokens": 64496,
+  "token_reduction": 0.7572034121624165,
+  "token_samples": [
+    [
+      8564,
+      8564
+    ],
+    [
+      8566,
+      1856
+    ],
+    [
+      8566,
+      1856
+    ],
+    [
+      8568,
+      1861
+    ],
+    [
+      8569,
+      1868
+    ],
+    [
+      8567,
+      1864
+    ],
+    [
+      8566,
+      1862
+    ],
+    [
+      8562,
+      1856
+    ],
+    [
+      8568,
+      1855
+    ],
+    [
+      8569,
+      1865
+    ],
+    [
+      8570,
+      1867
+    ],
+    [
+      8568,
+      1869
+    ],
+    [
+      8570,
+      1864
+    ],
+    [
+      8570,
+      1856
+    ],
+    [
+      8568,
+      1858
+    ],
+    [
+      8568,
+      1862
+    ],
+    [
+      8570,
+      1872
+    ],
+    [
+      8573,
+      1878
+    ],
+    [
+      8571,
+      1873
+    ],
+    [
+      8570,
+      1870
+    ],
+    [
+      8571,
+      1867
+    ],
+    [
+      8571,
+      1865
+    ],
+    [
+      8569,
+      1864
+    ],
+    [
+      8570,
+      1867
+    ],
+    [
+      8570,
+      1870
+    ],
+    [
+      8568,
+      1862
+    ],
+    [
+      8571,
+      1854
+    ],
+    [
+      8572,
+      1862
+    ],
+    [
+      8572,
+      1872
+    ],
+    [
+      8572,
+      1870
+    ],
+    [
+      8569,
+      1867
+    ]
+  ]
+}
