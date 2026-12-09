@@ -61,4 +61,3 @@ def test_uncertain_requires_active_generation_and_clean_storage(tmp_path: Path) 
     assert replay is not None and replay["state"] == "uncertain"
     with pytest.raises(ToolError):
         journal.finish(handle, known_result="verified", interaction_elapsed_ms=1)
-

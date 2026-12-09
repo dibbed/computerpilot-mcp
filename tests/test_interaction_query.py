@@ -59,4 +59,3 @@ def test_query_snapshot_pages_are_bounded_and_owner_scoped() -> None:
             await engine.shutdown()
 
     asyncio.run(run())
-
