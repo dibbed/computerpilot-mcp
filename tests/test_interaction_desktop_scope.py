@@ -62,7 +62,7 @@ def test_desktop_requires_host_review_and_exact_transport_surface(tmp_path: Path
         token = CURRENT_CLIENT.set(ClientIdentity("alice", None))
         try:
             tools = {tool.name: tool for tool in await server.list_tools()}
-            schema = tools["interaction_desktop_open"].inputSchema
+            schema = tools["interaction_desktop_open"].model_dump(by_alias=True)["inputSchema"]
             assert set(schema["properties"]) == {"profile"}
             assert not (await call("interaction_desktop_open", {"profile": "unknown"}))["ok"]
             assert not driver.opened
