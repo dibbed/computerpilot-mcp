@@ -14,6 +14,10 @@ on:
       - 'tests/test_native_wheel*.py'
       - 'tests/test_managed_native_loading.py'
       - 'core/native_acceleration.py'
+      - 'core/interaction/**'
+      - 'tools/interaction/**'
+      - 'tests/test_interaction*.py'
+      - 'scripts/interaction_profile.py'
       - 'core/extensions/transport.py'
       - 'core/extensions/manager.py'
       - 'tests/test_native_acceleration.py'
@@ -102,6 +106,36 @@ jobs:
           assert len(wheels) == 1
           subprocess.run([sys.executable, "-m", "pip", "--isolated", "install", "--no-index", "--no-deps",
                           "--disable-pip-version-check", str(wheels[0])], check=True)
+      - name: Retain built wheel before downstream tests
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-wheel-${{ matrix.target }}-attempt-${{ github.run_attempt }}
+          path: native/dist/first/*.whl
+          if-no-files-found: error
+      - name: Explicit Python and Rust interaction contract tests (3.12)
+        shell: python
+        run: |
+          import os
+          import subprocess
+          import sys
+
+          tests = ["tests/test_interaction_backend_selection.py", "tests/test_interaction_matching.py",
+                   "tests/test_interaction_delta.py", "tests/test_interaction_query.py",
+                   "tests/test_interaction_profile.py", "tests/test_interaction_engine.py",
+                   "tests/test_interaction_fault_authority.py", "tests/test_interaction_goal.py",
+                   "tests/test_interaction_goal_program.py", "tests/test_interaction_model_provider.py"]
+          failed = []
+          for mode in ("python", "rust"):
+              env = dict(os.environ, CP_TEST_NATIVE_BACKEND=mode)
+              result = subprocess.run([sys.executable, "-m", "pytest", "-o", "addopts=", "-q",
+                                       "--basetemp=.pytest-interaction-312-" + mode,
+                                       "--junitxml=interaction-312-" + mode + ".xml", *tests,
+                                       "-k", "not real"], env=env)
+              if result.returncode:
+                  failed.append(mode)
+          assert not failed, failed
+      - name: Profile observation and installed native wheel
+        run: python -m scripts.interaction_profile --output interaction-profile-ci.json --repetitions 30
       - name: Validate real wheel redistribution and managed staging
         shell: python
         run: |
@@ -118,7 +152,9 @@ jobs:
           python -m native.verify --output native-parity-312.json
       - name: Compare production paths with isolated Python baseline
         run: python -m native.acceptance --output native-acceptance.json --runs 30
-      - name: Full Python 3.12 suite with default Rust-preferred backend
+      - name: Full Python 3.12 suite with explicit Rust backend
+        env:
+          CP_TEST_NATIVE_BACKEND: rust
         run: python -m pytest -o addopts= -q --basetemp=.pytest-native --junitxml=native-pytest.xml
       - name: Independently rebuild and compare wheel bytes
         shell: python
@@ -177,6 +213,28 @@ jobs:
         run: |
           python -m native.verify --output native-parity-311.json
           python -m pytest -o addopts= -q --basetemp=.pytest-native-311 tests/test_native_acceleration.py tests/test_extension_transport.py tests/test_filesystem_registry.py tests/test_mcp_integration.py
+      - name: Explicit Python and Rust interaction contract tests (3.11)
+        shell: python
+        run: |
+          import os
+          import subprocess
+          import sys
+
+          tests = ["tests/test_interaction_backend_selection.py", "tests/test_interaction_matching.py",
+                   "tests/test_interaction_delta.py", "tests/test_interaction_query.py",
+                   "tests/test_interaction_profile.py", "tests/test_interaction_engine.py",
+                   "tests/test_interaction_fault_authority.py", "tests/test_interaction_goal.py",
+                   "tests/test_interaction_goal_program.py", "tests/test_interaction_model_provider.py"]
+          failed = []
+          for mode in ("python", "rust"):
+              env = dict(os.environ, CP_TEST_NATIVE_BACKEND=mode)
+              result = subprocess.run([sys.executable, "-m", "pytest", "-o", "addopts=", "-q",
+                                       "--basetemp=.pytest-interaction-311-" + mode,
+                                       "--junitxml=interaction-311-" + mode + ".xml", *tests,
+                                       "-k", "not real"], env=env)
+              if result.returncode:
+                  failed.append(mode)
+          assert not failed, failed
       - name: Retain actual acceptance evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -189,5 +247,7 @@ jobs:
             native-parity-*.json
             native-acceptance.json
             native-pytest.xml
+            interaction-*.xml
+            interaction-profile-ci.json
             native-wheel-reproducibility.json
             native/Cargo.lock
