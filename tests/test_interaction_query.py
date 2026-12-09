@@ -6,7 +6,8 @@ import pytest
 
 from core.errors import ToolError
 from core.interaction.engine import InteractionEngine
-from core.interaction.models import BrowserOpen, DriverObservation, Locator, UINode
+from core.interaction.models import BrowserOpen, DriverObservation, Locator, Observation, SurfaceRef, UINode
+from core.interaction.query import page_observation
 
 
 class Driver:
@@ -59,3 +60,43 @@ def test_query_snapshot_pages_are_bounded_and_owner_scoped() -> None:
             await engine.shutdown()
 
     asyncio.run(run())
+
+@pytest.mark.parametrize("locator", [
+    None,
+    Locator(role="button"),
+    Locator(name="Straße"),
+    Locator(text="می‌روم"),
+    Locator(identifier="dup", ancestors=("parent",), frame="nested/frame"),
+    Locator(label="Field", enabled=False, visible=False),
+    Locator(name="missing"),
+])
+@pytest.mark.parametrize("truncated", [False, True])
+def test_query_projection_preserves_exact_order_and_state(locator: Locator | None, truncated: bool) -> None:
+    nodes = tuple(
+        UINode(
+            ref=f"n{i}", role="button" if i % 2 else "text", name="Straße" if i % 3 else "STRASSE",
+            text="می‌روم" if i % 2 else "ميروم", identifier="dup", label="Field",
+            enabled=i % 2 == 0, visible=i % 2 == 0, provenance="dom",
+            ancestors=("parent",) if i % 3 else ("other",), frame="nested/frame" if i % 2 else "",
+        )
+        for i in range(120)
+    )
+    obs = Observation(
+        surface=SurfaceRef(surface_id="1" * 32, owner="fixture", epoch="2" * 32, kind="browser"),
+        snapshot_id="3" * 32, revision=1, nodes=nodes, truncated=truncated,
+    )
+    expected = tuple(n for n in nodes if locator is None or locator.matches(n))
+    actual: list[UINode] = []
+    offset = 0
+    while True:
+        page = page_observation(obs, locator, offset=offset, limit=7, max_bytes=2048)
+        assert page.total_matches == len(expected)
+        assert page.truncated is truncated
+        assert page.snapshot_id == obs.snapshot_id and page.revision == obs.revision
+        assert len(page.model_dump_json().encode("utf-8")) <= 2048
+        actual.extend(page.nodes)
+        if page.next_offset is None:
+            break
+        assert page.next_offset > offset
+        offset = page.next_offset
+    assert tuple(actual) == expected

@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from core.errors import ToolError
+from core.interaction.matching import exact_matches
 from core.interaction.models import Contract, Locator, Observation, OpaqueId, SurfaceRef, UINode
 
 
@@ -32,7 +33,7 @@ def page_observation(
         or type(max_bytes) is not int or not 1024 <= max_bytes <= 4194304
     ):
         raise ToolError("interaction_invalid_budget", "Query budget is outside supported bounds.")
-    matches = tuple(n for n in observation.nodes if locator is None or locator.matches(n))
+    matches = observation.nodes if locator is None else exact_matches(observation.nodes, locator)
     if offset > len(matches):
         raise ToolError("interaction_query_offset", "Offset is beyond the captured matches.")
     page = ObservationPage(
