@@ -19,6 +19,7 @@ from core.errors import ToolError
 from core.interaction.actions import (
     BOOLEAN_PROPERTIES,
     CONFIRM_VERBS,
+    PHYSICAL_VERBS,
     PRESS_KEYS,
     VALUE_VERBS,
     ActionReceipt,
@@ -77,7 +78,7 @@ class ActionStep(Contract):
 
     @model_validator(mode="after")
     def check_value(self) -> ActionStep:
-        if self.verb in {"visual_click", "physical_type", "physical_paste"}:
+        if self.verb == "visual_click" or self.verb in PHYSICAL_VERBS:
             raise ValueError("Input pilot requires trusted local staging, not a replayable plan")
         if (self.verb in VALUE_VERBS) != (self.value is not None):
             raise ValueError("Value-bearing verbs require values; other verbs take none")

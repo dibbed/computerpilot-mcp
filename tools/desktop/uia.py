@@ -556,7 +556,9 @@ class UIAutomationService:
     ) -> None:
         from contextlib import nullcontext
 
+        from core.interaction.actions import PHYSICAL_KEY_VERBS, PHYSICAL_VERBS
         from tools.desktop.interaction_physical import (
+            key_guarded,
             last_input_tick,
             paste_guarded,
             require_edit_scope,
@@ -564,6 +566,8 @@ class UIAutomationService:
             type_guarded,
         )
 
+        if verb not in PHYSICAL_VERBS:
+            raise NotDispatched("interaction_unsupported", "Unsupported physical edit verb.")
         deadline = time.monotonic() + timeout_sec
         with desktop_input_admission(timeout_sec=timeout_sec):
             element, current = self._interaction_target(window, locator)
@@ -587,6 +591,8 @@ class UIAutomationService:
                 with lease as verify:
                     if verb == "physical_type":
                         type_guarded(current, value, deadline)
+                    elif verb in PHYSICAL_KEY_VERBS:
+                        key_guarded(current, verb, value, deadline)
                     consecutive = 0
                     while time.monotonic() < deadline:
                         require_focus(current)

@@ -429,7 +429,7 @@ class DesktopInteractionDriver:
     ) -> None:
         roles = {
             "click": {"button"}, "fill": {"textbox"}, "clear": {"textbox"}, "save": {"textbox"},
-            "physical_type": {"textbox"}, "physical_paste": {"textbox"},
+            **{verb: {"textbox"} for verb in PHYSICAL_VERBS},
             "select": {"listitem", "radio", "tabitem", "treeitem"}, "toggle": {"checkbox"},
             "expand": {"treeitem", "combobox"}, "collapse": {"treeitem", "combobox"},
             "scroll": {"listitem", "treeitem"}, "focus": {"button", "textbox", "checkbox", "listitem", "treeitem", "tabitem", "combobox"},

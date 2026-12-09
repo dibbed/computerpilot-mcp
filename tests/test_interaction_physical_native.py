@@ -22,8 +22,13 @@ from tools.desktop.interaction_physical import require_edit_scope
     os.name != "nt" or os.getenv("CP_RUN_PHYSICAL_INTERACTION") != "1",
     reason="Requires separately opted-in foreground owned fixture and empty clipboard for paste",
 )
-@pytest.mark.parametrize("verb", ["physical_type","physical_paste"])
-def test_real_owned_physical_edit(tmp_path: Path, verb: Verb) -> None:
+@pytest.mark.parametrize(("verb", "value", "expected"), [
+    ("physical_type", "fixture text فارسی‌", "fixture text فارسی‌"),
+    ("physical_paste", "fixture text فارسی‌", "fixture text فارسی‌"),
+    ("physical_press", "Backspace", ""),
+    ("physical_hotkey", "Ctrl+Z", ""),
+])
+def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expected: str) -> None:
     import win32clipboard
 
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -57,9 +62,18 @@ def test_real_owned_physical_edit(tmp_path: Path, verb: Verb) -> None:
                         pytest.skip("Existing clipboard content is not touched")
                 finally:
                     win32clipboard.CloseClipboard()
+            if verb in {"physical_press", "physical_hotkey"}:
+                seed = ActionRequest(
+                    request_id=uuid.uuid4().hex, target=target, verb="physical_type", value="X",
+                    expected=Expectation(locator=loc, property="value", equals="X"), timeout_sec=15,
+                )
+                await engine.approve("fixture", seed)
+                assert (await engine.act("fixture", seed)).outcome == "verified"
+                snap = await engine.observe("fixture", ref)
+                target = await engine.find("fixture", ref, snap.snapshot_id, loc)
             request=ActionRequest(
-                request_id=uuid.uuid4().hex,target=target,verb=verb,value="fixture text",
-                expected=Expectation(locator=loc,property="value",equals="fixture text"),timeout_sec=15,
+                request_id=uuid.uuid4().hex,target=target,verb=verb,value=value,
+                expected=Expectation(locator=loc,property="value",equals=expected),timeout_sec=15,
             )
             await engine.approve("fixture",request)
             result=await engine.act("fixture",request)
@@ -69,12 +83,12 @@ def test_real_owned_physical_edit(tmp_path: Path, verb: Verb) -> None:
             target=await engine.find("fixture",ref,snap.snapshot_id,Locator(name="Apply fixture",role="button"))
             request=ActionRequest(
                 request_id=uuid.uuid4().hex,target=target,verb="click",
-                expected=Expectation(locator=Locator(name="Applied: fixture text"),property="name",equals="Applied: fixture text"),
+                expected=Expectation(locator=Locator(name="Applied: fixture text"),property="name",equals="Applied: "+expected),
                 timeout_sec=10,
             )
             await engine.approve("fixture",request)
             assert (await engine.act("fixture",request)).outcome=="verified"
-            assert effect.read_text(encoding="utf-8-sig")=="fixture text"
+            assert effect.read_text(encoding="utf-8-sig")==expected
 
     try:
         asyncio.run(run())

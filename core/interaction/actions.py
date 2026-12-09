@@ -21,13 +21,17 @@ from core.interaction.models import Contract, Locator, OpaqueId, SurfaceRef, Tar
 Verb = Literal[
     "click", "fill", "select", "clear", "toggle", "double_click", "right_click", "focus", "hover",
     "expand", "collapse", "type", "press", "scroll", "confirm_accept", "confirm_dismiss", "drag", "upload", "download", "save",
-    "minimize", "restore", "visual_click", "physical_type", "physical_paste",
+    "minimize", "restore", "visual_click", "physical_type", "physical_paste", "physical_press", "physical_hotkey",
 ]
 ExpectationProperty = Literal[
     "text", "value", "name", "checked", "focused", "selected", "expanded", "url", "in_viewport", "file_sha256", "window_state",
 ]
 CONFIRM_VERBS = frozenset({"confirm_accept", "confirm_dismiss"})
-PHYSICAL_VERBS = frozenset({"physical_type", "physical_paste"})
+PHYSICAL_TEXT_VERBS = frozenset({"physical_type", "physical_paste"})
+PHYSICAL_KEY_VERBS = frozenset({"physical_press", "physical_hotkey"})
+PHYSICAL_VERBS = PHYSICAL_TEXT_VERBS | PHYSICAL_KEY_VERBS
+PHYSICAL_PRESS_KEYS = frozenset({"Backspace", "Delete"})
+PHYSICAL_HOTKEYS = frozenset({"Ctrl+Z"})
 VALUE_VERBS = frozenset({
     "fill", "select", "toggle", "type", "press", "drag", "upload", "download", "save", "visual_click",
 }) | CONFIRM_VERBS | PHYSICAL_VERBS
@@ -62,11 +66,18 @@ class ActionRequest(Contract):
         if self.verb == "toggle" and self.value not in {"true", "false"}:
             raise ValueError("Toggle requires an explicit desired boolean state")
         if self.verb in PHYSICAL_VERBS and (
-            self.target.surface.kind != "desktop" or not self.value or len(self.value) > 128
-            or any(not ch.isprintable() and ch not in "\u200c\u200d" for ch in self.value)
-            or self.expected.property != "value"
+            self.target.surface.kind != "desktop" or self.expected.property != "value"
         ):
-            raise ValueError("Physical pilot requires bounded printable text and an exact desktop value predicate")
+            raise ValueError("Physical edit pilot requires an exact desktop value predicate")
+        if self.verb in PHYSICAL_TEXT_VERBS and (
+            not self.value or len(self.value) > 128
+            or any(not ch.isprintable() and ch not in "\u200c\u200d" for ch in self.value)
+        ):
+            raise ValueError("Physical text requires bounded printable text")
+        if self.verb == "physical_press" and self.value not in PHYSICAL_PRESS_KEYS:
+            raise ValueError("Physical press requires an allowlisted edit key")
+        if self.verb == "physical_hotkey" and self.value not in PHYSICAL_HOTKEYS:
+            raise ValueError("Physical hotkey requires an allowlisted edit command")
         if self.verb == "visual_click" and (
             not self.value or not re.fullmatch(r"[a-f0-9]{64}", self.value)
             or self.expected.property != "text"

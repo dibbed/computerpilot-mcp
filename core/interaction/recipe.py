@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field, ValidationError, model_validator
 
 from core.errors import ToolError
-from core.interaction.actions import BOOLEAN_PROPERTIES, PRESS_KEYS, VALUE_VERBS, ExpectationProperty, Verb
+from core.interaction.actions import BOOLEAN_PROPERTIES, PHYSICAL_VERBS, PRESS_KEYS, VALUE_VERBS, ExpectationProperty, Verb
 from core.interaction.models import Contract, Locator
 from core.interaction.plan import (
     ActionStep,
@@ -76,7 +76,7 @@ class Recipe(Contract):
                     raise ValueError("Duplicate read output")
                 outputs.add(step.output)
                 continue
-            if step.verb in {"visual_click", "physical_type", "physical_paste"}:
+            if step.verb == "visual_click" or step.verb in PHYSICAL_VERBS:
                 raise ValueError("Input pilot cannot be persisted or replayed as a recipe")
             if not _structural(step.expected.locator) or ((step.verb in VALUE_VERBS) != (step.value is not None)):
                 raise ValueError("Invalid recipe action shape")

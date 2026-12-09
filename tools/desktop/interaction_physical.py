@@ -1,4 +1,4 @@
-"""Explicit owned focused edit pilot. No cursor movement or arbitrary hotkey.
+"""Explicit owned focused edit pilot. Only bounded edit keys; no arbitrary hotkey or cursor movement.
 
 This pilot requires a real default input desktop, equal medium integrity,
 and the exact focused native edit HWND. It is not a tenant sandbox.
@@ -162,6 +162,25 @@ def _send_batch(entries: list[INPUT], releases: list[INPUT]) -> None:
 
 def _key(vk: int, flags: int = 0, unit: int = 0) -> INPUT:
     return INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, unit, flags, 0, 0))
+
+
+def key_guarded(target: NativeUIATarget, verb: str, value: str, deadline: float) -> None:
+    """One bounded keyboard batch. The caller owns the durable dispatch barrier."""
+    if verb == "physical_press" and value in {"Backspace", "Delete"}:
+        vk = 0x08 if value == "Backspace" else 0x2E
+        flags = 0 if value == "Backspace" else 0x0001  # KEYEVENTF_EXTENDEDKEY
+        up = _key(vk, flags | KEYEVENTF_KEYUP)
+        entries, releases = [_key(vk, flags), up], [up]
+    elif verb == "physical_hotkey" and value == "Ctrl+Z":
+        ctrl_up, z_up = _key(0x11, KEYEVENTF_KEYUP), _key(0x5A, KEYEVENTF_KEYUP)
+        entries, releases = [_key(0x11), _key(0x5A), z_up, ctrl_up], [z_up, ctrl_up]
+    else:
+        raise ValueError("Unsupported physical edit key")
+    require_focus(target)
+    require_idle_keys()
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Physical edit deadline expired.")
+    _send_batch(entries, releases)
 
 
 def type_guarded(target: NativeUIATarget, text: str, deadline: float) -> None:
