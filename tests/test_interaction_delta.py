@@ -6,6 +6,7 @@ import uuid
 import pytest
 
 from core.errors import ToolError
+from core.interaction import delta as delta_module
 from core.interaction.delta import apply_delta, make_delta
 from core.interaction.models import Observation, SurfaceRef, UINode
 
@@ -59,3 +60,26 @@ def test_repeated_control_ids_in_distinct_ancestors_reuse_exact_data() -> None:
     assert len(delta.reuse) == 100
     assert not delta.upserts
     assert apply_delta(base, delta) == fresh
+
+
+def test_delta_serializes_each_snapshot_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    surface = SurfaceRef(surface_id=uuid.uuid4().hex, owner="alice", epoch=uuid.uuid4().hex, kind="browser")
+    base = _snap(surface, 1, tuple(_node(f"n{i}", i) for i in range(100)))
+    fresh = _snap(surface, 2, tuple(
+        node.model_copy(update={"text": "changed"}) if i % 10 == 0 else node
+        for i, node in enumerate(base.nodes)
+    ))
+    serialize = delta_module._bytes
+    calls: list[str] = []
+
+    def counted(observation: Observation) -> bytes:
+        calls.append(observation.snapshot_id)
+        return serialize(observation)
+
+    monkeypatch.setattr(delta_module, "_bytes", counted)
+    delta = make_delta(base, fresh)
+    assert delta is not None
+    assert calls == [base.snapshot_id, fresh.snapshot_id]
+    calls.clear()
+    assert apply_delta(base, delta) == fresh
+    assert calls == [base.snapshot_id, fresh.snapshot_id]

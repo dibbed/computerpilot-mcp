@@ -34,8 +34,12 @@ def _bytes(observation: Observation) -> bytes:
     return observation.model_dump_json().encode("utf-8")
 
 
-def _digest(observation: Observation) -> str:
-    return hashlib.sha256(_bytes(observation)).hexdigest()
+def _bounded_digest(observation: Observation) -> tuple[int, str] | None:
+    """Calculate the size and integrity digest from the same serialization."""
+    payload = _bytes(observation)
+    if len(payload) > _MAX_BYTES:
+        return None
+    return len(payload), hashlib.sha256(payload).hexdigest()
 
 
 def _identity(node: UINode) -> tuple[str, str, str, tuple[str, ...], str, str, str]:
@@ -61,9 +65,11 @@ def _compatible(base: Observation, current: Observation) -> bool:
 def make_delta(base: Observation, current: Observation) -> SnapshotDelta | None:
     if not _compatible(base, current):
         return None
-    base_size, current_size = len(_bytes(base)), len(_bytes(current))
-    if max(base_size, current_size) > _MAX_BYTES:
+    base_digest, current_digest = _bounded_digest(base), _bounded_digest(current)
+    if base_digest is None or current_digest is None:
         return None
+    _, base_sha256 = base_digest
+    current_size, target_sha256 = current_digest
     old_by_ref = {node.ref: node for node in base.nodes}
     old_counts = Counter(_identity(node) for node in base.nodes)
     new_counts = Counter(_identity(node) for node in current.nodes)
@@ -82,8 +88,8 @@ def make_delta(base: Observation, current: Observation) -> SnapshotDelta | None:
         else:
             upserts.append(node)
     delta = SnapshotDelta(
-        surface=current.surface, base_snapshot_id=base.snapshot_id, base_revision=base.revision, base_sha256=_digest(base),
-        snapshot_id=current.snapshot_id, revision=current.revision, target_sha256=_digest(current),
+        surface=current.surface, base_snapshot_id=base.snapshot_id, base_revision=base.revision, base_sha256=base_sha256,
+        snapshot_id=current.snapshot_id, revision=current.revision, target_sha256=target_sha256,
         order=tuple(node.ref for node in current.nodes), reuse=reuse, upserts=tuple(upserts),
     )
     return delta if len(delta.model_dump_json().encode("utf-8")) < current_size else None
@@ -94,8 +100,10 @@ def apply_delta(base: Observation, delta: SnapshotDelta) -> Observation:
         base.truncated or not _unique_refs(base) or base.surface != delta.surface
         or base.snapshot_id != delta.base_snapshot_id or base.revision != delta.base_revision
         or base.revision + 1 != delta.revision or base.snapshot_id == delta.snapshot_id
-        or len(_bytes(base)) > _MAX_BYTES or _digest(base) != delta.base_sha256
     ):
+        raise ToolError("interaction_delta_base", "Snapshot delta base is invalid or stale; request a full observation.")
+    base_digest = _bounded_digest(base)
+    if base_digest is None or base_digest[1] != delta.base_sha256:
         raise ToolError("interaction_delta_base", "Snapshot delta base is invalid or stale; request a full observation.")
     if len(delta.model_dump_json().encode("utf-8")) > _MAX_BYTES:
         raise ToolError("interaction_delta_budget", "Snapshot delta exceeds the byte limit.")
@@ -117,6 +125,7 @@ def apply_delta(base: Observation, delta: SnapshotDelta) -> Observation:
         surface=delta.surface, snapshot_id=delta.snapshot_id, revision=delta.revision,
         nodes=nodes, truncated=False,
     )
-    if len(_bytes(result)) > _MAX_BYTES or _digest(result) != delta.target_sha256:
+    result_digest = _bounded_digest(result)
+    if result_digest is None or result_digest[1] != delta.target_sha256:
         raise ToolError("interaction_delta_invalid", "Snapshot reconstruction digest does not match.")
     return result
