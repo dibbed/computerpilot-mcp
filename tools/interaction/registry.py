@@ -1,8 +1,9 @@
-"""Authenticated opt-in browser preview with no self-approval.
+"""Authenticated opt-in native interaction transport with no self-approval.
 
-Single actions require an exact trusted local grant already installed in the
-engine. Structured plans are read-only here until durable task admission is
-integrated; there is no remote approval, desktop attachment or external planner.
+Default preview remains browser-only. A separately trusted embedding host may
+resolve and approve desktop profile aliases, plus independently approve each
+effect through the existing durable task authority. No remote path or HWND
+is accepted as a desktop acquisition grant.
 """
 
 from __future__ import annotations
@@ -22,9 +23,11 @@ from core.interaction.models import BrowserOpen, Contract, Locator, OpaqueId, Su
 from core.interaction.plan import ActionStep, Alias, PlanSpec, PlanStep, run_plan
 from core.lifecycle import RUNTIME_LIFECYCLE
 from core.tooling import MUTATING, OPEN_WORLD_WRITE, READ_ONLY, compact_errors
+from tools.interaction.desktop_scope import DesktopScope
 
 if TYPE_CHECKING:
     from core.workflow_store import WorkflowStore
+    from tools.interaction.desktop_scope import HostDesktop
     from tools.interaction.task_registry import HostApproval
 
 T = TypeVar("T")
@@ -56,7 +59,12 @@ async def _safe(operation: Awaitable[T]) -> T:
 def register(
     server: ExtensionMCPServer, get_engine: Callable[[], InteractionEngine | None],
     *, task_store: WorkflowStore | None = None, host_approve: HostApproval | None = None,
+    host_desktop: HostDesktop | None = None,
 ) -> None:
+    if host_desktop is not None and (task_store is None or host_approve is None):
+        raise ValueError("Desktop transport requires independent host task admission and action approval.")
+    desktop = DesktopScope(host_desktop)
+
     def context() -> tuple[str, InteractionEngine]:
         identity = CURRENT_CLIENT.get()
         if not server.client_auth_required or identity is None or identity.tools is not None:
@@ -64,6 +72,7 @@ def register(
         engine = get_engine()
         if not server.runtime_started or engine is None:
             raise ToolError("interaction_unavailable", "The interaction preview runtime is not ready.")
+        desktop.bind_engine(engine)
         return identity.client_id, engine
 
     @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
@@ -75,6 +84,16 @@ def register(
             surface = await _safe(engine.open(owner, request))
         return {"ok": True, "surface": surface.model_dump(mode="json")}
 
+    if host_desktop is not None:
+        @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
+        @compact_errors("interaction_desktop_open")
+        async def interaction_desktop_open(profile: Alias) -> dict[str, Any]:
+            """Open only a desktop profile explicitly resolved and approved by the local embedding host."""
+            owner, engine = context()
+            with RUNTIME_LIFECYCLE.mutation("interaction_desktop_open"):
+                surface = await _safe(desktop.open(owner, engine, profile))
+            return {"ok": True, "surface": surface.model_dump(mode="json")}
+
     @server.tool(annotations=READ_ONLY, structured_output=True)
     @compact_errors("interaction_observe")
     async def interaction_observe(
@@ -85,6 +104,7 @@ def register(
     ) -> dict[str, Any]:
         """Observe a fresh owned snapshot; optional exact-base delta, otherwise full refresh."""
         owner, engine = context()
+        desktop.require(owner, surface)
         if base_snapshot_id is None:
             observation = await _safe(engine.observe(owner, surface, max_nodes=max_nodes, max_bytes=max_bytes))
         else:
@@ -106,6 +126,7 @@ def register(
     ) -> dict[str, Any]:
         """Page/filter the current snapshot; counts describe captured matches only, not a live action grant."""
         owner, engine = context()
+        desktop.require(owner, surface)
         page = await _safe(engine.query(owner, surface, snapshot_id, locator, offset=offset, limit=limit, max_bytes=max_bytes))
         return {"ok": True, "page": page.model_dump(mode="json")}
 
@@ -114,16 +135,16 @@ def register(
     async def interaction_find(surface: SurfaceRef, snapshot_id: OpaqueId, locator: Locator) -> dict[str, Any]:
         """Resolve a unique scoped target for observation; this does not authorize an action."""
         owner, engine = context()
+        desktop.require(owner, surface)
         target = await _safe(engine.find(owner, surface, snapshot_id, locator))
         return {"ok": True, "target": target.model_dump(mode="json")}
 
     @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
     @compact_errors("interaction_act")
     async def interaction_act(request: ActionRequest) -> dict[str, Any]:
-        """Attempt one exact browser action only after independent trusted local approval; never self-approve."""
+        """Attempt one exact admitted action only after independent trusted local approval; never self-approve."""
         owner, engine = context()
-        if request.target.surface.kind != "browser":
-            raise ToolError("interaction_surface_unsupported", "The MCP preview supports browser surfaces only.")
+        desktop.require(owner, request.target.surface)
         receipt = await _safe(engine.act(owner, request))
         return {"ok": receipt.outcome == "verified", "receipt": receipt.model_dump(mode="json")}
 
@@ -132,8 +153,7 @@ def register(
     async def interaction_verify(request: ActionRequest) -> dict[str, Any]:
         """Read an existing exact request receipt; no new native action or approval."""
         owner, engine = context()
-        if request.target.surface.kind != "browser":
-            raise ToolError("interaction_surface_unsupported", "The MCP preview supports browser surfaces only.")
+        desktop.require(owner, request.target.surface)
         receipt = await _safe(engine.verify(owner, request))
         return {"ok": receipt.outcome == "verified", "receipt": receipt.model_dump(mode="json")}
 
@@ -142,12 +162,12 @@ def register(
     async def interaction_run(
         plan: PlanInput, surfaces: Annotated[dict[Alias, SurfaceRef], Field(min_length=1, max_length=16)],
     ) -> dict[str, Any]:
-        """Run a bounded read-only plan on owned browser surfaces; mutation plans require local task admission."""
+        """Run a bounded read-only plan on admitted surfaces; mutation plans require local task admission."""
         owner, engine = context()
         if any(isinstance(step, ActionStep) for step in plan.steps):
             raise ToolError("interaction_approval_required", "This preview cannot admit mutation plans.")
-        if any(ref.kind != "browser" for ref in surfaces.values()):
-            raise ToolError("interaction_surface_unsupported", "The MCP preview supports browser surfaces only.")
+        for ref in surfaces.values():
+            desktop.require(owner, ref)
 
         async def deny(_: ActionRequest) -> bool:
             return False
@@ -158,14 +178,16 @@ def register(
     @server.tool(annotations=MUTATING, structured_output=True)
     @compact_errors("interaction_close")
     async def interaction_close(surface: SurfaceRef) -> dict[str, Any]:
-        """Release only the caller's owned browser surface."""
+        """Release only a caller-owned, transport-admitted surface."""
         owner, engine = context()
+        desktop.require(owner, surface)
         with RUNTIME_LIFECYCLE.mutation("interaction_close"):
             closed = await _safe(engine.close(owner, surface))
+        desktop.closed(surface)
         return {"ok": True, "closed": closed}
 
 
     if task_store is not None and host_approve is not None:
         from tools.interaction.task_registry import register_task_transport
 
-        register_task_transport(server, context, task_store, host_approve)
+        register_task_transport(server, context, task_store, host_approve, require_surface=desktop.require)

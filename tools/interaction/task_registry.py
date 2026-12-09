@@ -11,7 +11,6 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from core.errors import ToolError
 from core.extensions.bridge import ExtensionMCPServer
 from core.interaction.actions import ActionRequest
 from core.interaction.engine import InteractionEngine
@@ -29,6 +28,7 @@ HostApproval = Callable[[str, ActionRequest], Awaitable[bool]]
 def register_task_transport(
     server: ExtensionMCPServer, context: Callable[[], tuple[str, InteractionEngine]],
     store: WorkflowStore, approve: HostApproval,
+    *, require_surface: Callable[[str, SurfaceRef], None],
 ) -> None:
     @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
     @compact_errors("interaction_task_run")
@@ -37,10 +37,10 @@ def register_task_transport(
         surfaces: Annotated[dict[Alias, SurfaceRef], Field(min_length=1, max_length=16)],
         pause_after: Annotated[int | None, Field(ge=1, le=16)] = None,
     ) -> dict[str, Any]:
-        """Run an owner-bound browser task; local host approves each effect independently."""
+        """Run an owner-bound task; local host approves each effect independently."""
         owner, engine = context()
-        if any(ref.kind != "browser" or ref.owner != owner for ref in surfaces.values()):
-            raise ToolError("interaction_task_scope", "Only the caller's owned browser surfaces are admitted.")
+        for ref in surfaces.values():
+            require_surface(owner, ref)
         spec = plan.to_plan()
 
         async def local(request: ActionRequest) -> bool:
