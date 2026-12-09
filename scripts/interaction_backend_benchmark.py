@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import statistics
 import subprocess
 import sys
@@ -160,8 +161,9 @@ async def desktop(root: Path, seed: str, fixture: Path) -> list[dict[str, Any]]:
 
 
 def worker(args: argparse.Namespace) -> None:
-    with tempfile.TemporaryDirectory(prefix="cp-backend-pair-") as raw:
-        root = Path(raw)
+    root = Path(tempfile.mkdtemp(prefix="cp-backend-pair-")).resolve()
+    verified = False
+    try:
         for key in list(os.environ):
             if key.startswith(("MCP_", "COMPUTERPILOT_")):
                 del os.environ[key]
@@ -177,7 +179,15 @@ def worker(args: argparse.Namespace) -> None:
         rows = asyncio.run(browser(root, args.seed) if args.workload == "browser" else desktop(root, args.seed, args.fixture))
         result = {"backend": native_backend_status(), "seed": args.seed, "backend_first_use_ns": load_ns, "invocations": rows}
         validate_member(result, args.backend, args.seed)
+        verified = True
         print("CP_PAIR=" + json.dumps(result), flush=True)
+    finally:
+        if verified:
+            if root.parent != Path(tempfile.gettempdir()).resolve():
+                raise RuntimeError("Owned benchmark directory escaped temporary storage")
+            shutil.rmtree(root)
+        else:
+            print("Unverified fixture retained locally: " + str(root), file=sys.stderr, flush=True)
 
 
 def parent(args: argparse.Namespace) -> None:
@@ -209,7 +219,14 @@ def parent(args: argparse.Namespace) -> None:
                 start = time.perf_counter()
                 completed = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=180)
                 if completed.returncode:
-                    raise RuntimeError(f"Paired worker failed: {mode}, pair {index}; exit {completed.returncode}")
+                    # Keep diagnostics locally. These are development artifacts,
+                    # not a reason to retry an uncertain fixture effect.
+                    with (directory / "failure.json").open("x", encoding="utf-8") as failure:
+                        json.dump({"pair": index, "backend": mode, "workload": args.workload,
+                                   "exit_code": completed.returncode, "partial_pair": pair,
+                                   "stdout_tail": completed.stdout[-12000:], "stderr_tail": completed.stderr[-12000:]},
+                                  failure, indent=2)
+                    raise RuntimeError(f"Paired worker failed: {mode}, pair {index}; inspect local failure.json")
                 line = next(line for line in completed.stdout.splitlines() if line.startswith("CP_PAIR="))
                 row = json.loads(line.removeprefix("CP_PAIR="))
                 validate_member(row, mode, seed)
