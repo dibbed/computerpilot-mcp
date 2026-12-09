@@ -30,6 +30,7 @@ _EXTERNAL_VISIBLE: ContextVar[bool] = ContextVar("external_catalog_visible", def
 if TYPE_CHECKING:
     from core.interaction.engine import InteractionEngine
     from core.jobs import JobStore
+    from tools.interaction.task_transport_runtime import TaskTransportRuntime
 
 
 class ExtensionMCPServer(MCPServer):
@@ -44,7 +45,9 @@ class ExtensionMCPServer(MCPServer):
         self.job_store_getter: Callable[[], JobStore] | None = None
         self.runtime_started = False
         self.interaction_preview_enabled = False
+        self.interaction_desktop_enabled = False
         self.interaction_engine: InteractionEngine | None = None
+        self.interaction_task_runtime: TaskTransportRuntime | None = None
         self.extension_manager: ExtensionLifecycleManager | None = None
         subscriptions = kwargs.pop("subscriptions", None)
         self.catalog_subscriptions = subscriptions if subscriptions is not None else InMemorySubscriptionBus()
@@ -55,16 +58,18 @@ class ExtensionMCPServer(MCPServer):
         async def managed_lifespan(server: MCPServer[Any]) -> AsyncIterator[Any]:
             assert isinstance(server, ExtensionMCPServer)
             async with original_lifespan(server) if original_lifespan is not None else nullcontext({}) as state:
-                if server.extension_manager is None:
-                    yield state
-                    return
-                async with anyio.create_task_group() as tasks:
-                    tasks.start_soon(server.notify_catalog_changes)
-                    try:
+                runtime = server.interaction_task_runtime
+                async with runtime.lifespan() if runtime is not None else nullcontext():
+                    if server.extension_manager is None:
                         yield state
-                    finally:
-                        tasks.cancel_scope.cancel()
-                        server._legacy_sessions.clear()
+                        return
+                    async with anyio.create_task_group() as tasks:
+                        tasks.start_soon(server.notify_catalog_changes)
+                        try:
+                            yield state
+                        finally:
+                            tasks.cancel_scope.cancel()
+                            server._legacy_sessions.clear()
 
         middleware = [*kwargs.pop("middleware", ()), self.observe_client]
         super().__init__(*args, **kwargs, subscriptions=self.catalog_subscriptions, lifespan=managed_lifespan, middleware=middleware)

@@ -34,16 +34,20 @@ BROWSER_LIFESPAN_TIMEOUT_SEC = 5.25
 
 def _start_interaction_preview(server: Any) -> None:
     if getattr(server, "interaction_preview_enabled", False):
-        from core.interaction.engine import InteractionEngine
+        from core.interaction.engine import InteractionDriver, InteractionEngine
         from core.interaction.models import SurfaceKind
         from core.interaction.policy import native_policy
         from tools.browser.interaction_adapter import BrowserInteractionDriver
 
-        kinds: tuple[SurfaceKind, ...] = ("browser",)
+        drivers: dict[SurfaceKind, InteractionDriver] = {"browser": BrowserInteractionDriver(BROWSER_MANAGER)}
+        if getattr(server, "interaction_desktop_enabled", False):
+            from tools.desktop.interaction_adapter import DesktopInteractionDriver
+            from tools.desktop.native import require_windows
+
+            require_windows()
+            drivers["desktop"] = DesktopInteractionDriver()
         server.interaction_engine = InteractionEngine(
-            {"browser": BrowserInteractionDriver(BROWSER_MANAGER)},
-            recovery=OPERATION_RECOVERY,
-            policy=native_policy(kinds),
+            drivers, recovery=OPERATION_RECOVERY, policy=native_policy(drivers.keys()),
         )
 
 

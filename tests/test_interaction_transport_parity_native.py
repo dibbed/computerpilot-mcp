@@ -10,13 +10,13 @@ import subprocess
 import sys
 import threading
 import uuid
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.request import Request, urlopen
 
 import pytest
 import uvicorn
+from interaction_fixture_http import browser_fixture_server
 from test_interaction_mcp_native import Handler
 
 from core.client_auth import ClientAuthMiddleware, ClientAuthPolicy
@@ -34,7 +34,7 @@ from tools.interaction.registry import register
 @pytest.mark.skipif(os.getenv("CP_RUN_NATIVE_INTERACTION") != "1", reason="Requires real Chromium")
 def test_native_read_plan_python_cli_and_authenticated_http(tmp_path: Path) -> None:
     Handler.effects = 0
-    fixture = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    fixture = browser_fixture_server(Handler)
     thread = threading.Thread(target=fixture.serve_forever, daemon=True)
     thread.start()
     url = f"http://127.0.0.1:{fixture.server_port}/"
@@ -55,6 +55,8 @@ def test_native_read_plan_python_cli_and_authenticated_http(tmp_path: Path) -> N
     OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", uuid.uuid4().hex)
     task_store = WorkflowStore(tmp_path / "tasks.sqlite3")
     approvals: list[str] = []
+    approval_entered = asyncio.Event()
+    approval_release = asyncio.Event()
 
     async def deny(_: ActionRequest) -> bool:
         return False
@@ -62,6 +64,8 @@ def test_native_read_plan_python_cli_and_authenticated_http(tmp_path: Path) -> N
     async def host_approve(owner: str, request: ActionRequest) -> bool:
         assert owner == "fixture" and request.verb == "click"
         approvals.append(request.request_id)
+        approval_entered.set()
+        await approval_release.wait()
         return True
 
     async def run() -> None:
@@ -144,7 +148,24 @@ def test_native_read_plan_python_cli_and_authenticated_http(tmp_path: Path) -> N
                 # reads the persisted status rather than repeating an effect.
                 assert (await call("interaction_task_status", {"workflow_id": wid}))["state"] == "paused"
                 assert not (await call("interaction_task_status", {"workflow_id": wid}, "B"))["ok"]
-                final = await call("interaction_task_run", task_args)
+                # A detached submission must return before the independent
+                # approval can finish. A fresh HTTP connection polls the same
+                # durable task; duplicate admission never repeats the effect.
+                submitted = await call("interaction_task_start", task_args)
+                assert submitted["ok"] and submitted["workflow_id"] == wid, submitted
+                assert submitted["accepted"] is True
+                await asyncio.wait_for(approval_entered.wait(), 10)
+                assert Handler.effects == 0
+                duplicate = await call("interaction_task_start", task_args)
+                assert duplicate["workflow_id"] == wid and duplicate["active"] is True
+                assert not (await call("interaction_task_start", task_args, "B"))["ok"]
+                approval_release.set()
+                async with asyncio.timeout(30):
+                    while True:
+                        final = await call("interaction_task_status", {"workflow_id": wid})
+                        if not final["active"]:
+                            break
+                        await asyncio.sleep(.05)
                 assert final["state"] == "completed" and final["workflow_id"] == wid, final
                 assert len(approvals) == Handler.effects == 1
                 assert (await call("interaction_task_run", task_args))["state"] == "completed"
@@ -152,6 +173,7 @@ def test_native_read_plan_python_cli_and_authenticated_http(tmp_path: Path) -> N
                 assert not task_store.active_admissions(wid)
                 assert (await call("interaction_close", {"surface": refs["page"]}))["ok"]
             finally:
+                approval_release.set()
                 host.should_exit = True
                 await asyncio.wait_for(task, 10)
                 listener.close()
@@ -169,7 +191,7 @@ def test_native_read_plan_python_cli_and_authenticated_http(tmp_path: Path) -> N
 @pytest.mark.skipif(os.getenv("CP_RUN_NATIVE_INTERACTION") != "1", reason="Requires real Chromium")
 def test_cli_action_adapter_uses_existing_durable_admission(tmp_path: Path) -> None:
     Handler.effects = 0
-    fixture = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    fixture = browser_fixture_server(Handler)
     thread = threading.Thread(target=fixture.serve_forever, daemon=True)
     thread.start()
     OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", uuid.uuid4().hex)
