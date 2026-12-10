@@ -55,8 +55,8 @@ async def switch_request(engine: InteractionEngine, source: SurfaceRef, target: 
 
 
 @DEDICATED
-@pytest.mark.parametrize("repeat", range(1, 4))
-@pytest.mark.parametrize("focus_interference", [False, True])
+@pytest.mark.parametrize("repeat", range(1, 4), ids=("r1", "r2", "r3"))
+@pytest.mark.parametrize("focus_interference", [False, True], ids=("switch", "focus-steal"))
 def test_owned_window_switch_and_stale_foreground_denial(tmp_path: Path, focus_interference: bool, repeat: int) -> None:
     executable = compile_fixture(tmp_path, "interaction_winforms.cs")
     OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", uuid.uuid4().hex)
@@ -98,7 +98,7 @@ def test_owned_window_switch_and_stale_foreground_denial(tmp_path: Path, focus_i
 
 
 @DEDICATED
-@pytest.mark.parametrize("repeat", range(1, 4))
+@pytest.mark.parametrize("repeat", range(1, 4), ids=("r1", "r2", "r3"))
 def test_owned_native_drag_exact_independent_effect(tmp_path: Path, repeat: int) -> None:
     from core.recovery_models import NativeUIATarget
     from tools.desktop.interaction_physical import pointer_coordinates, require_drag_targets

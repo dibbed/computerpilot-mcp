@@ -1,7 +1,8 @@
-"""Run dedicated native foreground tests only in a disposable hosted Windows VM.
+"""Qualify native input on an explicitly dedicated interactive Windows host.
 
-Explorer fixtures use new exact test-folder HWNDs, never existing windows.
-The hosted VM is discarded by CI. This runner cannot certify external accounts.
+Explorer provisioning is hosted-VM only. Foreground can also run on an
+operator-provisioned disposable medium-integrity host. Never run on a personal
+session. This runner cannot certify external accounts or release acceptance.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -18,6 +20,81 @@ from pathlib import Path
 from typing import Any
 
 EXPECTED_TESTS = 27
+ROOT = Path(__file__).resolve().parents[1]
+FOREGROUND_FILES = (
+    "tests/test_interaction_physical_native.py",
+    "tests/test_interaction_window_drag_native.py",
+)
+
+
+def foreground_nodeids() -> set[str]:
+    physical, windows = FOREGROUND_FILES
+    return {
+        *(f"{physical}::test_real_owned_physical_edit[{verb}-r{repeat}]"
+          for verb in ("type", "paste", "backspace", "undo", "click") for repeat in range(1, 4)),
+        *(f"{windows}::test_owned_window_switch_and_stale_foreground_denial[{case}-r{repeat}]"
+          for case in ("switch", "focus-steal") for repeat in range(1, 4)),
+        *(f"{windows}::test_owned_native_drag_exact_independent_effect[r{repeat}]" for repeat in range(1, 4)),
+    }
+
+
+def parse_foreground_collection(output: str) -> list[str]:
+    nodes = [line.strip().replace("\\", "/") for line in output.splitlines()
+             if line.strip().startswith("tests") and "::test_" in line]
+    if len(nodes) != 24 or set(nodes) != foreground_nodeids():
+        raise ValueError("Foreground collection differs from the 24 exact fixture identities")
+    return nodes
+
+
+def validate_host_mode(hosted: bool, dedicated: bool, suite: str, env: dict[str, str], platform: str) -> Path:
+    if platform != "win32" or not __debug__ or hosted == dedicated:
+        raise RuntimeError("Explicit dedicated Windows qualification mode required")
+    if hosted:
+        if env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted":
+            raise RuntimeError("Disposable hosted Windows session is required")
+        return Path(env["RUNNER_TEMP"]).resolve()
+    if suite != "foreground":
+        raise RuntimeError("Explorer provisioning is limited to disposable hosted Windows VMs")
+    return Path(tempfile.gettempdir()).resolve()
+
+
+def run_foreground(output: Path, env: dict[str, str]) -> None:
+    from core.process_ownership import spawn_owned_process
+    from scripts.interaction_acceptance import combine_junit
+
+    base = [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q"]
+    listing = subprocess.run([*base, "--collect-only", *FOREGROUND_FILES], cwd=ROOT, env=env,
+                             capture_output=True, text=True, timeout=60, check=True)
+    nodes = parse_foreground_collection(listing.stdout)
+    parts = output / "junit-parts"
+    parts.mkdir()
+    fixtures = output / "fixtures"
+    fixtures.mkdir()
+    xmls = []
+    for index, node in enumerate(nodes):
+        xml = parts / f"{index:02d}.xml"
+        with (parts / f"{index:02d}.log").open("xb") as log:
+            proc = spawn_owned_process(
+                [*base, "--tb=short", node, f"--basetemp={fixtures / str(index)}", f"--junitxml={xml}"],
+                cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                creationflags=0, require_native=True,
+            )
+            try:
+                code = proc.wait(timeout=120)
+            finally:
+                proc.close_ownership()
+        if proc.poll() is None or code != 0:
+            raise RuntimeError("Foreground trial failed or owned cleanup is incomplete; stop without retry")
+        # A skip or uncertain fixture cannot be treated as success. Do not
+        # run another physical trial after an unresolved result.
+        check_junit(xml, 1)
+        case, = ET.parse(xml).getroot().findall(".//testcase")
+        file, name = node.split("::", 1)
+        if case.get("classname") != file[:-3].replace("/", ".") or case.get("name") != name:
+            raise ValueError("Foreground trial evidence identity mismatch")
+        xmls.append(xml)
+        print(f"Verified independent foreground trial {index + 1}/24", flush=True)
+    combine_junit(xmls, output / "junit.xml")
 
 
 def check_junit(path: Path, expected_tests: int = EXPECTED_TESTS) -> dict[str, int]:
@@ -98,23 +175,28 @@ def prepare_explorer(output: Path, repeat: int) -> Any:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dedicated-github-hosted-windows", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dedicated-github-hosted-windows", action="store_true")
+    mode.add_argument("--dedicated-windows-host", action="store_true",
+                      help="Explicit consent: disposable ordinary interactive Windows test host only")
+    parser.add_argument("--source-sha", help="Exact reviewed source SHA; required on operator-dedicated hosts")
     parser.add_argument("--suite", choices=("foreground", "explorer"), required=True)
     parser.add_argument("--backend", choices=("python", "rust"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if (sys.platform != "win32" or os.getenv("GITHUB_ACTIONS") != "true"
-            or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or not __debug__):
-        raise RuntimeError("Disposable hosted Windows session is required")
+    runner_temp = validate_host_mode(args.dedicated_github_hosted_windows, args.dedicated_windows_host,
+                                     args.suite, dict(os.environ), sys.platform)
     output = args.output.resolve()
-    runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
-    if output == runner_temp or not output.is_relative_to(runner_temp):
-        raise ValueError("Dedicated fixture output must be new runner temporary storage")
+    if output == runner_temp or not output.is_relative_to(runner_temp) or output.is_relative_to(ROOT):
+        raise ValueError("Dedicated fixture output must be new temporary storage outside the checkout")
     from scripts.interaction_acceptance import fingerprint
     from tools.desktop.interaction_adapter import windows_session_id
     from tools.desktop.interaction_physical import require_default_desktop
 
     source = fingerprint()
+    expected_sha = args.source_sha or os.getenv("CP_SOAK_SHA")
+    if (args.dedicated_windows_host and args.source_sha is None) or (expected_sha and expected_sha != source["head"]):
+        raise RuntimeError("Reviewed qualification source SHA mismatch")
     if not source["clean"] or windows_session_id(os.getpid()) == 0:
         raise RuntimeError("Clean source and interactive Windows session required")
     require_default_desktop()
@@ -132,18 +214,22 @@ def main() -> int:
         env["CP_TEST_EXPLORER_SCOPE_FILE"] = str(scope_file)
         files = ["tests/test_interaction_explorer_native.py"]
         expected_tests = 3
+        completed = subprocess.run([sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short",
+                                    *files, f"--basetemp={output / 'fixtures'}", f"--junitxml={output / 'junit.xml'}"],
+                                   cwd=ROOT, env=env, timeout=1800, check=False)
+        if completed.returncode:
+            raise RuntimeError("Explorer fixture run failed")
     else:
         env["CP_RUN_PHYSICAL_INTERACTION"] = "1"
-        files = ["tests/test_interaction_physical_native.py", "tests/test_interaction_window_drag_native.py"]
         expected_tests = 24
+        run_foreground(output, env)
     junit = output / "junit.xml"
-    completed = subprocess.run([sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short",
-                                *files, f"--basetemp={output / 'fixtures'}",
-                                f"--junitxml={junit}"], env=env, timeout=1800, check=False)
-    if completed.returncode or fingerprint() != source:
+    if fingerprint() != source:
         raise RuntimeError("Dedicated fixture run failed or source changed")
     result = {"source": source, "backend": args.backend, "junit": check_junit(junit, expected_tests), "suite": args.suite,
-              "scope": "dedicated_hosted_windows_fixture_suite", "formal_acceptance": False,
+              "scope": "dedicated_hosted_windows_fixture_suite" if args.dedicated_github_hosted_windows
+              else "operator_dedicated_windows_fixture_suite", "formal_acceptance": False,
+              "independent_processes": args.suite == "foreground",
               "limitations": ["Real Telegram and ChatGPT accounts not exercised.",
                               "Explorer attachment is non-owning; hosted VM teardown owns shell cleanup."]}
     (output / "report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")

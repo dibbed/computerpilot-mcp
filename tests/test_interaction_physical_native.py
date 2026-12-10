@@ -22,14 +22,14 @@ from tools.desktop.interaction_physical import pointer_coordinates, require_edit
     os.name != "nt" or os.getenv("CP_RUN_PHYSICAL_INTERACTION") != "1",
     reason="Requires separately opted-in foreground owned fixture and empty clipboard for paste",
 )
-@pytest.mark.parametrize("repeat", range(1, 4))
+@pytest.mark.parametrize("repeat", range(1, 4), ids=("r1", "r2", "r3"))
 @pytest.mark.parametrize(("verb", "value", "expected"), [
-    ("physical_type", "fixture text فارسی‌", "fixture text فارسی‌"),
-    ("physical_paste", "fixture text فارسی‌", "fixture text فارسی‌"),
+    ("physical_type", "fixture text فارسی‌ \U0001f600", "fixture text فارسی‌ \U0001f600"),
+    ("physical_paste", "fixture text فارسی‌ \U0001f600", "fixture text فارسی‌ \U0001f600"),
     ("physical_press", "Backspace", ""),
     ("physical_hotkey", "Ctrl+Z", ""),
     ("physical_click", "", "clicked"),
-])
+], ids=("type", "paste", "backspace", "undo", "click"))
 def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expected: str, repeat: int) -> None:
     import win32clipboard
 
