@@ -1616,9 +1616,24 @@ class OperationRecoveryJournal:
             or handle.runtime_id != self._runtime_id
             or begin.get("runtime_id") != handle.runtime_id
             or begin.get("operation_type") != handle.operation_type
+            or begin.get("started_at") != handle.started_at
+            or begin.get("pid") != os.getpid()
             or (begin.get("interaction_protocol") or 1) != handle.interaction_protocol
         ):
             raise ToolError("invalid_operation_handle", "Durable interaction requires its active journal operation.")
+        # A supervisor generation may survive an MCP/worker restart. Its
+        # identity alone cannot authorize another writer to settle an effect.
+        created = begin.get("pid_created")
+        if created is not None:
+            try:
+                same_process = (
+                    type(created) in (int, float) and math.isfinite(created)
+                    and abs(psutil.Process(os.getpid()).create_time() - created) < 0.02
+                )
+            except (psutil.Error, OSError):
+                same_process = False
+            if not same_process:
+                raise ToolError("invalid_operation_handle", "Durable interaction writer identity changed.")
         assert item is not None
         terminal_keys = ("result", "acknowledged", "reconciliation") if allow_uncertain else (
             "result", "uncertain", "acknowledged", "reconciliation",
@@ -1931,6 +1946,8 @@ class OperationRecoveryJournal:
                 ):
                     raise ToolError("operation_checkpoint_conflict", "Native UIA checkpoint identity or stage changed.")
                 if old_native == native:
+                    if handle.interaction_protocol and stage == "may_dispatch":
+                        raise ToolError("operation_checkpoint_conflict", "Native dispatch barrier already crossed; do not replay.")
                     return
                 if old_native is None and stage != "prepared":
                     raise ToolError("operation_checkpoint_conflict", "Prepare native UIA identity before dispatch.")

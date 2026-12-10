@@ -103,3 +103,50 @@ def test_guarded_key_never_sends_after_focus_loss_or_deadline(monkeypatch: pytes
         physical.key_guarded(target, "physical_press", "Backspace", time.monotonic() - 1)
     with pytest.raises(ValueError):
         physical.key_guarded(target, "physical_hotkey", "Alt+F4", time.monotonic() + 2)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native input structure")
+def test_unicode_scalar_is_one_batch_and_invalid_text_never_dispatches(monkeypatch: pytest.MonkeyPatch) -> None:
+    target = NativeUIATarget(pid=10, process_created=1.0, window_handle=20, element_handle=21, element_runtime_id=(42, 21))
+    batches: list[list[int]] = []
+    guards: list[str] = []
+    monkeypatch.setattr(physical, "require_focus", lambda _: guards.append("focus"))
+    monkeypatch.setattr(physical, "require_idle_keys", lambda: guards.append("idle"))
+
+    def send(entries: list[Any], releases: list[Any]) -> None:
+        assert len(entries) == 2 * len(releases)
+        batches.append([int(entry.ki.wScan) for entry in entries])
+
+    monkeypatch.setattr(physical, "_send_batch", send)
+    physical.type_guarded(target, "A\U0001f600", time.monotonic() + 2)
+    assert batches == [[65, 65], [0xD83D, 0xD83D, 0xDE00, 0xDE00]]
+    assert guards == ["focus", "idle", "focus", "idle"]
+    batches.clear()
+    guards.clear()
+    with pytest.raises(UnicodeEncodeError):
+        physical.type_guarded(target, "A\ud800", time.monotonic() + 2)
+    assert not batches and not guards
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native input structure")
+@pytest.mark.parametrize(("inserted", "cleanup", "calls", "error"), [
+    (0, 0, [2], RuntimeError),
+    (1, 1, [2, 1], RuntimeError),
+    (1, 0, [2, 1], physical.ToolError),
+])
+def test_partial_input_never_replays_and_zero_insertion_does_not_release(
+    monkeypatch: pytest.MonkeyPatch, inserted: int, cleanup: int, calls: list[int], error: type[Exception],
+) -> None:
+    from types import SimpleNamespace
+
+    counts: list[int] = []
+
+    def send(count: int, batch: Any, size: int) -> int:
+        counts.append(count)
+        return inserted if len(counts) == 1 else cleanup
+
+    monkeypatch.setattr(physical, "_user32", lambda: SimpleNamespace(SendInput=send))
+    up = physical._key(8, physical.KEYEVENTF_KEYUP)
+    with pytest.raises(error):
+        physical._send_batch([physical._key(8), up], [up])
+    assert counts == calls

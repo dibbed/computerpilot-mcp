@@ -159,11 +159,15 @@ def require_edit_scope(target: NativeUIATarget) -> int:
 def _send_batch(entries: list[INPUT], releases: list[INPUT]) -> None:
     user = _user32()
     batch = (INPUT * len(entries))(*entries)
-    if user.SendInput(len(batch), batch, ctypes.sizeof(INPUT)) != len(batch):
-        # Partial insertion is uncertain. Only release the attempted keys.
-        cleanup = (INPUT * len(releases))(*releases)
-        if user.SendInput(len(cleanup), cleanup, ctypes.sizeof(INPUT)) != len(cleanup):
-            raise ToolError("process_cleanup_incomplete", "Physical input release could not be confirmed.")
+    inserted = user.SendInput(len(batch), batch, ctypes.sizeof(INPUT))
+    if inserted != len(batch):
+        # A zero-insertion result needs no release. Injecting releases in
+        # that case could affect keys held by another input source.
+        if inserted:
+            cleanup = (INPUT * len(releases))(*releases)
+            if user.SendInput(len(cleanup), cleanup, ctypes.sizeof(INPUT)) != len(cleanup):
+                raise ToolError("process_cleanup_incomplete", "Physical input release could not be confirmed.")
+        # The enclosing action barrier is already durable: never retry.
         raise RuntimeError("Physical input insertion was incomplete.")
 
 
@@ -321,15 +325,23 @@ def drag_guarded(
 
 
 def type_guarded(target: NativeUIATarget, text: str, deadline: float) -> None:
-    raw = text.encode("utf-16-le")
-    for offset in range(0, len(raw), 2):
+    # Validate the entire input before dispatching any scalar. A non-BMP
+    # scalar must use one batch, never split a UTF-16 surrogate pair across
+    # separate focus checks or separate SendInput calls.
+    text.encode("utf-16-le")
+    for character in text:
         require_focus(target)
         require_idle_keys()
         if time.monotonic() >= deadline:
             raise TimeoutError("Physical edit deadline expired.")
-        unit = int.from_bytes(raw[offset:offset+2], "little")
-        up = _key(0, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, unit)
-        _send_batch([_key(0, KEYEVENTF_UNICODE, unit), up], [up])
+        raw = character.encode("utf-16-le")
+        entries, releases = [], []
+        for offset in range(0, len(raw), 2):
+            unit = int.from_bytes(raw[offset:offset + 2], "little")
+            up = _key(0, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, unit)
+            entries.extend((_key(0, KEYEVENTF_UNICODE, unit), up))
+            releases.append(up)
+        _send_batch(entries, releases)
 
 
 @contextmanager
