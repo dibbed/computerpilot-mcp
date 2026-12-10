@@ -12,7 +12,8 @@ fn rasterize(raw: &[u8]) -> Result<Vec<u8>, &'static str> {
     if raw.len() < 8 || !(raw.len() - 8).is_multiple_of(16) || (raw.len() - 8) / 16 > MAX_MASKS {
         return Err("Invalid redaction packet length");
     }
-    let number = |bytes: &[u8]| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let number =
+        |bytes: &[u8]| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
     let width = number(&raw[..4]);
     let height = number(&raw[4..8]);
     let pixels = width.checked_mul(height).ok_or("Redaction area overflow")?;
@@ -57,7 +58,9 @@ pub(crate) fn interaction_redaction_mask_v1<'py>(
     packet: &Bound<'_, PyBytes>,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let raw = packet.as_bytes();
-    let result = py.detach(|| rasterize(raw)).map_err(PyValueError::new_err)?;
+    let result = py
+        .detach(|| rasterize(raw))
+        .map_err(PyValueError::new_err)?;
     Ok(PyBytes::new(py, &result))
 }
 

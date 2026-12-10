@@ -88,8 +88,12 @@ pub(crate) fn interaction_transform_rects_v1(
     packet: &Bound<'_, PyBytes>,
 ) -> PyResult<Vec<Rect>> {
     let raw = packet.as_bytes();
-    py.detach(|| records::<10>(raw)?.map(transform).collect::<Result<Vec<_>, _>>())
-        .map_err(PyValueError::new_err)
+    py.detach(|| {
+        records::<10>(raw)?
+            .map(transform)
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .map_err(PyValueError::new_err)
 }
 
 #[cfg(test)]

@@ -123,12 +123,30 @@ fn computerpilot_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     ] {
         module.add(name, 1)?;
     }
-    module.add_function(wrap_pyfunction!(interaction::interaction_batch_indices_v1, module)?)?;
-    module.add_function(wrap_pyfunction!(interaction::geometry::interaction_clip_rects_v1, module)?)?;
-    module.add_function(wrap_pyfunction!(interaction::geometry::interaction_transform_rects_v1, module)?)?;
-    module.add_function(wrap_pyfunction!(interaction::image::interaction_redaction_mask_v1, module)?)?;
-    module.add_function(wrap_pyfunction!(interaction::interaction_match_indices_v1, module)?)?;
-    module.add_function(wrap_pyfunction!(interaction::interaction_reuse_indices_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        interaction::interaction_batch_indices_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        interaction::geometry::interaction_clip_rects_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        interaction::geometry::interaction_transform_rects_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        interaction::image::interaction_redaction_mask_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        interaction::interaction_match_indices_v1,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        interaction::interaction_reuse_indices_v1,
+        module
+    )?)?;
     Ok(())
 }
 

@@ -163,7 +163,8 @@ pub(crate) fn interaction_match_indices_v1(
     packet: &Bound<'_, PyBytes>,
 ) -> PyResult<Vec<usize>> {
     let raw = packet.as_bytes();
-    py.detach(|| match_indices(raw)).map_err(PyValueError::new_err)
+    py.detach(|| match_indices(raw))
+        .map_err(PyValueError::new_err)
 }
 
 #[pyfunction]
@@ -172,9 +173,9 @@ pub(crate) fn interaction_reuse_indices_v1(
     packet: &Bound<'_, PyBytes>,
 ) -> PyResult<Vec<Option<usize>>> {
     let raw = packet.as_bytes();
-    py.detach(|| reuse_indices(raw)).map_err(PyValueError::new_err)
+    py.detach(|| reuse_indices(raw))
+        .map_err(PyValueError::new_err)
 }
-
 
 // Batch query index. Only equality tokens enter the kernel, never raw UI text.
 // Posting lists retain captured order; ambiguity is not resolved here.
@@ -240,7 +241,8 @@ pub(crate) fn interaction_batch_indices_v1(
     packet: &Bound<'_, PyBytes>,
 ) -> PyResult<Vec<Vec<usize>>> {
     let raw = packet.as_bytes();
-    py.detach(|| batch_indices(raw)).map_err(PyValueError::new_err)
+    py.detach(|| batch_indices(raw))
+        .map_err(PyValueError::new_err)
 }
 
 #[cfg(test)]
@@ -298,11 +300,14 @@ mod tests {
         }
         for (name, id) in [("same", "first"), ("same", "second"), ("other", "third")] {
             for i in 0..MATCH_FIELDS {
-                field(&mut raw, match i {
-                    1 => name.as_bytes(),
-                    2 => id.as_bytes(),
-                    _ => b"",
-                });
+                field(
+                    &mut raw,
+                    match i {
+                        1 => name.as_bytes(),
+                        2 => id.as_bytes(),
+                        _ => b"",
+                    },
+                );
             }
         }
         assert_eq!(batch_indices(&raw), Ok(vec![vec![0, 1], vec![1]]));
@@ -318,11 +323,28 @@ mod tests {
     #[test]
     fn reuse_unique_identity_duplicate_and_changed_content() {
         let mut raw = Vec::new();
-        rows(&mut raw, &[("a", "unique", "one"), ("b", "dup", "two"), ("c", "dup", "three")]);
-        rows(&mut raw, &[("x", "unique", "one"), ("b", "dup", "two"), ("y", "dup", "three")]);
+        rows(
+            &mut raw,
+            &[
+                ("a", "unique", "one"),
+                ("b", "dup", "two"),
+                ("c", "dup", "three"),
+            ],
+        );
+        rows(
+            &mut raw,
+            &[
+                ("x", "unique", "one"),
+                ("b", "dup", "two"),
+                ("y", "dup", "three"),
+            ],
+        );
         assert_eq!(reuse_indices(&raw), Ok(vec![Some(0), Some(1), None]));
         let mut changed = Vec::new();
-        rows(&mut changed, &[("a", "unique", "one"), ("b", "other", "two")]);
+        rows(
+            &mut changed,
+            &[("a", "unique", "one"), ("b", "other", "two")],
+        );
         rows(&mut changed, &[("b", "unique", "two")]);
         assert_eq!(reuse_indices(&changed), Ok(vec![None]));
         let mut duplicates = Vec::new();
