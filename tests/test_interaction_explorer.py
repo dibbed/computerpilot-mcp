@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from core.errors import ToolError
+from core.interaction.models import DesktopAttach, ExplorerAttach
+from tools.desktop.interaction_explorer import ROOT_MARKER, entry_identifier, read_folder_view
+
+
+def collection(items: list[Any]) -> SimpleNamespace:
+    return SimpleNamespace(Count=len(items), Item=items.__getitem__)
+
+
+def folder_view(root: Path, names: list[str], hwnd: int = 20) -> SimpleNamespace:
+    items = collection([SimpleNamespace(Path=str(root / name), Name=name) for name in names])
+    folder = SimpleNamespace(Self=SimpleNamespace(Path=str(root)), Items=lambda: items)
+    return SimpleNamespace(HWND=hwnd, Document=SimpleNamespace(Folder=folder))
+
+
+def test_exact_reviewed_folder_view_only(tmp_path: Path) -> None:
+    root = tmp_path / "test"
+    view = folder_view(root, ["a.txt", "b.txt"])
+    # Another window's document is deliberately unavailable. Only its HWND is read.
+    other = SimpleNamespace(HWND=21)
+    snapshot = read_folder_view(collection([other, view]), 20, root, 3)
+    assert not snapshot.truncated
+    assert snapshot.nodes[0].identifier == ROOT_MARKER
+    assert [node.text for node in snapshot.nodes[1:]] == ["a.txt", "b.txt"]
+    assert snapshot.nodes[1].identifier == entry_identifier("a.txt")
+    assert all(node.provenance == "shell" for node in snapshot.nodes)
+    assert str(root) not in snapshot.model_dump_json()
+    assert read_folder_view(collection([view]), 20, root, 2).truncated
+
+
+def test_wrong_directory_ambiguous_window_and_escape_rejected(tmp_path: Path) -> None:
+    root = tmp_path / "test"
+    view = folder_view(root, ["a.txt"])
+    with pytest.raises(ToolError, match="exact reviewed test folder"):
+        read_folder_view(collection([view]), 20, tmp_path / "other", 3)
+    with pytest.raises(ToolError, match="ambiguous"):
+        read_folder_view(collection([view, view]), 20, root, 3)
+    with pytest.raises(ToolError, match="outside the reviewed folder"):
+        read_folder_view(collection([folder_view(root, ["../other.txt"])]), 20, root, 3)
+
+
+def test_explorer_attach_rejects_nonlocal_or_root_scope() -> None:
+    from pydantic import ValidationError
+
+    window = DesktopAttach(pid=10, process_created=1.0, handle=20, session_id=1)
+    assert ExplorerAttach(window=window, test_root=r"C:\\Fixture\\reviewed").window == window
+    for root in (r"C:\\", r"\\server\share\folder", r"C:\\Fixture\\..\\other", "relative"):
+        with pytest.raises(ValidationError):
+            ExplorerAttach(window=window, test_root=root)

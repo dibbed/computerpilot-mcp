@@ -21,7 +21,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 from core.errors import ToolError
 from core.interaction.actions import ActionReceipt, ActionRequest, Expectation
 from core.interaction.engine import NotDispatched
-from core.interaction.models import Contract, DesktopAttach, UINode
+from core.interaction.models import Contract, DesktopAttach, ExplorerAttach, UINode
 from core.interaction.vision import PixelBox
 from core.process_ownership import spawn_owned_process
 from core.recovery_models import NativeUIATarget
@@ -51,6 +51,12 @@ class ObserveCall(Contract):
     limit: Annotated[int, Field(ge=1, le=5000)]
     semantic_only: bool = False
     cache_properties: bool = False
+
+
+class ExplorerObserveCall(Contract):
+    kind: Literal["explorer_observe"] = "explorer_observe"
+    scope: ExplorerAttach
+    limit: Annotated[int, Field(ge=1, le=5000)]
 
 
 class PrepareCall(Contract):
@@ -107,7 +113,7 @@ class VisualDispatchCall(Contract):
 
 
 WorkerCall = Annotated[
-    ListCall | VerifyCall | ObserveCall | PrepareCall | CheckCall | CaptureCall
+    ListCall | VerifyCall | ObserveCall | ExplorerObserveCall | PrepareCall | CheckCall | CaptureCall
     | DispatchCall | VisualDispatchCall | PhysicalDragDispatchCall,
     Field(discriminator="kind"),
 ]
@@ -185,6 +191,10 @@ def _execute(call: WorkerCall) -> Any:
     from tools.desktop.interaction_adapter import DesktopInteractionDriver, verify_window
     from tools.desktop.uia import UIAutomationService, WindowLocator
 
+    if isinstance(call, ExplorerObserveCall):
+        from tools.desktop.interaction_explorer import observe_explorer
+
+        return observe_explorer(call.scope, call.limit).model_dump(mode="json")
     service = UIAutomationService()
     driver = DesktopInteractionDriver(service=service)
     if isinstance(call, ListCall):

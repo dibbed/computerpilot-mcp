@@ -23,7 +23,7 @@ from core.errors import ToolError
 from core.interaction.actions import PHYSICAL_EDIT_VERBS, PHYSICAL_VERBS, ActionReceipt, ActionRequest, Expectation
 from core.interaction.concurrency import CancelledBeforeDispatch, await_settled
 from core.interaction.engine import NotDispatched
-from core.interaction.models import DesktopAttach, DesktopLaunch, DriverObservation, Locator, OpenRequest, UINode
+from core.interaction.models import DesktopAttach, DesktopLaunch, DriverObservation, ExplorerAttach, Locator, OpenRequest, UINode
 from core.interaction.vision import MAX_PNG_BYTES, GroundCandidate, GroundingProvider, PixelBox
 from core.lifecycle import RUNTIME_LIFECYCLE
 from core.process_ownership import OwnedProcess, spawn_owned_process
@@ -109,6 +109,7 @@ class DesktopBinding:
     window: DesktopAttach
     owned: OwnedProcess | None = None
     root_identity: NativeUIATarget | None = None
+    explorer: ExplorerAttach | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,11 @@ class DesktopInteractionDriver:
         return discover_owned_windows(pid, title, remaining)
 
     async def open(self, request: OpenRequest) -> DesktopBinding:
+        if isinstance(request, ExplorerAttach):
+            scope = ExplorerAttach.model_validate_json(request.model_dump_json())
+            binding = DesktopBinding(scope.window, explorer=scope)
+            await self.observe(binding, 1)
+            return binding
         if isinstance(request, DesktopAttach):
             await await_settled(asyncio.create_task(asyncio.to_thread(self._verify, request)))
             return DesktopBinding(request)
@@ -282,11 +288,22 @@ class DesktopInteractionDriver:
         return matched
 
     async def check_expected(self, binding: object, expected: Expectation) -> bool:
+        if isinstance(binding, DesktopBinding) and binding.explorer is not None:
+            if expected.property not in {"name", "text"}:
+                raise ToolError("interaction_checkpoint_unavailable", "Explorer is an explicitly read-only profile.")
+            snapshot = await self.observe(binding, 5000)
+            matches = tuple(node for node in snapshot.nodes if expected.locator.matches(node))
+            return not snapshot.truncated and len(matches) == 1 and getattr(matches[0], expected.property) == expected.equals
         if not isinstance(binding, DesktopBinding) or binding.owned is None:
             raise ToolError("interaction_checkpoint_unavailable", "Checkpoint verification requires an owned application.")
         return await await_settled(asyncio.create_task(asyncio.to_thread(self._check_sync, binding.window, expected)))
 
     async def profile_identity(self, binding: object) -> str:
+        if isinstance(binding, DesktopBinding) and binding.explorer is not None:
+            await self.observe(binding, 1)
+            identity = await await_settled(asyncio.create_task(asyncio.to_thread(self._profile_identity, binding)))
+            return hashlib.sha256(("explorer-readonly-v1\0" + identity + "\0" +
+                                   os.path.normcase(binding.explorer.test_root)).encode()).hexdigest()
         if not isinstance(binding, DesktopBinding) or binding.owned is None:
             raise ToolError("interaction_profile_unavailable", "Persistent recipe profiles require an owned desktop application.")
         if binding.owned.poll() is not None:
@@ -299,6 +316,11 @@ class DesktopInteractionDriver:
     async def observe(self, binding: object, max_nodes: int) -> DriverObservation:
         if not isinstance(binding, DesktopBinding):
             raise ToolError("interaction_invalid_binding", "Invalid desktop surface binding.")
+        if binding.explorer is not None:
+            result = await await_settled(asyncio.create_task(asyncio.to_thread(
+                worker.call_worker, worker.ExplorerObserveCall(scope=binding.explorer, limit=max_nodes),
+            )))
+            return DriverObservation.model_validate_json(json.dumps(result))
         if binding.owned is None:
             return await await_settled(asyncio.create_task(asyncio.to_thread(self._observe, binding.window, max_nodes)))
         return await await_settled(asyncio.create_task(asyncio.to_thread(self._observe_owned, binding, max_nodes)))
@@ -379,6 +401,8 @@ class DesktopInteractionDriver:
         return target
 
     async def prepare(self, binding: object, node: UINode) -> NativeUIATarget | None:
+        if isinstance(binding, DesktopBinding) and binding.explorer is not None:
+            raise NotDispatched("interaction_explorer_readonly", "Explorer folder attachment grants no action authority.")
         if node.role not in {"button", "textbox", "listitem", "checkbox", "radio", "treeitem", "tabitem", "combobox", "window"}:
             return None
         if isinstance(binding, DesktopBinding) and node.role == "window" and (
@@ -739,6 +763,8 @@ class DesktopInteractionDriver:
                 raise TimeoutError("Foreground switch was not verified.")
 
     async def dispatch(self, binding: object, prepared: object, node: UINode, request: ActionRequest, receipt: ActionReceipt) -> None:
+        if isinstance(binding, DesktopBinding) and binding.explorer is not None:
+            raise NotDispatched("interaction_explorer_readonly", "Explorer folder attachment grants no action authority.")
         if isinstance(binding, DesktopBinding) and isinstance(prepared, DesktopDragPrepared):
             if request.verb != "physical_drag" or prepared.destination.identifier != request.value:
                 raise NotDispatched("interaction_drag_scope", "Prepared drag does not authorize this request.")

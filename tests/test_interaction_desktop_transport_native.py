@@ -17,14 +17,18 @@ from test_interaction_native import Handler
 from core.client_auth import CURRENT_CLIENT, ClientIdentity
 from core.extensions.bridge import ExtensionMCPServer
 from core.interaction.actions import ActionRequest
-from core.interaction.models import DesktopLaunch, Locator, SurfaceRef
+from core.interaction.app_profiles import ProfileSurface, ReviewedAppProfile
+from core.interaction.goal_program import GoalOperation, GoalProgram
+from core.interaction.models import BrowserOpen, DesktopLaunch, Locator, SurfaceRef
 from core.interaction.native import native_engine
 from core.interaction.plan import ActionStep, LiteralText, OutputText, PlanExpectation, PlanSpec, ReadStep
+from core.interaction.recipe_catalog import RecipeScope
 from core.recovery import OPERATION_RECOVERY
 from core.workflow_store import WorkflowStore
 from tools.browser.manager import MANAGER
 from tools.desktop.interaction_adapter import DesktopBinding
 from tools.interaction.registry import register
+from tools.interaction.reviewed_host import DesktopProfile, GoalProfile, ReviewedHost, ReviewedHostCatalog
 
 
 @pytest.mark.skipif(os.name != "nt" or os.getenv("CP_RUN_NATIVE_INTERACTION") != "1", reason="Requires real Windows and Chromium")
@@ -122,6 +126,127 @@ def test_trusted_host_desktop_transport_cross_app_task(tmp_path: Path) -> None:
                 assert binding.owned.poll() is not None
                 assert (await call("interaction_close", {"surface": browser["surface"]}))["closed"]
                 assert (await MANAGER.stats())["active_sessions"] == 0
+            finally:
+                CURRENT_CLIENT.reset(identity)
+
+    try:
+        asyncio.run(run())
+    finally:
+        OPERATION_RECOVERY.configure(None, None)
+        fixture.shutdown()
+        fixture.server_close()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+@pytest.mark.skipif(os.name != "nt" or os.getenv("CP_RUN_NATIVE_INTERACTION") != "1", reason="Requires real Windows and Chromium")
+def test_reviewed_goal_cross_app_and_owner_lookup(tmp_path: Path) -> None:
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    source = Path(__file__).parent / "fixtures" / "interaction_winforms.cs"
+    executable = tmp_path / "fixture.exe"
+    subprocess.run(
+        [str(compiler), "/nologo", "/target:winexe", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
+         f"/out:{executable}", str(source)], check=True, capture_output=True, timeout=30,
+    )
+    title = "CP reviewed fixture " + uuid.uuid4().hex
+    output = tmp_path / "effect.txt"
+    launch = DesktopLaunch(executable=str(executable), argv=(title, str(output)), window_title=title, timeout_sec=20)
+    seed = "Cross app fixture seed"
+    store = WorkflowStore(tmp_path / "workflow.sqlite3")
+    Handler.events.clear()
+    fixture = browser_fixture_server(Handler)
+    thread = threading.Thread(target=fixture.serve_forever, daemon=True)
+    thread.start()
+    OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", uuid.uuid4().hex)
+    reviews: list[str] = []
+    url = f"http://127.0.0.1:{fixture.server_port}/"
+
+    async def review(kind: str, payload: dict[str, Any]) -> bool:
+        reviews.append(kind)
+        return True
+
+    async def run() -> None:
+        async with native_engine() as engine:
+            probe_browser = await engine.open("fixture", BrowserOpen(url=url))
+            probe_desktop = await engine.open("fixture", launch)
+            try:
+                browser_id = await engine.profile_identity("fixture", probe_browser)
+                desktop_id = await engine.profile_identity("fixture", probe_desktop)
+            finally:
+                await engine.close("fixture", probe_desktop)
+                await engine.close("fixture", probe_browser)
+            profile = ReviewedAppProfile(
+                profile_id="transfer", revision=1,
+                surfaces=(
+                    ProfileSurface(alias="browser", family="chromium",
+                                   scope=RecipeScope(kind="browser", identity=browser_id, app_version="fixture")),
+                    ProfileSurface(alias="desktop", family="notepad",
+                                   scope=RecipeScope(kind="desktop", identity=desktop_id, app_version="fixture")),
+                ),
+                program=GoalProgram(operations=(
+                    GoalOperation(operation="read_source",
+                                  step=ReadStep(surface="browser", locator=Locator(identifier="transfer"), output="source")),
+                    GoalOperation(operation="fill", requires=("read_source",),
+                                  step=ActionStep(surface="desktop", locator=Locator(name="Fixture input"), verb="fill",
+                                                  value=OutputText(output="source"), timeout_sec=10,
+                                                  expected=PlanExpectation(locator=Locator(name="Fixture input"), property="value",
+                                                                           equals=OutputText(output="source")))),
+                    GoalOperation(operation="apply", requires=("fill",),
+                                  step=ActionStep(surface="desktop", locator=Locator(name="Apply fixture"), verb="click", timeout_sec=10,
+                                                  expected=PlanExpectation(locator=Locator(name="Applied: " + seed), property="name",
+                                                                           equals=LiteralText(text="Applied: " + seed)))),
+                )),
+            )
+            catalog = ReviewedHostCatalog(
+                desktops=(DesktopProfile(owner="fixture", profile="editor", request=launch),),
+                goals=(GoalProfile(owner="fixture", profile=profile),),
+            )
+            host = ReviewedHost(catalog, review, lambda: engine)
+            server = ExtensionMCPServer(name="reviewed-goal-fixture")
+            register(server, lambda: engine, task_store=store, host_approve=host.approve,
+                     host_desktop=host.desktop, host_goal=host.goal)
+            server.client_auth_required = True
+            server.runtime_started = True
+
+            async def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
+                response = await server.call_tool(name, args)
+                assert isinstance(response, CallToolResult)
+                assert response.structured_content is not None
+                return response.structured_content
+
+            identity = CURRENT_CLIENT.set(ClientIdentity("fixture", None))
+            try:
+                runtime = server.interaction_task_runtime
+                assert runtime is not None
+                async with runtime.lifespan():
+                    browser = await call("interaction_open", {"request": {"url": url}})
+                    desktop = await call("interaction_desktop_open", {"profile": "editor"})
+                    assert browser["ok"] and desktop["ok"], (browser, desktop)
+                    refs = {"browser": browser["surface"], "desktop": desktop["surface"]}
+                    args = {"task_id": uuid.uuid4().hex, "profile": "transfer",
+                            "goal": {"goal": "do read_source then fill then apply", "deadline_sec": 120.0},
+                            "surfaces": refs}
+                    started = await call("interaction_goal_start", args)
+                    assert started["ok"], started
+                    wid = started["workflow_id"]
+                    other = CURRENT_CLIENT.set(ClientIdentity("other", None))
+                    try:
+                        assert not (await call("interaction_task_lookup", {"task_id": args["task_id"]}))["ok"]
+                    finally:
+                        CURRENT_CLIENT.reset(other)
+                    async with asyncio.timeout(90):
+                        while True:
+                            result = await call("interaction_task_lookup", {"task_id": args["task_id"]})
+                            if not result["active"]:
+                                break
+                            await asyncio.sleep(.05)
+                    assert result["state"] == "completed" and result["workflow_id"] == wid, (
+                        result, reviews, store.list_operations(wid, limit=20),
+                    )
+                    assert output.read_text(encoding="utf-8-sig") == seed
+                    assert reviews == ["desktop_acquisition", "goal_catalog", "exact_action", "exact_action"]
+                    assert not Handler.events and not store.active_admissions(wid)
+                    assert (await call("interaction_close", {"surface": refs["desktop"]}))["closed"]
+                    assert (await call("interaction_close", {"surface": refs["browser"]}))["closed"]
             finally:
                 CURRENT_CLIENT.reset(identity)
 

@@ -7,9 +7,9 @@ from collections.abc import Awaitable, Callable
 from core.errors import ToolError
 from core.interaction.actions import ActionRequest
 from core.interaction.engine import InteractionEngine
-from core.interaction.models import DesktopAttach, DesktopLaunch, SurfaceRef
+from core.interaction.models import DesktopAttach, DesktopLaunch, ExplorerAttach, SurfaceRef
 
-HostDesktop = Callable[[str, str], Awaitable[DesktopAttach | DesktopLaunch | None]]
+HostDesktop = Callable[[str, str], Awaitable[DesktopAttach | DesktopLaunch | ExplorerAttach | None]]
 
 
 class DesktopScope:
@@ -51,7 +51,7 @@ class DesktopScope:
                 request = await asyncio.wait_for(authorize(owner, profile), timeout=30)
             except asyncio.TimeoutError:
                 raise ToolError("interaction_approval_required", "Desktop profile approval expired.") from None
-            if type(request) not in (DesktopAttach, DesktopLaunch) or request is None:
+            if type(request) not in (DesktopAttach, DesktopLaunch, ExplorerAttach) or request is None:
                 raise ToolError("interaction_approval_required", "Desktop profile was not approved by the local host.")
             # Revalidate trusted host models too, including model_copy inputs.
             request = type(request).model_validate_json(request.model_dump_json())

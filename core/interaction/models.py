@@ -71,7 +71,24 @@ class DesktopLaunch(Contract):
         return self
 
 
-OpenRequest = Annotated[BrowserOpen | DesktopAttach | DesktopLaunch, Field(discriminator="kind")]
+class ExplorerAttach(Contract):
+    """Trusted local read-only attachment to an exact Explorer test folder."""
+    kind: Literal["explorer_attach"] = "explorer_attach"
+    window: DesktopAttach
+    test_root: Annotated[str, Field(min_length=4, max_length=4096)]
+
+    @model_validator(mode="after")
+    def check_root(self) -> ExplorerAttach:
+        path = PureWindowsPath(self.test_root)
+        if (
+            not path.is_absolute() or len(path.drive) != 2 or path == PureWindowsPath(path.anchor)
+            or ".." in path.parts or "\x00" in self.test_root or self.window.modal_parent_handle is not None
+        ):
+            raise ValueError("An exact local Explorer test folder and root HWND are required")
+        return self
+
+
+OpenRequest = Annotated[BrowserOpen | DesktopAttach | DesktopLaunch | ExplorerAttach, Field(discriminator="kind")]
 
 
 class SurfaceRef(Contract):
@@ -100,7 +117,7 @@ class UINode(Contract):
     checked: bool | None = None
     expanded: bool | None = None
     selected: bool | None = None
-    provenance: Literal["dom", "uia", "vision"]
+    provenance: Literal["dom", "uia", "vision", "shell"]
     ancestors: AncestorIds = ()
     frame: Annotated[str, Field(pattern=r"^(?:[A-Za-z0-9_-]{1,100}(?:/[A-Za-z0-9_-]{1,100}){0,3})?$")] = ""
 

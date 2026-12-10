@@ -19,6 +19,7 @@ from core.interaction.matching import exact_matches
 from core.interaction.models import (
     DesktopLaunch,
     DriverObservation,
+    ExplorerAttach,
     Locator,
     Observation,
     OpenRequest,
@@ -213,7 +214,7 @@ class InteractionEngine:
             raise ToolError("interaction_invalid_owner", "Invalid owner identity.")
         if len(self._surfaces) + self._opening >= self._max_surfaces:
             raise ToolError("interaction_surface_limit", "Live surface limit reached.")
-        kind: SurfaceKind = "desktop" if isinstance(request, DesktopLaunch) else request.kind
+        kind: SurfaceKind = "desktop" if isinstance(request, (DesktopLaunch, ExplorerAttach)) else request.kind
         driver = self._drivers.get(kind)
         if driver is None:
             raise ToolError("interaction_backend_unavailable", "Requested native backend is unavailable.")
@@ -619,6 +620,25 @@ class InteractionEngine:
             )
             record.prepared = (target, node, prepared)
             return ticket, candidate
+
+    async def review_prepared_action(self, owner: str, request: ActionRequest) -> UINode:
+        """Trusted host inspection, not a grant or action execution."""
+        record = self._lookup(owner, request.target.surface)
+        async with record.lock:
+            self._check_live(record)
+            _, node, _ = self._prepared(record, request)
+            # UIA masks all edit values, including ordinary non-password
+            # textboxes. Native preparation separately rejects password
+            # controls. Review may inspect metadata for a prepared fill/clear,
+            # never its masked value or any other sensitive operation.
+            masked_edit = (
+                record.ref.kind == "desktop" and node.role == "textbox"
+                and node.provenance == "uia" and request.verb in {"fill", "clear"}
+                and not node.text
+            )
+            if (node.sensitive and not masked_edit) or not node.enabled:
+                raise ToolError("interaction_ineligible_target", "Prepared target is not eligible for review.")
+            return node
 
     async def approve(self, owner: str, request: ActionRequest) -> None:
         """Trusted local operator boundary. Never exposed as an MCP/model tool."""
