@@ -46,6 +46,7 @@ class ExtensionMCPServer(MCPServer):
         self.runtime_started = False
         self.interaction_preview_enabled = False
         self.interaction_desktop_enabled = False
+        self.interaction_physical_enabled = False
         self.interaction_engine: InteractionEngine | None = None
         self.interaction_task_runtime: TaskTransportRuntime | None = None
         self.extension_manager: ExtensionLifecycleManager | None = None

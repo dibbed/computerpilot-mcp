@@ -250,6 +250,76 @@ def click_guarded(target: NativeUIATarget, point: tuple[int, int], tick: int, de
     _send_batch([down, up], [up])
 
 
+def absolute_pointer(point: tuple[int, int], bounds: tuple[int, int, int, int]) -> tuple[int, int]:
+    """Convert physical screen pixel center to bounded virtual-desktop input units."""
+    x, y = point
+    left, top, width, height = bounds
+    if not (1 <= width <= 65536 and 1 <= height <= 65536 and left <= x < left + width and top <= y < top + height):
+        raise ValueError("Pointer lies outside a representable virtual desktop")
+    return ((x - left) * 65536 + 32768) // width, ((y - top) * 65536 + 32768) // height
+
+
+def _virtual_bounds() -> tuple[int, int, int, int]:
+    metrics = _user32().GetSystemMetrics
+    metrics.argtypes = [ctypes.c_int]
+    metrics.restype = ctypes.c_int
+    return int(metrics(76)), int(metrics(77)), int(metrics(78)), int(metrics(79))
+
+
+def require_drag_targets(source: NativeUIATarget, destination: NativeUIATarget) -> tuple[tuple[int, int], tuple[int, int]]:
+    import win32gui
+
+    if (
+        source.pid != destination.pid or source.process_created != destination.process_created
+        or source.window_handle != destination.window_handle or source.element_handle == destination.element_handle
+    ):
+        raise NotDispatched("interaction_drag_scope", "Drag endpoints must be distinct native children of the same root.")
+    start, end = require_pointer_target(source), require_pointer_target(destination)
+    if start == end:
+        raise NotDispatched("interaction_drag_scope", "Drag endpoints overlap.")
+    # Sample the bounded segment, rejecting crossing another root or overlay.
+    distance = max(abs(end[0] - start[0]), abs(end[1] - start[1]))
+    if distance > 8192:
+        raise NotDispatched("interaction_drag_scope", "Drag segment exceeds its geometry budget.")
+    steps = max(1, (distance + 7) // 8)
+    for index in range(steps + 1):
+        point = tuple(a + (b - a) * index // steps for a, b in zip(start, end, strict=True))
+        hit = win32gui.WindowFromPoint(point)
+        if not hit or win32gui.GetAncestor(hit, 2) != source.window_handle:
+            raise NotDispatched("interaction_input_hit_test", "Drag segment crosses another root or overlay.")
+    return start, end
+
+
+def drag_guarded(
+    source: NativeUIATarget, destination: NativeUIATarget,
+    points: tuple[tuple[int, int], tuple[int, int]], tick: int, deadline: float,
+) -> None:
+    """One bounded down/move/up batch; never hold a button across worker calls."""
+    import win32gui
+
+    if require_drag_targets(source, destination) != points or last_input_tick() != tick:
+        raise RuntimeError("Physical drag geometry or activity changed.")
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Physical drag deadline expired.")
+    bounds = _virtual_bounds()
+    start, end = points
+    sx, sy = absolute_pointer(start, bounds)
+    dx, dy = absolute_pointer(end, bounds)
+    if not _user32().SetCursorPos(*start):
+        raise RuntimeError("Physical drag cursor move failed.")
+    if require_drag_targets(source, destination) != points or tuple(win32gui.GetCursorPos()) != start or _virtual_bounds() != bounds:
+        raise RuntimeError("Physical drag endpoints changed before input.")
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Physical drag deadline expired before input.")
+    move_flags = 0xC001  # MOVE | ABSOLUTE | VIRTUALDESK
+    down = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(sx, sy, 0, move_flags | 2, 0, 0))
+    move = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dx, dy, 0, move_flags, 0, 0))
+    up = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dx, dy, 0, move_flags | 4, 0, 0))
+    # Cleanup releases only the button: no second pointer move or drag.
+    release = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, 4, 0, 0))
+    _send_batch([down, move, up], [release])
+
+
 def type_guarded(target: NativeUIATarget, text: str, deadline: float) -> None:
     raw = text.encode("utf-16-le")
     for offset in range(0, len(raw), 2):

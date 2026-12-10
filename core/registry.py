@@ -50,6 +50,7 @@ from tools.windows import register as register_windows
 from tools.workflows import register as register_workflows
 
 if TYPE_CHECKING:
+    from core.interaction.app_profiles import HostGoal
     from tools.interaction.desktop_scope import HostDesktop
     from tools.interaction.task_registry import HostApproval
 
@@ -77,9 +78,14 @@ REGISTRARS = {
 def _register_interaction_preview(
     server: ExtensionMCPServer, profile_name: str, active_domains: tuple[str, ...],
     *, host_approve: HostApproval | None = None, host_desktop: HostDesktop | None = None,
+    allow_physical_pilot: bool = False, host_goal: HostGoal | None = None,
 ) -> None:
+    if host_goal is not None and host_approve is None:
+        raise ToolError("interaction_host_unavailable", "Goal host requires independent effect approval.")
+    if allow_physical_pilot and (host_approve is None or host_desktop is None):
+        raise ToolError("interaction_host_unavailable", "Physical pilot requires independent desktop and action approval.")
     enabled = SETTINGS.interaction_preview_enabled and profile_name == "full" and "browser" in active_domains
-    if (host_approve is not None or host_desktop is not None) and not enabled:
+    if (host_approve is not None or host_desktop is not None or host_goal is not None) and not enabled:
         raise ToolError("interaction_host_unavailable", "Trusted interaction host requires the explicit full preview.")
     if host_desktop is not None and (host_approve is None or "desktop" not in active_domains):
         raise ToolError("interaction_host_unavailable", "Desktop host requires native desktop capability and independent action approval.")
@@ -88,15 +94,18 @@ def _register_interaction_preview(
 
         server.interaction_preview_enabled = True
         server.interaction_desktop_enabled = host_desktop is not None
+        server.interaction_physical_enabled = allow_physical_pilot is True
         register_interaction(
             server, lambda: server.interaction_engine,
             task_store=workflow_store(SETTINGS.workflow_db) if host_approve is not None else None,
-            host_approve=host_approve, host_desktop=host_desktop,
+            host_approve=host_approve, host_desktop=host_desktop, allow_physical_pilot=allow_physical_pilot,
+            host_goal=host_goal,
         )
 
 
 def create_server(
     *, interaction_host_approve: HostApproval | None = None, interaction_host_desktop: HostDesktop | None = None,
+    interaction_allow_physical_pilot: bool = False, interaction_host_goal: HostGoal | None = None,
 ) -> MCPServer:
     """Create the standard runtime; callbacks are trusted Python host injection, not caller configuration."""
     install_sdk_timing_hooks()
@@ -154,6 +163,7 @@ def create_server(
     _register_interaction_preview(
         server, profile.name, tuple(active_domains),
         host_approve=interaction_host_approve, host_desktop=interaction_host_desktop,
+        allow_physical_pilot=interaction_allow_physical_pilot, host_goal=interaction_host_goal,
     )
 
     if profile.name == "sandbox":

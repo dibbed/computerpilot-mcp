@@ -43,7 +43,7 @@ from core.workflow_store import WorkflowStore
 
 def _definition(
     owner: str, task_id: str, plan: PlanSpec, surfaces: Mapping[str, SurfaceRef],
-    *, scopes: Mapping[str, RecipeScope] | None = None,
+    *, scopes: Mapping[str, RecipeScope] | None = None, profile_digest: str | None = None,
 ) -> WorkflowDefinition:
     if not re.fullmatch(r"[a-f0-9]{32}", task_id):
         raise ToolError("interaction_task_id", "Task ID must be an opaque hexadecimal ID.")
@@ -53,8 +53,13 @@ def _definition(
         raise ToolError("interaction_wrong_owner", "Task surfaces do not match the caller.")
     if scopes is not None and (set(scopes) != set(surfaces) or any(scope.kind != surfaces[a].kind for a, scope in scopes.items())):
         raise ToolError("interaction_task_scope", "Reviewed profile scopes must match the exact task aliases.")
+    if profile_digest is not None and (scopes is not None or not re.fullmatch(r"[a-f0-9]{64}", profile_digest)):
+        raise ToolError("interaction_task_scope", "Invalid reviewed profile digest.")
     payload = json.dumps({
-        "protocol": "dynamic-task-v2" if scopes is not None else "dynamic-task-v1",
+        "protocol": (
+            "dynamic-task-v3-profile" if profile_digest is not None else "dynamic-task-v2" if scopes is not None else "dynamic-task-v1"
+        ),
+        **({"profile_digest": profile_digest} if profile_digest is not None else {}),
         "plan": plan.model_dump(mode="json"),
         "surfaces": {alias: scope.model_dump(mode="json") for alias, scope in scopes.items()} if scopes is not None
         else {alias: ref.model_dump(mode="json") for alias, ref in surfaces.items()},
@@ -82,9 +87,10 @@ def _definition(
 
 def create_plan_task(
     store: WorkflowStore, owner: str, task_id: str, plan: PlanSpec, surfaces: Mapping[str, SurfaceRef],
+    *, profile_digest: str | None = None,
 ) -> dict[str, Any]:
     plan = PlanSpec.model_validate_json(plan.model_dump_json())
-    definition = _definition(owner, task_id, plan, surfaces)
+    definition = _definition(owner, task_id, plan, surfaces, profile_digest=profile_digest)
     key = hashlib.sha256(f"interaction-plan-task-v1\0{owner}\0{task_id}".encode()).hexdigest()
     return store.create(definition, idempotency_key="interaction-plan-" + key, initial_state=WorkflowState.QUEUED)
 
@@ -113,6 +119,16 @@ def plan_task_status(store: WorkflowStore, owner: str, workflow_id: str) -> dict
     return store.get(workflow_id)
 
 
+def lookup_plan_task(store: WorkflowStore, owner: str, task_id: str) -> dict[str, Any]:
+    if not re.fullmatch(r"[a-f0-9]{32}", task_id):
+        raise ToolError("interaction_task_id", "Task ID must be an opaque hexadecimal ID.")
+    key = hashlib.sha256(f"interaction-plan-task-v1\0{owner}\0{task_id}".encode()).hexdigest()
+    workflow_id = store.find_idempotent_workflow("interaction-plan-" + key)
+    if workflow_id is None:
+        raise ToolError("interaction_task_not_found", "No task matches this exact owner and task ID.")
+    return plan_task_status(store, owner, workflow_id)
+
+
 def cancel_plan_task(store: WorkflowStore, owner: str, workflow_id: str, expected_version: int) -> dict[str, Any]:
     plan_task_status(store, owner, workflow_id)
     return store.request_cancel(workflow_id, expected_version, reason="interaction task cancellation")
@@ -129,8 +145,9 @@ class _TaskAdapter:
     def __init__(
         self, store: WorkflowStore, engine: InteractionEngine, owner: str, workflow_id: str, definition: WorkflowDefinition,
         plan: PlanSpec, surfaces: Mapping[str, SurfaceRef], deadline: float, approve: Callable[[ActionRequest], Awaitable[bool]],
-        *, rebind: bool = False,
+        *, rebind: bool = False, scope_guard: Callable[[SurfaceRef], Awaitable[None]] | None = None,
     ) -> None:
+        self.scope_guard = scope_guard
         self.store, self.engine, self.owner, self.workflow_id = store, engine, owner, workflow_id
         self.surfaces, self.deadline, self.approve = surfaces, deadline, approve
         self.loop = asyncio.get_running_loop()
@@ -181,10 +198,16 @@ class _TaskAdapter:
             raise ToolError("interaction_task_output_missing", "A preceding exact read output is required.")
         return self.outputs[source.output]
 
+    async def _review_scope(self, ref: SurfaceRef) -> None:
+        if self.scope_guard is not None:
+            await asyncio.wait_for(self.scope_guard(ref), timeout=self._remaining(15))
+
     async def _read(self, step: ReadStep, request_id: str) -> dict[str, Any]:
         ref = self.surfaces[step.surface]
+        await self._review_scope(ref)
         snapshot = await self.engine.observe(self.owner, ref)
         node = await self.engine.read_observed(self.owner, ref, snapshot.snapshot_id, step.locator)
+        await self._review_scope(ref)
         value = node.text or node.name
         digest = OPERATION_RECOVERY.interaction_binding_digest(self.owner, request_id, b"dynamic-read-v1\0" + value.encode())
         self.outputs[step.output] = value
@@ -260,6 +283,7 @@ class _TaskAdapter:
         ref = self.surfaces[step.surface]
         if context.is_cancel_requested():
             raise ActionCancelled("Task cancelled before preparation.")
+        await self._review_scope(ref)
         if self.rebind_pending:
             # The existing workflow now owns claims for every reviewed live
             # surface. Check the original prefix again before resolving the
@@ -276,6 +300,7 @@ class _TaskAdapter:
         )
         if await self.approve(request) is not True:
             raise ToolError("interaction_approval_required", "A fresh exact local approval is required.")
+        await self._review_scope(ref)
         if context.is_cancel_requested():
             raise ActionCancelled("Task cancelled before dispatch.")
         if end - time.monotonic() <= request.timeout_sec:
@@ -300,6 +325,7 @@ class _TaskAdapter:
         return {"kind": "interaction_receipt", "expected": binding}, {"interaction_binding": binding}
 
     async def _act(self, request: ActionRequest, timeout_sec: float, context: ActionContext) -> dict[str, Any]:
+        await self._review_scope(request.target.surface)
         if context.is_cancel_requested() or self._remaining(timeout_sec) < request.timeout_sec:
             raise ActionCancelled("Task stopped before native dispatch.")
         receipt = await asyncio.wait_for(self.engine.act(self.owner, request), timeout=self._remaining(timeout_sec))
@@ -330,12 +356,16 @@ class _TaskAdapter:
 async def run_plan_task(
     store: WorkflowStore, engine: InteractionEngine, owner: str, task_id: str, workflow_id: str,
     plan: PlanSpec, surfaces: Mapping[str, SurfaceRef], *, approve: Callable[[ActionRequest], Awaitable[bool]],
-    pause_after: int | None = None,
+    pause_after: int | None = None, profile_digest: str | None = None,
+    scope_guard: Callable[[SurfaceRef], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
+    if (profile_digest is None) != (scope_guard is None):
+        raise ToolError("interaction_task_scope", "Reviewed profile task requires its exact live context guard.")
     plan = PlanSpec.model_validate_json(plan.model_dump_json())
     refs = dict(surfaces)
-    definition = _definition(owner, task_id, plan, refs)
-    return await _run_bound_task(store, engine, owner, workflow_id, plan, refs, definition, approve, pause_after)
+    definition = _definition(owner, task_id, plan, refs, profile_digest=profile_digest)
+    return await _run_bound_task(store, engine, owner, workflow_id, plan, refs, definition, approve, pause_after,
+                                 scope_guard=scope_guard)
 
 
 async def run_rebindable_plan_task(
@@ -365,6 +395,7 @@ async def _run_bound_task(
     store: WorkflowStore, engine: InteractionEngine, owner: str, workflow_id: str, plan: PlanSpec,
     refs: Mapping[str, SurfaceRef], definition: WorkflowDefinition, approve: Callable[[ActionRequest], Awaitable[bool]],
     pause_after: int | None, *, rebind: bool = False,
+    scope_guard: Callable[[SurfaceRef], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     if store.execution_definition(workflow_id) != definition:
         raise ToolError("interaction_workflow_conflict", "Stored task does not match the supplied exact plan and live surface scope.")
@@ -380,9 +411,15 @@ async def _run_bound_task(
     # to a different process generation or replacement surface is allowed.
     for ref in refs.values():
         await engine.profile_identity(owner, ref)
+        if scope_guard is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ToolError("interaction_task_deadline", "Durable task deadline expired during profile review.")
+            await asyncio.wait_for(scope_guard(ref), timeout=min(remaining, 15))
     if time.monotonic() >= deadline:
         raise ToolError("interaction_task_deadline", "Durable task deadline expired during scope review.")
-    adapter = _TaskAdapter(store, engine, owner, workflow_id, definition, plan, refs, deadline, approve, rebind=rebind)
+    adapter = _TaskAdapter(store, engine, owner, workflow_id, definition, plan, refs, deadline, approve,
+                           rebind=rebind, scope_guard=scope_guard)
     if rebind:
         await adapter.restore_checkpoints(definition, plan)
     else:

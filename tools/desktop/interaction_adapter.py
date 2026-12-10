@@ -117,6 +117,20 @@ class DesktopVisualPrepared:
     proof: DesktopVisualProof
 
 
+@dataclass(frozen=True)
+class DesktopDragPrepared:
+    target: NativeUIATarget
+    destination: UINode
+    destination_identity: NativeUIATarget
+
+
+@dataclass(frozen=True)
+class DesktopSwitchPrepared:
+    target: NativeUIATarget
+    source: DesktopBinding
+    source_identity: NativeUIATarget
+
+
 class DesktopInteractionDriver:
     def __init__(self, service: UIAutomationService | None = None) -> None:
         # Explicit injection is used by the private child and unit drivers.
@@ -302,12 +316,20 @@ class DesktopInteractionDriver:
             raise ToolError("interaction_window_scope", "Reserved window identifier collision.")
         return DriverObservation(nodes=(root, *observation.nodes), truncated=observation.truncated)
 
-    def _observe(self, binding: DesktopAttach, max_nodes: int) -> DriverObservation:
+    def _observe(
+        self, binding: DesktopAttach, max_nodes: int, *, semantic_only: bool = False, cache_properties: bool = False,
+    ) -> DriverObservation:
+        if cache_properties and not semantic_only:
+            raise ValueError("Property cache requires compact observation qualification")
         if self.service is None:
-            result = worker.call_worker(worker.ObserveCall(window=binding, limit=max_nodes))
+            result = worker.call_worker(worker.ObserveCall(window=binding, limit=max_nodes,
+                                                          semantic_only=semantic_only, cache_properties=cache_properties))
             return DriverObservation.model_validate_json(json.dumps(result))
         locator = verify_window(binding, self.service)
-        tree = self.service.interaction_snapshot(locator, limit=max_nodes)
+        tree = (
+            self.service.interaction_snapshot(locator, limit=max_nodes, semantic_only=True, cache_properties=cache_properties)
+            if semantic_only else self.service.interaction_snapshot(locator, limit=max_nodes)
+        )
         nodes = tuple(self._node(index, item) for index, item in enumerate(tree["items"], 1))
         verify_window(binding, self.service)
         return DriverObservation(nodes=nodes, truncated=bool(tree["has_more"]))
@@ -386,6 +408,50 @@ class DesktopInteractionDriver:
             Locator(role=node.role, identifier=node.identifier, ancestors=node.ancestors),
         )
         return self.service.interaction_prepare(verify_window(binding, self.service), locator, allow_offscreen_scroll=not node.visible)
+
+    async def bind_drag(self, binding: object, prepared: object, node: UINode, destination: UINode) -> DesktopDragPrepared:
+        if isinstance(prepared, DesktopDragPrepared):
+            prepared = prepared.target
+        if (
+            not isinstance(binding, DesktopBinding) or binding.owned is None or binding.owned.poll() is not None
+            or not isinstance(prepared, NativeUIATarget) or node.role != "button" or destination.role != "button"
+            or node.ref == destination.ref or not destination.identifier or node.sensitive or destination.sensitive
+        ):
+            raise NotDispatched("interaction_drag_scope", "Owned native button drag endpoints required.")
+        identity = await await_settled(asyncio.create_task(asyncio.to_thread(self._prepare_sync, binding.window, destination)))
+        if identity == prepared or identity.window_handle != prepared.window_handle or identity.pid != prepared.pid:
+            raise NotDispatched("interaction_drag_scope", "Exact distinct native child endpoints required.")
+        return DesktopDragPrepared(prepared, destination, identity)
+
+    def _bind_switch(
+        self, binding: DesktopBinding, prepared: NativeUIATarget, node: UINode, source: DesktopBinding,
+    ) -> DesktopSwitchPrepared:
+        from tools.desktop.interaction_window import require_switch_scope
+
+        if (
+            binding is source or binding.owned is None or source.owned is None
+            or binding.owned.poll() is not None or source.owned.poll() is not None
+            or node.identifier != OWNED_WINDOW_ID or node.role != "window" or node.ref != "owned_window"
+            or not self.is_owned_root_locator(binding, Locator(role="window", identifier=OWNED_WINDOW_ID))
+            or self._prepare_owned_root(binding, node) != prepared
+        ):
+            raise NotDispatched("interaction_switch_scope", "Exact owned destination root required.")
+        source_state = window_state(source.window)
+        source_node = UINode(ref="owned_window", role="window", identifier=OWNED_WINDOW_ID,
+                             name="Owned window", text=source_state, provenance="uia")
+        source_identity = self._prepare_owned_root(source, source_node)
+        require_switch_scope(source.window, binding.window)
+        return DesktopSwitchPrepared(prepared, source, source_identity)
+
+    def switch_source_matches(self, prepared: object, source: object) -> bool:
+        return isinstance(prepared, DesktopSwitchPrepared) and prepared.source is source
+
+    async def bind_switch(self, binding: object, prepared: object, node: UINode, source: object) -> DesktopSwitchPrepared:
+        if isinstance(prepared, DesktopSwitchPrepared):
+            prepared = prepared.target
+        if not isinstance(binding, DesktopBinding) or not isinstance(source, DesktopBinding) or not isinstance(prepared, NativeUIATarget):
+            raise NotDispatched("interaction_switch_scope", "Two exact native window bindings required.")
+        return await await_settled(asyncio.create_task(asyncio.to_thread(self._bind_switch, binding, prepared, node, source)))
 
     async def stage_visual(
         self, binding: object, prepared: object, node: UINode, crop: PixelBox, label: str,
@@ -487,6 +553,55 @@ class DesktopInteractionDriver:
             interaction_payload=request.model_dump_json().encode("utf-8"),
         )
 
+    def _dispatch_drag_sync(
+        self, window: DesktopAttach, target: NativeUIATarget, node: UINode, destination: UINode,
+        destination_identity: NativeUIATarget, request: ActionRequest, receipt: ActionReceipt,
+    ) -> None:
+        if self.service is None:
+            raise NotDispatched("interaction_drag_scope", "Drag mutation requires the owned UIA worker.")
+        if (request.verb != "physical_drag" or request.value != destination.identifier
+                or node.role != "button" or destination.role != "button"):
+            raise NotDispatched("interaction_drag_scope", "Prepared destination does not match the approved drag.")
+        self.service.interaction_physical_drag(
+            verify_window(window, self.service), _node_element(node), target,
+            destination=_node_element(destination), destination_identity=destination_identity,
+            expected_locator=_element(request.expected.locator), property_name=request.expected.property,
+            expected=request.expected.equals, timeout_sec=request.timeout_sec,
+            interaction_request=(receipt.surface.owner, receipt.request_id), interaction_payload=request.model_dump_json().encode("utf-8"),
+        )
+
+    def _dispatch_drag_worker(
+        self, binding: DesktopBinding, prepared: DesktopDragPrepared, node: UINode,
+        request: ActionRequest, receipt: ActionReceipt,
+    ) -> None:
+        if not OPERATION_RECOVERY.enabled:
+            raise NotDispatched("interaction_recovery_required", "Enable the recovery journal before dispatch.")
+        if binding.owned is None or binding.owned.poll() is not None or request.value != prepared.destination.identifier:
+            raise NotDispatched("interaction_drag_scope", "Approved drag destination or owned process changed.")
+        journal, generation = OPERATION_RECOVERY.interaction_worker_binding()
+        deadline = time.monotonic() + request.timeout_sec
+        call = worker.PhysicalDragDispatchCall(
+            window=binding.window, target=prepared.target, node=node, destination=prepared.destination,
+            destination_identity=prepared.destination_identity, request=request, receipt=receipt, journal=journal, generation=generation,
+        )
+        with RUNTIME_LIFECYCLE.mutation("interaction_desktop_action"), desktop_input_admission(timeout_sec=request.timeout_sec):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise NotDispatched("interaction_deadline", "Drag admission consumed the action deadline.")
+            try:
+                worker.call_worker(call, timeout_sec=remaining)
+            except ToolError as exc:
+                if isinstance(exc, NotDispatched) or exc.code == "process_cleanup_incomplete":
+                    raise
+                prior = OPERATION_RECOVERY.interaction_replay(
+                    receipt.surface.owner, receipt.request_id, request.model_dump_json().encode("utf-8"),
+                )
+                if prior is not None and prior["state"] == "succeeded" and prior["known_result"] == "verified":
+                    return
+                if prior is not None and prior["dispatch_stage"] == "may_dispatch":
+                    raise ToolError("process_cleanup_incomplete", "Physical drag cleanup could not be established.") from exc
+                raise
+
     def _dispatch_worker(
         self, binding: DesktopAttach, prepared: NativeUIATarget, node: UINode, request: ActionRequest, receipt: ActionReceipt,
     ) -> None:
@@ -583,7 +698,73 @@ class DesktopInteractionDriver:
                     time.sleep(.05)
                 raise TimeoutError("Window visual state was not verified.")
 
+    def _dispatch_switch(
+        self, binding: DesktopBinding, prepared: DesktopSwitchPrepared, node: UINode,
+        request: ActionRequest, receipt: ActionReceipt,
+    ) -> None:
+        from tools.desktop.interaction_window import activate_owned_window, require_switch_scope
+        from tools.desktop.native import foreground_identity
+
+        if not OPERATION_RECOVERY.enabled:
+            raise NotDispatched("interaction_recovery_required", "Enable the recovery journal before dispatch.")
+        deadline = time.monotonic() + request.timeout_sec
+        source = prepared.source
+        with desktop_input_admission(timeout_sec=request.timeout_sec):
+            fresh = self._bind_switch(binding, prepared.target, node, source)
+            if fresh.source_identity != prepared.source_identity or not self.is_owned_root_locator(binding, request.expected.locator):
+                raise NotDispatched("interaction_switch_scope", "Source or destination root identity changed.")
+            tick = require_switch_scope(source.window, binding.window)
+            if time.monotonic() >= deadline:
+                raise NotDispatched("interaction_deadline", "Window switch preconditions exceeded deadline.")
+            with native_uia_mutation(
+                "interaction_window_switch", prepared.target, interaction_request=(receipt.surface.owner, receipt.request_id),
+                interaction_payload=request.model_dump_json().encode("utf-8"),
+            ):
+                activate_owned_window(source.window, binding.window, tick, deadline)
+                consecutive = 0
+                expected = (binding.window.handle, binding.window.pid)
+                original = (source.window.handle, source.window.pid)
+                while time.monotonic() < deadline:
+                    if any(item.owned is None or item.owned.poll() is not None for item in (source, binding)):
+                        raise RuntimeError("An owned window process exited during switch.")
+                    if window_state(source.window) == "minimized" or window_state(binding.window) == "minimized":
+                        raise RuntimeError("Owned window state changed during switch.")
+                    actual = foreground_identity()
+                    if actual not in (original, expected):
+                        raise RuntimeError("Foreground changed to an unrelated window.")
+                    consecutive = consecutive + 1 if actual == expected else 0
+                    if consecutive >= 2:
+                        return
+                    time.sleep(.05)
+                raise TimeoutError("Foreground switch was not verified.")
+
     async def dispatch(self, binding: object, prepared: object, node: UINode, request: ActionRequest, receipt: ActionReceipt) -> None:
+        if isinstance(binding, DesktopBinding) and isinstance(prepared, DesktopDragPrepared):
+            if request.verb != "physical_drag" or prepared.destination.identifier != request.value:
+                raise NotDispatched("interaction_drag_scope", "Prepared drag does not authorize this request.")
+            try:
+                await await_settled(asyncio.create_task(
+                    asyncio.to_thread(self._dispatch_drag_worker, binding, prepared, node, request, receipt)))
+            except asyncio.CancelledError as exc:
+                if isinstance(exc.__cause__, NotDispatched):
+                    raise CancelledBeforeDispatch from exc
+                raise
+            return
+        if request.verb == "physical_drag":
+            raise NotDispatched("interaction_drag_scope", "Separately prepared native drag endpoints required.")
+        if isinstance(binding, DesktopBinding) and isinstance(prepared, DesktopSwitchPrepared):
+            if request.verb != "physical_switch":
+                raise NotDispatched("interaction_switch_scope", "Prepared window switch cannot authorize a different action.")
+            try:
+                await await_settled(asyncio.create_task(
+                    asyncio.to_thread(self._dispatch_switch, binding, prepared, node, request, receipt)))
+            except asyncio.CancelledError as exc:
+                if isinstance(exc.__cause__, NotDispatched):
+                    raise CancelledBeforeDispatch from exc
+                raise
+            return
+        if request.verb == "physical_switch":
+            raise NotDispatched("interaction_switch_scope", "A separately prepared source root is required.")
         if isinstance(binding, DesktopBinding) and isinstance(prepared, DesktopVisualPrepared):
             if request.verb != "visual_click" or binding.owned is None or binding.owned.poll() is not None:
                 raise NotDispatched("interaction_visual_scope", "Exact live owned visual action required.")

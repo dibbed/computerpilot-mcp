@@ -3,6 +3,8 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+mod interaction;
+
 const SPAN_BLOCK_BYTES: usize = 4096;
 
 fn changed_span(before: &[u8], after: &[u8]) -> usize {
@@ -110,6 +112,23 @@ fn computerpilot_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("API_VERSION", 1)?;
     module.add_function(wrap_pyfunction!(changed_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(scan_json_depth_utf8, module)?)?;
+    module.add("INTERACTION_CANDIDATE_API", 1)?;
+    for name in [
+        "INTERACTION_MATCH_REVISION",
+        "INTERACTION_REUSE_REVISION",
+        "INTERACTION_BATCH_REVISION",
+        "INTERACTION_CLIP_REVISION",
+        "INTERACTION_TRANSFORM_REVISION",
+        "INTERACTION_REDACTION_REVISION",
+    ] {
+        module.add(name, 1)?;
+    }
+    module.add_function(wrap_pyfunction!(interaction::interaction_batch_indices_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(interaction::geometry::interaction_clip_rects_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(interaction::geometry::interaction_transform_rects_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(interaction::image::interaction_redaction_mask_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(interaction::interaction_match_indices_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(interaction::interaction_reuse_indices_v1, module)?)?;
     Ok(())
 }
 

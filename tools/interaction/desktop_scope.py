@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from core.errors import ToolError
+from core.interaction.actions import ActionRequest
 from core.interaction.engine import InteractionEngine
 from core.interaction.models import DesktopAttach, DesktopLaunch, SurfaceRef
 
@@ -30,6 +31,14 @@ class DesktopScope:
             raise ToolError("interaction_wrong_owner", "Surface owner does not match the caller.")
         if surface.kind == "desktop" and surface not in self._refs:
             raise ToolError("interaction_surface_unsupported", "Desktop surface requires independent host admission.")
+
+    def require_action(self, owner: str, request: ActionRequest) -> None:
+        self.require(owner, request.target.surface)
+        if request.verb == "physical_switch" and not any(
+            ref.surface_id == request.value and ref.owner == owner and ref.epoch == request.target.surface.epoch
+            for ref in self._refs
+        ):
+            raise ToolError("interaction_switch_scope", "Source requires independent desktop transport admission.")
 
     async def open(self, owner: str, engine: InteractionEngine, profile: str) -> SurfaceRef:
         authorize = self._authorize

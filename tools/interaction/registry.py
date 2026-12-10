@@ -8,6 +8,7 @@ is accepted as a desktop acquisition grant.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
 
@@ -16,7 +17,7 @@ from pydantic import Field, ValidationError
 from core.client_auth import CURRENT_CLIENT
 from core.errors import ToolError
 from core.extensions.bridge import ExtensionMCPServer
-from core.interaction.actions import ActionRequest
+from core.interaction.actions import PHYSICAL_VERBS, ActionRequest
 from core.interaction.delta import SnapshotDelta
 from core.interaction.engine import InteractionEngine
 from core.interaction.models import BrowserOpen, Contract, Locator, OpaqueId, SurfaceRef
@@ -26,6 +27,7 @@ from core.tooling import MUTATING, OPEN_WORLD_WRITE, READ_ONLY, compact_errors
 from tools.interaction.desktop_scope import DesktopScope
 
 if TYPE_CHECKING:
+    from core.interaction.app_profiles import HostGoal
     from core.workflow_store import WorkflowStore
     from tools.interaction.desktop_scope import HostDesktop
     from tools.interaction.task_registry import HostApproval
@@ -59,8 +61,12 @@ async def _safe(operation: Awaitable[T]) -> T:
 def register(
     server: ExtensionMCPServer, get_engine: Callable[[], InteractionEngine | None],
     *, task_store: WorkflowStore | None = None, host_approve: HostApproval | None = None,
-    host_desktop: HostDesktop | None = None,
+    host_desktop: HostDesktop | None = None, allow_physical_pilot: bool = False, host_goal: HostGoal | None = None,
 ) -> None:
+    if host_goal is not None and (task_store is None or host_approve is None):
+        raise ValueError("Goal transport requires existing durable task authority and independent effect approval.")
+    if allow_physical_pilot and (host_desktop is None or host_approve is None or task_store is None):
+        raise ValueError("Physical pilot requires independent host admission and approval.")
     if host_desktop is not None and (task_store is None or host_approve is None):
         raise ValueError("Desktop transport requires independent host task admission and action approval.")
     desktop = DesktopScope(host_desktop)
@@ -144,9 +150,45 @@ def register(
     async def interaction_act(request: ActionRequest) -> dict[str, Any]:
         """Attempt one exact admitted action only after independent trusted local approval; never self-approve."""
         owner, engine = context()
-        desktop.require(owner, request.target.surface)
+        desktop.require_action(owner, request)
         receipt = await _safe(engine.act(owner, request))
         return {"ok": receipt.outcome == "verified", "receipt": receipt.model_dump(mode="json")}
+
+    if allow_physical_pilot and host_approve is not None:
+        review = host_approve
+
+        @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
+        @compact_errors("interaction_reviewed_physical_act")
+        async def interaction_reviewed_physical_act(request: ActionRequest) -> dict[str, Any]:
+            """Ask the independent local host to review one exact physical action; never auto-approve or replay."""
+            owner, engine = context()
+            if request.verb not in PHYSICAL_VERBS:
+                raise ToolError("interaction_unsupported", "This route is only for explicitly reviewed physical input.")
+            desktop.require_action(owner, request)
+            try:
+                previous = await _safe(engine.verify(owner, request))
+            except ToolError as exc:
+                if exc.code != "interaction_receipt_not_found":
+                    raise
+            else:
+                return {"ok": previous.outcome == "verified", "receipt": previous.model_dump(mode="json")}
+            try:
+                approved = await asyncio.wait_for(review(owner, request), timeout=30)
+            except TimeoutError:
+                raise ToolError("interaction_approval_required", "Independent host review expired.") from None
+            if approved is not True:
+                raise ToolError("interaction_approval_required", "Independent host did not approve this exact effect.")
+            current_owner, current_engine = context()
+            if current_owner != owner or current_engine is not engine:
+                raise ToolError("interaction_stale_surface", "Runtime or owner changed during independent review.")
+            desktop.require_action(owner, request)
+            with RUNTIME_LIFECYCLE.mutation("interaction_reviewed_physical_act"):
+                await _safe(engine.approve(owner, request))
+                try:
+                    receipt = await _safe(engine.act(owner, request))
+                finally:
+                    engine.revoke_approval(owner, request)
+            return {"ok": receipt.outcome == "verified", "receipt": receipt.model_dump(mode="json")}
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     @compact_errors("interaction_verify")
@@ -190,4 +232,4 @@ def register(
     if task_store is not None and host_approve is not None:
         from tools.interaction.task_registry import register_task_transport
 
-        register_task_transport(server, context, task_store, host_approve, require_surface=desktop.require)
+        register_task_transport(server, context, task_store, host_approve, require_surface=desktop.require, host_goal=host_goal)

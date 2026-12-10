@@ -49,6 +49,8 @@ class ObserveCall(Contract):
     kind: Literal["observe"] = "observe"
     window: DesktopAttach
     limit: Annotated[int, Field(ge=1, le=5000)]
+    semantic_only: bool = False
+    cache_properties: bool = False
 
 
 class PrepareCall(Contract):
@@ -80,6 +82,19 @@ class DispatchCall(Contract):
     generation: Annotated[str, Field(min_length=1, max_length=128)]
 
 
+class PhysicalDragDispatchCall(Contract):
+    kind: Literal["physical_drag_dispatch"] = "physical_drag_dispatch"
+    window: DesktopAttach
+    node: UINode
+    target: NativeUIATarget
+    destination: UINode
+    destination_identity: NativeUIATarget
+    request: ActionRequest
+    receipt: ActionReceipt
+    journal: Annotated[str, Field(min_length=1, max_length=32767)]
+    generation: Annotated[str, Field(min_length=1, max_length=128)]
+
+
 class VisualDispatchCall(Contract):
     kind: Literal["visual_dispatch"] = "visual_dispatch"
     window: DesktopAttach
@@ -92,7 +107,8 @@ class VisualDispatchCall(Contract):
 
 
 WorkerCall = Annotated[
-    ListCall | VerifyCall | ObserveCall | PrepareCall | CheckCall | CaptureCall | DispatchCall | VisualDispatchCall,
+    ListCall | VerifyCall | ObserveCall | PrepareCall | CheckCall | CaptureCall
+    | DispatchCall | VisualDispatchCall | PhysicalDragDispatchCall,
     Field(discriminator="kind"),
 ]
 _CALL: TypeAdapter[WorkerCall] = TypeAdapter(cast(Any, WorkerCall))
@@ -120,7 +136,7 @@ def call_worker(call: WorkerCall, *, timeout_sec: float = _READ_TIMEOUT) -> Any:
         raise ToolError("interaction_uia_worker_invalid", "UIA worker request exceeded its byte limit.")
     proc = spawn_owned_process(
         [sys.executable, "-E", "-s", "-m", "tools.desktop.interaction_worker"],
-        cwd=_ROOT, env=_environment(mutation=isinstance(call, (DispatchCall, VisualDispatchCall))),
+        cwd=_ROOT, env=_environment(mutation=isinstance(call, (DispatchCall, VisualDispatchCall, PhysicalDragDispatchCall))),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         creationflags=0x08000000 if os.name == "nt" else 0, require_native=True,
     )
@@ -176,7 +192,8 @@ def _execute(call: WorkerCall) -> Any:
     if isinstance(call, VerifyCall):
         return asdict(verify_window(call.window, service))
     if isinstance(call, ObserveCall):
-        return driver._observe(call.window, call.limit).model_dump(mode="json")
+        return driver._observe(call.window, call.limit, semantic_only=call.semantic_only,
+                               cache_properties=call.cache_properties).model_dump(mode="json")
     if isinstance(call, PrepareCall):
         return asdict(driver._prepare_sync(call.window, call.node))
     if isinstance(call, CheckCall):
@@ -196,6 +213,9 @@ def _execute(call: WorkerCall) -> Any:
     OPERATION_RECOVERY.attach_interaction_worker(Path(call.journal), call.generation)
     if isinstance(call, VisualDispatchCall):
         dispatch_visual(call.window, call.target, call.proof, call.request, call.receipt, service)
+    elif isinstance(call, PhysicalDragDispatchCall):
+        driver._dispatch_drag_sync(call.window, call.target, call.node, call.destination,
+                                   call.destination_identity, call.request, call.receipt)
     else:
         driver._dispatch_sync(call.window, call.target, call.node, call.request, call.receipt)
     return None

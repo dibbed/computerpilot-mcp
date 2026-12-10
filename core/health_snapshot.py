@@ -17,7 +17,7 @@ from mcp.server import MCPServer
 from core.config import SETTINGS, Settings
 from core.extensions.manager import empty_extension_health
 from core.extensions.models import LIMITS
-from core.native_acceleration import native_backend_status
+from core.native_acceleration import interaction_candidate_status, native_backend_status
 from core.platform import available_domains, detect_capabilities
 from core.recovery import OPERATION_RECOVERY
 from core.resource_health import collect_resource_metrics
@@ -235,6 +235,7 @@ async def collect_server_health(
         "operation_recovery": operation_recovery,
         "extensions": extensions,
         "native_backend": native_backend_status(),
+        "interaction_native_candidates": interaction_candidate_status(),
         "snapshot_schema_version": 1,
         "runtime_generation": os.environ.get("MCP_RUNTIME_GENERATION_ID", ""),
         "collected_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),

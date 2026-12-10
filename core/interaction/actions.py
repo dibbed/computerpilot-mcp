@@ -21,23 +21,25 @@ from core.interaction.models import Contract, Locator, OpaqueId, SurfaceRef, Tar
 Verb = Literal[
     "click", "fill", "select", "clear", "toggle", "double_click", "right_click", "focus", "hover",
     "expand", "collapse", "type", "press", "scroll", "confirm_accept", "confirm_dismiss", "drag", "upload", "download", "save",
-    "minimize", "restore", "visual_click", "physical_type", "physical_paste", "physical_press", "physical_hotkey", "physical_click",
+    "minimize", "restore", "visual_click", "physical_type", "physical_paste", "physical_press", "physical_hotkey",
+    "physical_click", "physical_switch", "physical_drag",
 ]
 ExpectationProperty = Literal[
     "text", "value", "name", "checked", "focused", "selected", "expanded", "url", "in_viewport", "file_sha256", "window_state",
+    "foreground",
 ]
 CONFIRM_VERBS = frozenset({"confirm_accept", "confirm_dismiss"})
 PHYSICAL_TEXT_VERBS = frozenset({"physical_type", "physical_paste"})
 PHYSICAL_KEY_VERBS = frozenset({"physical_press", "physical_hotkey"})
 PHYSICAL_EDIT_VERBS = PHYSICAL_TEXT_VERBS | PHYSICAL_KEY_VERBS
-PHYSICAL_VERBS = PHYSICAL_EDIT_VERBS | {"physical_click"}
+PHYSICAL_VERBS = PHYSICAL_EDIT_VERBS | {"physical_click", "physical_switch", "physical_drag"}
 PHYSICAL_PRESS_KEYS = frozenset({"Backspace", "Delete"})
 PHYSICAL_HOTKEYS = frozenset({"Ctrl+Z"})
 VALUE_VERBS = frozenset({
     "fill", "select", "toggle", "type", "press", "drag", "upload", "download", "save", "visual_click",
-}) | CONFIRM_VERBS | PHYSICAL_EDIT_VERBS
+}) | CONFIRM_VERBS | PHYSICAL_EDIT_VERBS | {"physical_switch", "physical_drag"}
 PRESS_KEYS = frozenset({"Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"})
-BOOLEAN_PROPERTIES = frozenset({"checked", "focused", "selected", "expanded", "in_viewport"})
+BOOLEAN_PROPERTIES = frozenset({"checked", "focused", "selected", "expanded", "in_viewport", "foreground"})
 
 
 class Expectation(Contract):
@@ -70,12 +72,20 @@ class ActionRequest(Contract):
             raise ValueError("Physical input requires a desktop surface")
         if self.verb in PHYSICAL_EDIT_VERBS and self.expected.property != "value":
             raise ValueError("Physical edit pilot requires an exact desktop value predicate")
-        if self.verb == "physical_click" and (
+        if self.verb in {"physical_click", "physical_drag"} and (
             self.expected.property not in {"name", "text"} or not self.expected.locator.identifier
             or not self.expected.locator.role or self.expected.locator.name is not None
             or self.expected.locator.text is not None or self.expected.locator.label is not None
         ):
-            raise ValueError("Physical click requires a stable structural effect locator")
+            raise ValueError("Physical pointer action requires a stable structural effect locator")
+        if (self.verb == "physical_switch") != (self.expected.property == "foreground"):
+            raise ValueError("Foreground predicate requires an exact owned window switch")
+        if self.verb == "physical_switch" and (
+            self.value is None or not re.fullmatch(r"[a-f0-9]{32}", self.value)
+            or self.value == self.target.surface.surface_id or self.expected.equals != "true"
+            or self.expected.locator != Locator(role="window", identifier="__cp_owned_window__")
+        ):
+            raise ValueError("Window switch requires a distinct owned source surface ID and exact root predicate")
         if self.verb in PHYSICAL_TEXT_VERBS and (
             not self.value or len(self.value) > 128
             or any(not ch.isprintable() and ch not in "\u200c\u200d" for ch in self.value)
@@ -100,7 +110,7 @@ class ActionRequest(Contract):
             raise ValueError("Window state predicate requires minimize or restore")
         if self.verb in {"minimize", "restore"} and self.expected.equals != ("minimized" if self.verb == "minimize" else "normal"):
             raise ValueError("Window action must verify its exact visual state")
-        if self.verb == "drag" and (not self.value or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", self.value)):
+        if self.verb in {"drag", "physical_drag"} and (not self.value or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", self.value)):
             raise ValueError("Drag requires an explicit destination test ID")
         if self.verb in CONFIRM_VERBS and (not self.value or len(self.value) > 1024):
             raise ValueError("Confirm requires the exact bounded dialog message")

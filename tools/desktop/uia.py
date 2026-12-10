@@ -107,6 +107,28 @@ class NativeUIABackend:
             },
         }
 
+    def semantic_observation_properties(self, element: Any) -> dict[str, Any]:
+        """N04 qualification only: omit four unused property reads per child.
+
+        Native identity, full capture geometry and mutation preparation never
+        use this compact projection. These are property accesses, not measured
+        COM RPC counts; provider implementation may batch or cache internally.
+        """
+        return {
+            "name": str(element.Name or ""),
+            "automation_id": str(element.AutomationId or ""),
+            "control_type": str(element.ControlTypeName or ""),
+            "enabled": bool(element.IsEnabled),
+        }
+
+    def cached_observation_reader(self) -> Callable[[Any], dict[str, Any]]:
+        # The installed uiautomation implementation exposes its COM client
+        # and Control.Element. Keep this experiment in the existing one-shot
+        # apartment; never cache a COM element across operations or threads.
+        from uiautomation import uiautomation as auto
+
+        return _cached_semantic_reader(auto)
+
     def invoke(self, element: Any) -> None:
         try:
             element.GetInvokePattern().Invoke()
@@ -130,6 +152,36 @@ class NativeUIABackend:
             element.GetSelectionItemPattern().Select()
         except Exception as exc:
             raise ToolError("uia_pattern_unsupported", "Element does not support the SelectionItem pattern.") from exc
+
+
+def _cached_semantic_reader(automation: Any) -> Callable[[Any], dict[str, Any]]:
+    client = automation._AutomationClient.instance().IUIAutomation
+    request = client.CreateCacheRequest()
+    request.TreeScope = 1  # TreeScope_Element only, never unbounded subtree cache.
+    request.TreeFilter = client.RawViewCondition
+    request.AutomationElementMode = 0  # Cache-only result; no actionable COM identity.
+    properties = automation.PropertyId
+    for property_id in (
+        properties.NameProperty, properties.AutomationIdProperty, properties.ControlTypeProperty,
+        properties.IsEnabledProperty, properties.IsPasswordProperty, properties.IsOffscreenProperty,
+    ):
+        request.AddProperty(property_id)
+
+    def read(element: Any) -> dict[str, Any]:
+        cached = element.Element.BuildUpdatedCache(request)
+        if not cached:
+            raise ToolError("interaction_uia_cache_unavailable", "Native property cache could not be established.")
+        password = bool(cached.CachedIsPassword)
+        return {
+            "name": "" if password else str(cached.CachedName or ""),
+            "automation_id": str(cached.CachedAutomationId or ""),
+            "control_type": automation.ControlTypeNames[cached.CachedControlType],
+            "enabled": bool(cached.CachedIsEnabled),
+            "_cached_password": password,
+            "_cached_offscreen": bool(cached.CachedIsOffscreen),
+        }
+
+    return read
 
 
 _UIA_RESULT = TypeVar("_UIA_RESULT")
@@ -257,8 +309,22 @@ class UIAutomationService:
         offset: int = 0,
         limit: int | None = None,
         interaction: bool = False,
+        semantic_observation_only: bool = False,
+        cache_observation_properties: bool = False,
     ) -> tuple[list[tuple[Any, dict[str, Any]]], int]:
         """Count every match but retain only the requested bounded result window."""
+        if semantic_observation_only and (not interaction or locator != ElementLocator()):
+            raise ValueError("Compact property projection is only for full read-only observation")
+        backend = self.backend
+        if cache_observation_properties:
+            if not semantic_observation_only or not isinstance(backend, NativeUIABackend):
+                raise ValueError("CacheRequest is limited to the native compact observation experiment")
+            child_properties = backend.cached_observation_reader()
+        else:
+            child_properties = (
+                backend.semantic_observation_properties
+                if semantic_observation_only and isinstance(backend, NativeUIABackend) else backend.properties
+            )
         if interaction:
             root, window_values = self._interaction_root(window)
         else:
@@ -274,7 +340,7 @@ class UIAutomationService:
             if visited > max_nodes:
                 raise ToolError("uia_traversal_limit", f"UI traversal exceeded {max_nodes} nodes.")
             try:
-                values = window_values if depth == 0 else self.backend.properties(element)
+                values = window_values if depth == 0 else child_properties(element)
             except Exception as exc:
                 if interaction or not _transient_uia_error(exc):
                     raise
@@ -438,16 +504,22 @@ class UIAutomationService:
         raise NotDispatched("interaction_unsupported", "Unsupported native UIA action.")
 
     @_uia_thread
-    def interaction_snapshot(self, window: WindowLocator, *, limit: int) -> dict[str, Any]:
+    def interaction_snapshot(
+        self, window: WindowLocator, *, limit: int, semantic_only: bool = False, cache_properties: bool = False,
+    ) -> dict[str, Any]:
         """Native observation without exposing editable values or password names."""
-        page, total = self._find_raw(window, ElementLocator(), limit=limit, max_depth=32, interaction=True)
+        page, total = self._find_raw(window, ElementLocator(), limit=limit, max_depth=32, interaction=True,
+                                     semantic_observation_only=semantic_only, cache_observation_properties=cache_properties)
         items = []
         for element, values in page:
             item = self._snapshot(values)
             item["ancestors"] = values["_ancestors"]
             password = bool(element.IsPassword)
+            offscreen = bool(element.IsOffscreen)
+            if cache_properties and (values.get("_cached_password") != password or values.get("_cached_offscreen") != offscreen):
+                raise ToolError("interaction_uia_cache_stale", "Cached visibility or sensitivity changed during observation.")
             item["is_password"] = password
-            item["offscreen"] = bool(element.IsOffscreen)
+            item["offscreen"] = offscreen
             if password:
                 item["name"] = ""
             else:
@@ -648,6 +720,54 @@ class UIAutomationService:
                         return
                     time.sleep(.05)
                 raise TimeoutError("Physical click effect was not verified.")
+
+    @_uia_thread
+    def interaction_physical_drag(
+        self, window: WindowLocator, locator: ElementLocator, prepared: NativeUIATarget,
+        *, destination: ElementLocator, destination_identity: NativeUIATarget,
+        expected_locator: ElementLocator, property_name: str, expected: str, timeout_sec: float,
+        interaction_request: tuple[str, str], interaction_payload: bytes,
+    ) -> None:
+        from tools.desktop.interaction_physical import (
+            drag_guarded,
+            last_input_tick,
+            pointer_coordinates,
+            require_drag_targets,
+        )
+
+        if locator.control_type != "ButtonControl" or destination.control_type != "ButtonControl" or property_name not in {"name", "text"}:
+            raise NotDispatched("interaction_drag_scope", "Physical drag pilot requires two native buttons and an exact text effect.")
+        deadline = time.monotonic() + timeout_sec
+        with desktop_input_admission(timeout_sec=timeout_sec), pointer_coordinates():
+            _, current = self._interaction_target(window, locator)
+            _, other = self._interaction_target(window, destination)
+            _, oracle = self._interaction_target(window, expected_locator)
+            if current != prepared or other != destination_identity or current == other or oracle in (current, other):
+                raise NotDispatched("interaction_drag_scope", "Exact source, destination and separate effect identities required.")
+            if self._interaction_expected(window, expected_locator, property_name, expected, identity=oracle):
+                raise NotDispatched("interaction_expectation_already_true", "Expected drag effect already exists.")
+            points = require_drag_targets(current, other)
+            tick = last_input_tick()
+            if time.monotonic() >= deadline:
+                raise NotDispatched("interaction_deadline", "Drag preconditions consumed the deadline.")
+            with native_uia_mutation(
+                "interaction_physical_drag", current, interaction_request=interaction_request, interaction_payload=interaction_payload,
+            ):
+                _, fresh_source = self._interaction_target(window, locator)
+                _, fresh_destination = self._interaction_target(window, destination)
+                if fresh_source != current or fresh_destination != other:
+                    raise RuntimeError("Drag endpoint identity changed at dispatch.")
+                drag_guarded(current, other, points, tick, deadline)
+                consecutive = 0
+                while time.monotonic() < deadline:
+                    if require_drag_targets(current, other) != points:
+                        raise RuntimeError("Drag endpoints changed during verification.")
+                    matched = self._interaction_expected(window, expected_locator, property_name, expected, identity=oracle)
+                    consecutive = consecutive + 1 if matched else 0
+                    if consecutive >= 2:
+                        return
+                    time.sleep(.05)
+                raise TimeoutError("Physical drag effect was not verified.")
 
     @_uia_thread
     def interaction_save_notepad(

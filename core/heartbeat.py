@@ -46,8 +46,11 @@ def _start_interaction_preview(server: Any) -> None:
 
             require_windows()
             drivers["desktop"] = DesktopInteractionDriver()
+        physical = getattr(server, "interaction_physical_enabled", False) is True
         server.interaction_engine = InteractionEngine(
-            drivers, recovery=OPERATION_RECOVERY, policy=native_policy(drivers.keys()),
+            drivers, recovery=OPERATION_RECOVERY,
+            policy=native_policy(drivers.keys(), allow_physical_pilot=physical),
+            allow_physical_pilot=physical,
         )
 
 

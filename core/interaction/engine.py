@@ -6,7 +6,8 @@ import asyncio
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -56,6 +57,12 @@ class TransferDriver(InteractionDriver, Protocol):
 @runtime_checkable
 class DragDriver(ActionDriver, Protocol):
     async def bind_drag(self, binding: object, prepared: object, node: UINode, destination: UINode) -> object: ...
+
+
+@runtime_checkable
+class WindowSwitchDriver(ActionDriver, Protocol):
+    async def bind_switch(self, binding: object, prepared: object, node: UINode, source: object) -> object: ...
+    def switch_source_matches(self, prepared: object, source: object) -> bool: ...
 
 
 @runtime_checkable
@@ -171,6 +178,27 @@ class InteractionEngine:
         if record.closed:
             raise ToolError("interaction_stale_surface", "Surface is closed.")
 
+    @asynccontextmanager
+    async def _action_records(self, record: _Surface, request: ActionRequest) -> AsyncIterator[_Surface | None]:
+        if request.verb != "physical_switch":
+            async with record.lock:
+                yield None
+            return
+        source = self._surfaces.get(request.value or "")
+        if (
+            source is None or source is record or source.ref.owner != record.ref.owner
+            or source.ref.epoch != record.ref.epoch or source.ref.kind != "desktop"
+            or record.ref.kind != "desktop" or source.driver is not record.driver
+            or not isinstance(record.driver, WindowSwitchDriver)
+        ):
+            raise ToolError("interaction_switch_scope", "A distinct live owned source surface is required.")
+        first, second = sorted((source, record), key=lambda item: item.ref.surface_id)
+        async with first.lock, second.lock:
+            self._check_live(source)
+            if source.uncertain or self._surfaces.get(source.ref.surface_id) is not source:
+                raise ToolError("interaction_switch_scope", "The source surface is no longer safe to switch.")
+            yield source
+
     @staticmethod
     async def _discard(record: _Surface) -> None:
         prepared = record.prepared
@@ -253,6 +281,26 @@ class InteractionEngine:
             if not isinstance(identity, str) or not re.fullmatch(r"[a-f0-9]{64}", identity):
                 raise ToolError("interaction_profile_unavailable", "Native profile identity is invalid.")
             return identity
+
+    async def check_profile_context(self, owner: str, ref: SurfaceRef, expected: Expectation) -> bool:
+        """Trusted bounded predicate without replacing a prepared target.
+
+        This is a read-only context check, not an action authorization. The
+        adapter still revalidates the prepared target at native dispatch.
+        """
+        locator = expected.locator
+        if (
+            not locator.identifier or locator.role not in {"text", "button", "heading", "window", "listitem"}
+            or any(value is not None for value in (locator.name, locator.text, locator.label))
+            or expected.property not in {"name", "text"}
+        ):
+            raise ToolError("interaction_profile_scope", "Context marker must be an exact structural public predicate.")
+        record = self._lookup(owner, ref)
+        async with record.lock:
+            self._check_live(record)
+            if record.uncertain or not isinstance(record.driver, CheckpointDriver):
+                raise ToolError("interaction_checkpoint_unavailable", "Live context verification is unavailable.")
+            return await record.driver.check_expected(record.binding, expected)
 
     async def check_checkpoint(self, owner: str, ref: SurfaceRef, expected: Expectation) -> bool:
         """Trusted local read-only verification; never an action grant or replay."""
@@ -459,11 +507,14 @@ class InteractionEngine:
             )
         ):
             raise ToolError("interaction_offscreen_scroll_only", "An offscreen target is prepared only for exact scroll into view.")
-        if request.verb == "drag":
+        if request.verb in {"drag", "physical_drag"}:
             matches = tuple(candidate for candidate in record.observation.nodes if candidate.identifier == request.value)
+            expected_kind = "browser" if request.verb == "drag" else "desktop"
             if (
-                record.ref.kind != "browser" or node.frame or len(matches) != 1 or matches[0].ref == node.ref
+                record.ref.kind != expected_kind or record.observation.truncated or node.frame
+                or len(matches) != 1 or matches[0].ref == node.ref
                 or matches[0].frame or not matches[0].visible or not matches[0].enabled or matches[0].sensitive
+                or (request.verb == "physical_drag" and (node.role != "button" or matches[0].role != "button"))
             ):
                 raise ToolError("interaction_drag_scope", "Drag requires a unique eligible destination in the same root snapshot.")
         return record.prepared
@@ -572,7 +623,7 @@ class InteractionEngine:
     async def approve(self, owner: str, request: ActionRequest) -> None:
         """Trusted local operator boundary. Never exposed as an MCP/model tool."""
         record = self._lookup(owner, request.target.surface)
-        async with record.lock:
+        async with self._action_records(record, request) as source:
             self._check_live(record)
             target, node, prepared = self._prepared(record, request)
             if self._durable_receipt(owner, request) is not None:
@@ -585,11 +636,16 @@ class InteractionEngine:
                 self._policy.require_physical(request)
             elif self._policy is not None:
                 self._policy.require_semantic(request)
-            if request.verb == "drag":
+            if request.verb in {"drag", "physical_drag"}:
                 if not isinstance(record.driver, DragDriver) or record.observation is None:
                     raise ToolError("interaction_unsupported", "The backend does not support prepared drag endpoints.")
                 destination = next(n for n in record.observation.nodes if n.identifier == request.value)
                 prepared = await record.driver.bind_drag(record.binding, prepared, node, destination)
+                record.prepared = (target, node, prepared)
+            if source is not None:
+                if not isinstance(record.driver, WindowSwitchDriver):
+                    raise ToolError("interaction_switch_scope", "Window switch driver unavailable.")
+                prepared = await record.driver.bind_switch(record.binding, prepared, node, source.binding)
                 record.prepared = (target, node, prepared)
             self._actions.approve(owner, request)
 
@@ -613,12 +669,15 @@ class InteractionEngine:
             return previous
         # An exact old request is a read of a durable receipt, never permission
         # to act on a stale surface. A different payload still fails closed.
-        if request.target.surface.epoch != self._epoch or request.target.surface.surface_id not in self._surfaces:
+        if (
+            request.verb == "physical_switch" or request.target.surface.epoch != self._epoch
+            or request.target.surface.surface_id not in self._surfaces
+        ):
             durable = self._durable_receipt(owner, request)
             if durable is not None:
                 return durable
         record = self._lookup(owner, request.target.surface)
-        async with record.lock:
+        async with self._action_records(record, request) as source:
             previous = self._actions.prior(owner, request)
             if previous is not None:
                 return previous
@@ -637,6 +696,16 @@ class InteractionEngine:
                 self._policy.require_physical(request)
             elif self._policy is not None:
                 self._policy.require_semantic(request)
+            # A switch invalidates both surfaces and holds their locks through
+            # the native effect, verification and cleanup.
+            if source is not None:
+                self._actions.require_approved(owner, request)
+                if not isinstance(record.driver, WindowSwitchDriver) or not record.driver.switch_source_matches(prepared, source.binding):
+                    raise ToolError("interaction_switch_scope", "Prepared source does not match the approved source.")
+                await self._discard(source)
+                source.observation = None
+                source.context_base = None
+                record.context_base = None
             receipt = self._actions.begin(owner, request)
             record.observation = None
             started = time.monotonic()
@@ -685,10 +754,14 @@ class InteractionEngine:
                 self._actions.finish(owner, receipt)
                 if receipt.outcome == "uncertain":
                     record.uncertain = True
+                if record.uncertain and source is not None:
+                    source.uncertain = True
                 try:
                     await self._discard(record)
                 except Exception as exc:
                     record.uncertain = True
+                    if source is not None:
+                        source.uncertain = True
                     raise ToolError("interaction_cleanup_failed", "Action receipt retained; surface cleanup failed.") from exc
             return receipt
 

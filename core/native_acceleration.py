@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from collections.abc import Callable
 from functools import cache
 from importlib import import_module
 from importlib.machinery import SourceFileLoader
@@ -26,6 +27,10 @@ class NativeKernels(Protocol):
 
 class NativeBackendUnavailable(RuntimeError):
     """An explicitly requested native backend cannot be used."""
+
+
+class NativeCandidateExecutionError(RuntimeError):
+    """An explicit pure candidate failed; no alternate execution is attempted."""
 
 
 _MANAGED_IMPORT_LOCK = threading.RLock()
@@ -112,6 +117,9 @@ def _load_native(mode: str) -> NativeKernels | None:
         return None
     if mode not in {"auto", "rust"}:
         raise NativeBackendUnavailable("MCP_NATIVE_BACKEND must be python, auto, or rust.")
+    for key in tuple(_candidate_observations):
+        if key[0] == mode:
+            _candidate_observations.pop(key, None)
     try:
         module = _import_native()
         if (
@@ -135,3 +143,80 @@ def _load_native(mode: str) -> NativeKernels | None:
 def native_kernels() -> NativeKernels | None:
     """Load only on an eligible execution path; cache until restart."""
     return _load_native(_backend_mode())
+
+# Candidate capabilities are deliberately separate from the stable ABI v1
+# loader. An old wheel remains compatible with its two existing kernels.
+_INTERACTION_CANDIDATES = {
+    "interaction_match_indices_v1": "INTERACTION_MATCH_REVISION",
+    "interaction_reuse_indices_v1": "INTERACTION_REUSE_REVISION",
+    "interaction_batch_indices_v1": "INTERACTION_BATCH_REVISION",
+    "interaction_clip_rects_v1": "INTERACTION_CLIP_REVISION",
+    "interaction_transform_rects_v1": "INTERACTION_TRANSFORM_REVISION",
+    "interaction_redaction_mask_v1": "INTERACTION_REDACTION_REVISION",
+}
+_candidate_observations: dict[tuple[str, str], str] = {}
+
+
+def interaction_candidate_status() -> dict[str, object]:
+    """Report observed capabilities, never import or imply production activation."""
+    backend = native_backend_status()
+    mode = _backend_mode()
+    state = backend["state"]
+    return {
+        "production_enabled": False,
+        "api_revision": 1,
+        "capabilities": {
+            name: {
+                "required_revision": 1,
+                "state": (
+                    "disabled" if mode == "python" else
+                    "invalid" if state == "invalid" else
+                    "backend_unavailable" if state in {"fallback", "unavailable"} else
+                    _candidate_observations.get((mode, name), "not_probed") if state == "active" else
+                    "not_initialized"
+                ),
+            }
+            for name in _INTERACTION_CANDIDATES
+        },
+    }
+
+
+def interaction_candidate_kernel(name: str) -> Callable[[bytes], object]:
+    """Explicit qualification only: negotiate one symbol/revision, never fall back.
+
+    This is not an environment switch for production interaction. The caller
+    must use the authoritative Python path unless performing a reviewed experiment.
+    """
+    revision_name = _INTERACTION_CANDIDATES.get(name)
+    if revision_name is None:
+        raise ValueError("Unknown interaction candidate")
+    mode = _backend_mode()
+    kernels = native_kernels()
+    if kernels is None:
+        raise NativeBackendUnavailable("Explicit native interaction qualification requires a Rust wheel.")
+    revision = getattr(kernels, revision_name, None)
+    api = getattr(kernels, "INTERACTION_CANDIDATE_API", None)
+    function = getattr(kernels, name, None)
+    if type(api) is not int or api != 1 or type(revision) is not int or revision != 1 or not callable(function):
+        _candidate_observations[(mode, name)] = "incompatible"
+        raise NativeBackendUnavailable("Requested interaction candidate capability or revision is unavailable.")
+    _candidate_observations[(mode, name)] = "available_for_qualification"
+    selected = cast(Callable[[bytes], object], function)
+
+    def invoke(packet: bytes) -> object:
+        if type(packet) is not bytes or len(packet) > 16 * 1024 * 1024:
+            raise ValueError("Invalid bounded interaction candidate packet.")
+        try:
+            return selected(packet)
+        except ValueError:
+            raise
+        except BaseException as exc:
+            # PyO3 panic exceptions are BaseException, not ordinary Exception.
+            # Do not translate caller cancellation, exit or interrupts.
+            if isinstance(exc, Exception) or (
+                type(exc).__name__ == "PanicException" and type(exc).__module__ == "pyo3_runtime"
+            ):
+                raise NativeCandidateExecutionError("Native interaction candidate execution failed; no fallback.") from None
+            raise
+
+    return invoke
