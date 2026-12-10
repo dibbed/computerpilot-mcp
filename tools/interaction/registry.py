@@ -58,6 +58,45 @@ async def _safe(operation: Awaitable[T]) -> T:
         raise ToolError("interaction_driver_error", "The native interaction operation could not be completed.") from None
 
 
+def _register_physical(
+    server: ExtensionMCPServer, context: Callable[[], tuple[str, InteractionEngine]],
+    desktop: DesktopScope, review: HostApproval,
+) -> None:
+    @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
+    @compact_errors("interaction_reviewed_physical_act")
+    async def interaction_reviewed_physical_act(request: ActionRequest) -> dict[str, Any]:
+        """Ask the independent local host to review one exact physical action; never auto-approve or replay."""
+        owner, engine = context()
+        if request.verb not in PHYSICAL_VERBS:
+            raise ToolError("interaction_unsupported", "This route is only for explicitly reviewed physical input.")
+        desktop.require_action(owner, request)
+        try:
+            previous = await _safe(engine.verify(owner, request))
+        except ToolError as exc:
+            if exc.code != "interaction_receipt_not_found":
+                raise
+        else:
+            return {"ok": previous.outcome == "verified", "receipt": previous.model_dump(mode="json")}
+        try:
+            approved = await asyncio.wait_for(review(owner, request), timeout=30)
+        except TimeoutError:
+            raise ToolError("interaction_approval_required", "Independent host review expired.") from None
+        if approved is not True:
+            raise ToolError("interaction_approval_required", "Independent host did not approve this exact effect.")
+        current_owner, current_engine = context()
+        if current_owner != owner or current_engine is not engine:
+            raise ToolError("interaction_stale_surface", "Runtime or owner changed during independent review.")
+        desktop.require_action(owner, request)
+        with RUNTIME_LIFECYCLE.mutation("interaction_reviewed_physical_act"):
+            await _safe(engine.approve(owner, request))
+            try:
+                receipt = await _safe(engine.act(owner, request))
+            finally:
+                engine.revoke_approval(owner, request)
+        return {"ok": receipt.outcome == "verified", "receipt": receipt.model_dump(mode="json")}
+
+
+
 def register(
     server: ExtensionMCPServer, get_engine: Callable[[], InteractionEngine | None],
     *, task_store: WorkflowStore | None = None, host_approve: HostApproval | None = None,
@@ -155,40 +194,7 @@ def register(
         return {"ok": receipt.outcome == "verified", "receipt": receipt.model_dump(mode="json")}
 
     if allow_physical_pilot and host_approve is not None:
-        review = host_approve
-
-        @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
-        @compact_errors("interaction_reviewed_physical_act")
-        async def interaction_reviewed_physical_act(request: ActionRequest) -> dict[str, Any]:
-            """Ask the independent local host to review one exact physical action; never auto-approve or replay."""
-            owner, engine = context()
-            if request.verb not in PHYSICAL_VERBS:
-                raise ToolError("interaction_unsupported", "This route is only for explicitly reviewed physical input.")
-            desktop.require_action(owner, request)
-            try:
-                previous = await _safe(engine.verify(owner, request))
-            except ToolError as exc:
-                if exc.code != "interaction_receipt_not_found":
-                    raise
-            else:
-                return {"ok": previous.outcome == "verified", "receipt": previous.model_dump(mode="json")}
-            try:
-                approved = await asyncio.wait_for(review(owner, request), timeout=30)
-            except TimeoutError:
-                raise ToolError("interaction_approval_required", "Independent host review expired.") from None
-            if approved is not True:
-                raise ToolError("interaction_approval_required", "Independent host did not approve this exact effect.")
-            current_owner, current_engine = context()
-            if current_owner != owner or current_engine is not engine:
-                raise ToolError("interaction_stale_surface", "Runtime or owner changed during independent review.")
-            desktop.require_action(owner, request)
-            with RUNTIME_LIFECYCLE.mutation("interaction_reviewed_physical_act"):
-                await _safe(engine.approve(owner, request))
-                try:
-                    receipt = await _safe(engine.act(owner, request))
-                finally:
-                    engine.revoke_approval(owner, request)
-            return {"ok": receipt.outcome == "verified", "receipt": receipt.model_dump(mode="json")}
+        _register_physical(server, context, desktop, host_approve)
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     @compact_errors("interaction_verify")

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 from pydantic import Field
 
@@ -24,6 +24,59 @@ from tools.interaction.registry import PlanInput, _safe
 from tools.interaction.task_transport_runtime import TaskTransportRuntime
 
 HostApproval = Callable[[str, ActionRequest], Awaitable[bool]]
+
+
+class _PrepareReviewed(Protocol):
+    def __call__(
+        self, task_id: str, spec: PlanSpec, surfaces: dict[str, SurfaceRef], pause_after: int | None,
+        *, reviewed: ReviewedGoalBinding | None = None, reviewed_refs: dict[str, SurfaceRef] | None = None,
+    ) -> tuple[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]]]: ...
+
+
+def _register_goal(
+    server: ExtensionMCPServer, context: Callable[[], tuple[str, InteractionEngine]],
+    runtime: TaskTransportRuntime, require_surface: Callable[[str, SurfaceRef], None],
+    resolve_goal: HostGoal, prepare_spec: _PrepareReviewed,
+    start_prepared: Callable[[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]]], dict[str, Any]],
+) -> None:
+    @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
+    @compact_errors("interaction_goal_start")
+    async def interaction_goal_start(
+        task_id: OpaqueId, profile: Alias, goal: GoalSpec,
+        surfaces: Annotated[dict[Alias, SurfaceRef], Field(min_length=1, max_length=16)],
+        pause_after: Annotated[int | None, Field(ge=1, le=16)] = None,
+    ) -> dict[str, Any]:
+        """Submit a goal against a host-reviewed profile, never a caller-provided operation catalog."""
+        owner, engine = context()
+        if not runtime.available:
+            raise ToolError("interaction_task_unavailable", "The host task transport is not running.")
+        refs = dict(surfaces)
+        for ref in refs.values():
+            require_surface(owner, ref)
+        review_budget = min(30.0, goal.deadline_sec / 4)
+
+        async def review_binding() -> ReviewedGoalBinding:
+            binding = await resolve_goal(owner, profile, goal, dict(refs))
+            if not isinstance(binding, ReviewedGoalBinding) or binding.profile.profile_id != profile:
+                raise ToolError("interaction_goal_scope", "The independent host did not approve this exact profile.")
+            binding = binding.validated()
+            await binding.require_all(engine, owner, refs)
+            return binding
+
+        try:
+            binding = await asyncio.wait_for(review_binding(), timeout=review_budget)
+        except TimeoutError:
+            raise ToolError("interaction_goal_timeout", "Trusted profile review exceeded the goal budget.") from None
+        bounded = GoalSpec.model_validate({**goal.model_dump(), "deadline_sec": goal.deadline_sec - review_budget})
+        spec = await _safe(compile_program(bounded, binding.planner, binding.profile.program, owner, refs))
+        current_owner, current_engine = context()
+        if current_owner != owner or current_engine is not engine or not runtime.available:
+            raise ToolError("interaction_stale_surface", "Runtime changed during goal review.")
+        used = {name: ref for name, ref in refs.items() if any(step.surface == name for step in spec.steps)}
+        with RUNTIME_LIFECYCLE.mutation("interaction_goal_start"):
+            created, execute = prepare_spec(task_id, spec, used, pause_after, reviewed=binding, reviewed_refs=refs)
+            return start_prepared(created, execute)
+
 
 
 def register_task_transport(
@@ -85,45 +138,7 @@ def register_task_transport(
         return {**status(created), "accepted": True}
 
     if host_goal is not None:
-        resolve_goal = host_goal
-
-        @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
-        @compact_errors("interaction_goal_start")
-        async def interaction_goal_start(
-            task_id: OpaqueId, profile: Alias, goal: GoalSpec,
-            surfaces: Annotated[dict[Alias, SurfaceRef], Field(min_length=1, max_length=16)],
-            pause_after: Annotated[int | None, Field(ge=1, le=16)] = None,
-        ) -> dict[str, Any]:
-            """Submit a goal against a host-reviewed profile, never a caller-provided operation catalog."""
-            owner, engine = context()
-            if not runtime.available:
-                raise ToolError("interaction_task_unavailable", "The host task transport is not running.")
-            refs = dict(surfaces)
-            for ref in refs.values():
-                require_surface(owner, ref)
-            review_budget = min(30.0, goal.deadline_sec / 4)
-
-            async def review_binding() -> ReviewedGoalBinding:
-                binding = await resolve_goal(owner, profile, goal, dict(refs))
-                if not isinstance(binding, ReviewedGoalBinding) or binding.profile.profile_id != profile:
-                    raise ToolError("interaction_goal_scope", "The independent host did not approve this exact profile.")
-                binding = binding.validated()
-                await binding.require_all(engine, owner, refs)
-                return binding
-
-            try:
-                binding = await asyncio.wait_for(review_binding(), timeout=review_budget)
-            except TimeoutError:
-                raise ToolError("interaction_goal_timeout", "Trusted profile review exceeded the goal budget.") from None
-            bounded = GoalSpec.model_validate({**goal.model_dump(), "deadline_sec": goal.deadline_sec - review_budget})
-            spec = await _safe(compile_program(bounded, binding.planner, binding.profile.program, owner, refs))
-            current_owner, current_engine = context()
-            if current_owner != owner or current_engine is not engine or not runtime.available:
-                raise ToolError("interaction_stale_surface", "Runtime changed during goal review.")
-            used = {name: ref for name, ref in refs.items() if any(step.surface == name for step in spec.steps)}
-            with RUNTIME_LIFECYCLE.mutation("interaction_goal_start"):
-                created, execute = prepare_spec(task_id, spec, used, pause_after, reviewed=binding, reviewed_refs=refs)
-                return start_prepared(created, execute)
+        _register_goal(server, context, runtime, require_surface, host_goal, prepare_spec, start_prepared)
 
     @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
     @compact_errors("interaction_task_start")

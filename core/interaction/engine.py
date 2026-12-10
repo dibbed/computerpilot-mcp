@@ -681,6 +681,40 @@ class InteractionEngine:
             self._prepared(record, request)
             self._actions.require_approved(owner, request)
 
+    async def _prepare_switch_dispatch(
+        self, owner: str, request: ActionRequest, record: _Surface, source: _Surface | None, prepared: object,
+    ) -> None:
+        # A switch invalidates both surfaces and holds their locks through
+        # the native effect, verification and cleanup.
+        if source is not None:
+            self._actions.require_approved(owner, request)
+            if not isinstance(record.driver, WindowSwitchDriver) or not record.driver.switch_source_matches(prepared, source.binding):
+                raise ToolError("interaction_switch_scope", "Prepared source does not match the approved source.")
+            await self._discard(source)
+            source.observation = None
+            source.context_base = None
+            record.context_base = None
+
+    async def _finish_dispatch(
+        self, owner: str, record: _Surface, source: _Surface | None,
+        receipt: ActionReceipt, durable_result: bool, started: float,
+    ) -> ActionReceipt:
+        if not durable_result:
+            receipt = receipt.model_copy(update={"elapsed_ms": (time.monotonic() - started) * 1000})
+        self._actions.finish(owner, receipt)
+        if receipt.outcome == "uncertain":
+            record.uncertain = True
+        if record.uncertain and source is not None:
+            source.uncertain = True
+        try:
+            await self._discard(record)
+        except Exception as exc:
+            record.uncertain = True
+            if source is not None:
+                source.uncertain = True
+            raise ToolError("interaction_cleanup_failed", "Action receipt retained; surface cleanup failed.") from exc
+        return receipt
+
     async def act(self, owner: str, request: ActionRequest) -> ActionReceipt:
         if owner != request.target.surface.owner:
             raise ToolError("interaction_wrong_owner", "Surface owner does not match the caller.")
@@ -716,16 +750,7 @@ class InteractionEngine:
                 self._policy.require_physical(request)
             elif self._policy is not None:
                 self._policy.require_semantic(request)
-            # A switch invalidates both surfaces and holds their locks through
-            # the native effect, verification and cleanup.
-            if source is not None:
-                self._actions.require_approved(owner, request)
-                if not isinstance(record.driver, WindowSwitchDriver) or not record.driver.switch_source_matches(prepared, source.binding):
-                    raise ToolError("interaction_switch_scope", "Prepared source does not match the approved source.")
-                await self._discard(source)
-                source.observation = None
-                source.context_base = None
-                record.context_base = None
+            await self._prepare_switch_dispatch(owner, request, record, source, prepared)
             receipt = self._actions.begin(owner, request)
             record.observation = None
             started = time.monotonic()
@@ -769,20 +794,7 @@ class InteractionEngine:
                     ) else "effect_not_verified"
                     receipt = receipt.model_copy(update={"outcome": "uncertain", "evidence": evidence})
             finally:
-                if not durable_result:
-                    receipt = receipt.model_copy(update={"elapsed_ms": (time.monotonic() - started) * 1000})
-                self._actions.finish(owner, receipt)
-                if receipt.outcome == "uncertain":
-                    record.uncertain = True
-                if record.uncertain and source is not None:
-                    source.uncertain = True
-                try:
-                    await self._discard(record)
-                except Exception as exc:
-                    record.uncertain = True
-                    if source is not None:
-                        source.uncertain = True
-                    raise ToolError("interaction_cleanup_failed", "Action receipt retained; surface cleanup failed.") from exc
+                receipt = await self._finish_dispatch(owner, record, source, receipt, durable_result, started)
             return receipt
 
     async def receipt_status(self, owner: str, ref: SurfaceRef, request_id: str) -> ActionReceipt:
