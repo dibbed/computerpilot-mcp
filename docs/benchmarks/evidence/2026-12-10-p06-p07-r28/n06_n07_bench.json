@@ -1,0 +1,83 @@
+{
+  "n06": {
+    "pure_mask_6_1024x768": {
+      "reps": 30,
+      "python_median_ms": 0.7087,
+      "rust_median_ms": 0.6857,
+      "python_p95_ms": 0.8101,
+      "rust_p95_ms": 0.7325,
+      "speedup_median": 1.034
+    },
+    "pure_mask_500_1024x768": {
+      "reps": 30,
+      "python_median_ms": 1.0755,
+      "rust_median_ms": 0.9415,
+      "python_p95_ms": 1.193,
+      "rust_p95_ms": 1.0261,
+      "speedup_median": 1.142
+    },
+    "mask_with_sha256_500_1024x768": {
+      "reps": 30,
+      "python_median_ms": 1.3895,
+      "rust_median_ms": 1.2848,
+      "python_p95_ms": 1.4761,
+      "rust_p95_ms": 1.3639,
+      "speedup_median": 1.081
+    },
+    "full_crop_redacted_png_6_1024x768": {
+      "reps": 30,
+      "python_median_ms": 7.9439,
+      "rust_median_ms": 11.6013,
+      "python_p95_ms": 8.8515,
+      "rust_p95_ms": 12.3642,
+      "speedup_median": 0.685
+    },
+    "pure_mask_6_1920x1080": {
+      "reps": 30,
+      "python_median_ms": 1.5045,
+      "rust_median_ms": 1.3924,
+      "python_p95_ms": 1.6334,
+      "rust_p95_ms": 1.4756,
+      "speedup_median": 1.08
+    },
+    "pure_mask_500_1920x1080": {
+      "reps": 30,
+      "python_median_ms": 1.9125,
+      "rust_median_ms": 1.728,
+      "python_p95_ms": 2.0333,
+      "rust_p95_ms": 1.783,
+      "speedup_median": 1.107
+    },
+    "mask_with_sha256_500_1920x1080": {
+      "reps": 30,
+      "python_median_ms": 2.7941,
+      "rust_median_ms": 2.6311,
+      "python_p95_ms": 2.8661,
+      "rust_p95_ms": 2.6979,
+      "speedup_median": 1.062
+    },
+    "full_crop_redacted_png_6_1920x1080": {
+      "reps": 30,
+      "python_median_ms": 23.2738,
+      "rust_median_ms": 32.6726,
+      "python_p95_ms": 28.5334,
+      "rust_p95_ms": 42.4508,
+      "speedup_median": 0.712
+    }
+  },
+  "n07": {
+    "delta_122_nodes": {
+      "reps": 30,
+      "python_median_ms": 0.5765,
+      "rust_median_ms": 1.9067,
+      "python_p95_ms": 0.6452,
+      "rust_p95_ms": 2.4335,
+      "speedup_median": 0.302
+    },
+    "context_bytes_20_steps": {
+      "full_utf8_bytes": 695653,
+      "compact_utf8_bytes": 103284,
+      "reduction_ratio": 0.8515
+    }
+  }
+}

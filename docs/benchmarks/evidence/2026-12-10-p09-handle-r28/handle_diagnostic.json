@@ -1,0 +1,257 @@
+{
+  "ffi_500_calls": {
+    "before": {
+      "root_h": 198,
+      "tree_h": 198,
+      "child_h": 0,
+      "children": 0,
+      "root_rss": 42627072,
+      "tree_rss": 42627072
+    },
+    "after": {
+      "root_h": 198,
+      "tree_h": 198,
+      "child_h": 0,
+      "children": 0,
+      "root_rss": 42651648,
+      "tree_rss": 42651648
+    },
+    "root_handle_delta": 0
+  },
+  "browser_python": {
+    "mode": "python",
+    "cycles": 80,
+    "first_sample": {
+      "root_h": 266,
+      "tree_h": 2021,
+      "child_h": 1755,
+      "children": 5,
+      "root_rss": 55898112,
+      "tree_rss": 366071808,
+      "cycle": 10,
+      "elapsed_s": 2.11
+    },
+    "last_sample": {
+      "root_h": 266,
+      "tree_h": 2026,
+      "child_h": 1760,
+      "children": 5,
+      "root_rss": 56446976,
+      "tree_rss": 386793472,
+      "cycle": 80,
+      "elapsed_s": 16.406
+    },
+    "after_close": {
+      "root_h": 256,
+      "tree_h": 256,
+      "child_h": 0,
+      "children": 0,
+      "root_rss": 56381440,
+      "tree_rss": 56381440
+    },
+    "root_handles_delta": 0,
+    "child_handles_delta": 5,
+    "tree_handles_slope_per_hr": 738.86,
+    "root_handles_slope_per_hr": 0.0,
+    "samples": [
+      {
+        "root_h": 266,
+        "tree_h": 2021,
+        "child_h": 1755,
+        "children": 5,
+        "root_rss": 55898112,
+        "tree_rss": 366071808,
+        "cycle": 10,
+        "elapsed_s": 2.11
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2026,
+        "child_h": 1760,
+        "children": 5,
+        "root_rss": 56016896,
+        "tree_rss": 371961856,
+        "cycle": 20,
+        "elapsed_s": 4.141
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2026,
+        "child_h": 1760,
+        "children": 5,
+        "root_rss": 56090624,
+        "tree_rss": 377815040,
+        "cycle": 30,
+        "elapsed_s": 6.281
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2026,
+        "child_h": 1760,
+        "children": 5,
+        "root_rss": 56139776,
+        "tree_rss": 379613184,
+        "cycle": 40,
+        "elapsed_s": 8.297
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2026,
+        "child_h": 1760,
+        "children": 5,
+        "root_rss": 56205312,
+        "tree_rss": 381681664,
+        "cycle": 50,
+        "elapsed_s": 10.36
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2026,
+        "child_h": 1760,
+        "children": 5,
+        "root_rss": 56274944,
+        "tree_rss": 383033344,
+        "cycle": 60,
+        "elapsed_s": 12.36
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2026,
+        "child_h": 1760,
+        "children": 5,
+        "root_rss": 56377344,
+        "tree_rss": 384958464,
+        "cycle": 70,
+        "elapsed_s": 14.344
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2026,
+        "child_h": 1760,
+        "children": 5,
+        "root_rss": 56446976,
+        "tree_rss": 386793472,
+        "cycle": 80,
+        "elapsed_s": 16.406
+      }
+    ]
+  },
+  "browser_rust": {
+    "mode": "rust",
+    "cycles": 80,
+    "first_sample": {
+      "root_h": 266,
+      "tree_h": 2026,
+      "child_h": 1760,
+      "children": 5,
+      "root_rss": 56553472,
+      "tree_rss": 367054848,
+      "cycle": 10,
+      "elapsed_s": 2.172
+    },
+    "last_sample": {
+      "root_h": 266,
+      "tree_h": 2031,
+      "child_h": 1765,
+      "children": 5,
+      "root_rss": 56627200,
+      "tree_rss": 387133440,
+      "cycle": 80,
+      "elapsed_s": 17.266
+    },
+    "after_close": {
+      "root_h": 256,
+      "tree_h": 256,
+      "child_h": 0,
+      "children": 0,
+      "root_rss": 56557568,
+      "tree_rss": 56557568
+    },
+    "root_handles_delta": 0,
+    "child_handles_delta": 5,
+    "tree_handles_slope_per_hr": 685.55,
+    "root_handles_slope_per_hr": 0.0,
+    "samples": [
+      {
+        "root_h": 266,
+        "tree_h": 2026,
+        "child_h": 1760,
+        "children": 5,
+        "root_rss": 56553472,
+        "tree_rss": 367054848,
+        "cycle": 10,
+        "elapsed_s": 2.172
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2031,
+        "child_h": 1765,
+        "children": 5,
+        "root_rss": 56561664,
+        "tree_rss": 372125696,
+        "cycle": 20,
+        "elapsed_s": 4.219
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2031,
+        "child_h": 1765,
+        "children": 5,
+        "root_rss": 56561664,
+        "tree_rss": 378163200,
+        "cycle": 30,
+        "elapsed_s": 6.266
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2031,
+        "child_h": 1765,
+        "children": 5,
+        "root_rss": 56561664,
+        "tree_rss": 379908096,
+        "cycle": 40,
+        "elapsed_s": 8.5
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2031,
+        "child_h": 1765,
+        "children": 5,
+        "root_rss": 56561664,
+        "tree_rss": 382074880,
+        "cycle": 50,
+        "elapsed_s": 10.672
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2031,
+        "child_h": 1765,
+        "children": 5,
+        "root_rss": 56561664,
+        "tree_rss": 383582208,
+        "cycle": 60,
+        "elapsed_s": 12.735
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2031,
+        "child_h": 1765,
+        "children": 5,
+        "root_rss": 56561664,
+        "tree_rss": 385228800,
+        "cycle": 70,
+        "elapsed_s": 14.969
+      },
+      {
+        "root_h": 266,
+        "tree_h": 2031,
+        "child_h": 1765,
+        "children": 5,
+        "root_rss": 56627200,
+        "tree_rss": 387133440,
+        "cycle": 80,
+        "elapsed_s": 17.266
+      }
+    ]
+  }
+}
