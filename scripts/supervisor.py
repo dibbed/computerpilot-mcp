@@ -548,12 +548,16 @@ class Supervisor:
         self._last_transport_diagnosis = diagnosis
         self._last_transport_restart_confirmed = confirmed
 
-    def transport_snapshot(self, ready: bool | None) -> dict[str, Any]:
+    def transport_snapshot(
+        self, ready: bool | None, *, allow_health_fetch: bool = True
+    ) -> dict[str, Any]:
         activity = self._read_bounded_json(
             self.current_tool_activity_path, TOOL_ACTIVITY_MAX_BYTES
         )
         detailed = (
-            self._fetch_tunnel_health() if self.health_details_url is not None else None
+            self._fetch_tunnel_health()
+            if allow_health_fetch and self.health_details_url is not None
+            else None
         )
         now = time.time()
         initial_instance = initial_poll_failure_instance(detailed) if ready is True else None
@@ -857,49 +861,107 @@ class Supervisor:
         ]
         return markers == [generation.encode("ascii")]
 
-    def healthy(self, generation: str = "", local_readiness_path: str = "") -> bool:
-        try:
-            heartbeat_ok = time.time() - self.heartbeat.stat().st_mtime < 15
-        except OSError:
-            heartbeat_ok = False
-        ready: bool | None = None
-        if self.readiness_url:
-            try:
-                with urllib.request.urlopen(self.readiness_url, timeout=2) as response:
-                    ready = response.status == 200
-            except (OSError, ValueError):
-                ready = False
-        transport = self.transport_snapshot(ready)
-        local_ready = None
-        if self.local_http_port is not None:
-            local_ready = heartbeat_ok and self._probe_local_http(generation, local_readiness_path)
-        self.set_state(mcp_healthy=heartbeat_ok, tunnel_healthy=ready, local_http_ready=local_ready)
-        return (
-            heartbeat_ok
-            and ready is not False
-            and local_ready is not False
-            and not bool(transport.get("restart_confirmed"))
-        )
+    def _readiness_loopback_port(self) -> int | None:
+        if not self.readiness_url:
+            return None
+        parsed = urlsplit(self.readiness_url)
+        if parsed.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed.port is None:
+            return None
+        return parsed.port
 
-    def remember_children(self, process: subprocess.Popen[bytes]) -> None:
+    def _runtime_loopback_port(self) -> int | None:
+        if self.local_http_port is not None:
+            return self.local_http_port
+        return self._readiness_loopback_port()
+
+    @staticmethod
+    def _loopback_listener_pids(port: int) -> list[int] | None:
+        """None means ownership could not be established, not an empty port."""
         try:
-            parent = psutil.Process(process.pid)
+            connections = psutil.net_connections(kind="inet")
+        except (psutil.Error, OSError):
+            return None
+        pids: set[int] = set()
+        for conn in connections:
+            if conn.status != psutil.CONN_LISTEN or not conn.laddr:
+                continue
+            ip, lport = conn.laddr[0], conn.laddr[1]
+            if lport != port or ip not in {"127.0.0.1", "0.0.0.0", "::1", "::", ""}:
+                continue
+            if not conn.pid:
+                return None
+            pids.add(int(conn.pid))
+        return sorted(pids)
+
+    @staticmethod
+    def _orphan_parent_exited(proc: psutil.Process) -> bool:
+        """Only reclaim a root whose original immediate parent is demonstrably gone."""
+        try:
+            parent_pid = proc.ppid()
+            if parent_pid <= 1 or parent_pid == os.getpid():
+                return False
+            try:
+                parent = psutil.Process(parent_pid)
+            except psutil.NoSuchProcess:
+                return proc.is_running()
+            # Windows retains the original parent PID, which may have been reused.
+            return sys.platform == "win32" and parent.create_time() > proc.create_time() and proc.is_running()
+        except (psutil.Error, OSError):
+            return False
+
+    def _matches_managed_runtime(self, proc: psutil.Process, port: int) -> bool:
+        if not self.command or port != self._runtime_loopback_port():
+            return False
+        try:
+            cmdline = proc.cmdline()
+            expected = Path(self.command[0]).resolve()
+            executable = Path(proc.exe()).resolve()
+            # Windows venv launchers can expose the base interpreter as their
+            # image; the full argv must still identify the exact venv launcher.
+            allowed = {expected}
+            if expected == Path(sys.executable).resolve():
+                allowed.add(Path(getattr(sys, "_base_executable", sys.executable)).resolve())
+            return (
+                bool(cmdline)
+                and executable in allowed
+                and Path(cmdline[0]).resolve() == expected
+                and cmdline[1:] == self.command[1:]
+                and Path(proc.cwd()).resolve() == PROJECT_ROOT.resolve()
+                and proc.username() == psutil.Process().username()
+                and proc.is_running()
+            )
+        except (psutil.Error, OSError, ValueError):
+            return False
+
+    def _listener_owned(self, port: int, active: subprocess.Popen[bytes]) -> bool:
+        pids = self._loopback_listener_pids(port)
+        if not pids or active.poll() is not None:
+            return False
+        try:
+            return all(pid in self.owned and self.owned[pid].is_running() for pid in pids)
+        except (psutil.Error, OSError):
+            return False
+
+    def _collect_reapable_tree(
+        self, root_pid: int, *, label: str = "runtime"
+    ) -> tuple[psutil.Process | None, list[psutil.Process], set[int]]:
+        try:
+            parent = psutil.Process(root_pid)
         except (psutil.NoSuchProcess, psutil.AccessDenied, OSError) as exc:
             if not isinstance(exc, psutil.NoSuchProcess):
                 self.event(
-                    f"Could not inspect runtime root pid={process.pid}: {type(exc).__name__}: {exc}"
+                    f"Could not inspect {label} root pid={root_pid}: {type(exc).__name__}: {exc}"
                 )
-            return
+            return None, [], set()
 
-        self.owned[parent.pid] = parent
         try:
             children = parent.children(recursive=True)
         except (psutil.NoSuchProcess, psutil.AccessDenied, OSError) as exc:
             if not isinstance(exc, psutil.NoSuchProcess):
                 self.event(
-                    f"Could not enumerate runtime children pid={process.pid}: {type(exc).__name__}: {exc}"
+                    f"Could not enumerate {label} children pid={root_pid}: {type(exc).__name__}: {exc}"
                 )
-            return
+            return parent, [parent], set()
 
         excluded: set[int] = set()
         for child in children:
@@ -919,14 +981,129 @@ class Supervisor:
             except (psutil.AccessDenied, OSError) as exc:
                 excluded.add(child.pid)
                 self.event(
-                    f"Could not inspect runtime child pid={child.pid}: {type(exc).__name__}: {exc}"
+                    f"Could not inspect {label} child pid={child.pid}: {type(exc).__name__}: {exc}"
                 )
 
+        reapable = [parent]
         for child in children:
-            if child.pid in excluded:
-                self.owned.pop(child.pid, None)
-                continue
-            self.owned[child.pid] = child
+            if child.pid not in excluded:
+                reapable.append(child)
+        return parent, reapable, excluded
+
+    def _kill_reapable_procs(
+        self, procs: list[psutil.Process], *, wait_timeout: float, label: str = "runtime"
+    ) -> None:
+        for child in reversed(procs):
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
+            except psutil.AccessDenied:
+                self.event(f"Access denied cleaning up {label} pid={child.pid}")
+            except OSError as exc:
+                self.event(
+                    f"OS error cleaning up {label} pid={child.pid}: {type(exc).__name__}: {exc}"
+                )
+        if procs:
+            try:
+                psutil.wait_procs(procs, timeout=wait_timeout)
+            except (psutil.Error, OSError) as exc:
+                self.event(f"Process cleanup wait degraded: {type(exc).__name__}: {exc}")
+
+    def _ensure_runtime_port_available(self) -> tuple[bool, str | None]:
+        if not self.command:
+            return True, None
+        port = self._runtime_loopback_port()
+        if port is None:
+            return True, None
+        listeners = self._loopback_listener_pids(port)
+        if listeners is None:
+            self.event(f"FATAL port: listener ownership unavailable for 127.0.0.1:{port}")
+            return False, "port_in_use"
+        if not listeners:
+            return True, None
+
+        # Inspect the complete listener set before terminating any process.
+        candidates: list[psutil.Process] = []
+        for pid in listeners:
+            try:
+                proc = psutil.Process(pid)
+                if not self._matches_managed_runtime(proc, port) or not self._orphan_parent_exited(proc):
+                    self.event(
+                        f"FATAL port: 127.0.0.1:{port} already in use by pid={pid}; "
+                        "refusing launch without terminating unrelated process"
+                    )
+                    return False, "port_in_use"
+                candidates.append(proc)
+            except (psutil.Error, OSError):
+                return False, "port_in_use"
+
+        for proc in candidates:
+            # Recheck exact generation, argv and parent immediately before
+            # using the existing durable-worker-safe cleanup path.
+            if (not self._matches_managed_runtime(proc, port)
+                    or not self._orphan_parent_exited(proc)
+                    or self._loopback_listener_pids(port) != listeners):
+                return False, "port_in_use"
+            parent, reapable, _ = self._collect_reapable_tree(proc.pid, label="orphaned runtime")
+            if parent != proc or not proc.is_running():
+                return False, "port_in_use"
+            self.event(f"WARN Reclaiming orphaned runtime pid={proc.pid} holding 127.0.0.1:{port}")
+            self._kill_reapable_procs(reapable, wait_timeout=2.5, label="orphaned runtime")
+            # Another listener may appear during cleanup. Never adopt it.
+            listeners = [pid for pid in listeners if pid != proc.pid]
+
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline:
+            if self._loopback_listener_pids(port) == []:
+                return True, None
+            time.sleep(0.05)
+        self.event(f"FATAL port: 127.0.0.1:{port} remained bound or unverifiable after orphan cleanup")
+        return False, "port_in_use"
+
+    def healthy(self, generation: str = "", local_readiness_path: str = "") -> bool:
+        try:
+            heartbeat_ok = time.time() - self.heartbeat.stat().st_mtime < 15
+        except OSError:
+            heartbeat_ok = False
+        ready: bool | None = None
+        allow_health_fetch = True
+        with self.lock:
+            active = self._active_process
+        if self.readiness_url:
+            ownership_ok = active is not None and active.poll() is None
+            port = self._readiness_loopback_port()
+            if ownership_ok and active is not None and port is not None:
+                ownership_ok = self._listener_owned(port, active)
+            if not ownership_ok:
+                ready = False
+                allow_health_fetch = False
+            else:
+                try:
+                    with urllib.request.urlopen(self.readiness_url, timeout=2) as response:
+                        ready = response.status == 200
+                except (OSError, ValueError):
+                    ready = False
+        transport = self.transport_snapshot(ready, allow_health_fetch=allow_health_fetch)
+        local_ready = None
+        if self.local_http_port is not None:
+            local_ready = heartbeat_ok and self._probe_local_http(generation, local_readiness_path)
+        self.set_state(mcp_healthy=heartbeat_ok, tunnel_healthy=ready, local_http_ready=local_ready)
+        return (
+            heartbeat_ok
+            and ready is not False
+            and local_ready is not False
+            and not bool(transport.get("restart_confirmed"))
+        )
+
+    def remember_children(self, process: subprocess.Popen[bytes]) -> None:
+        parent, reapable, excluded = self._collect_reapable_tree(process.pid)
+        if parent is None:
+            return
+        for child_pid in excluded:
+            self.owned.pop(child_pid, None)
+        for proc in reapable:
+            self.owned[proc.pid] = proc
 
     def cleanup(self, process: subprocess.Popen[bytes]) -> None:
         self.remember_children(process)
@@ -935,17 +1112,8 @@ class Supervisor:
         # The supervisor must not own durable job workers through a kill-on-close
         # process group: they are designed to survive runtime restarts.
         # Reap tracked non-durable descendants, excluding durable workers.
-        for child in reversed(tracked):
-            try:
-                child.kill()
-            except psutil.NoSuchProcess:
-                pass
-            except psutil.AccessDenied:
-                self.event(f"Access denied cleaning up runtime pid={child.pid}")
-            except OSError as exc:
-                self.event(
-                    f"OS error cleaning up runtime pid={child.pid}: {type(exc).__name__}: {exc}"
-                )
+        cleanup_wait = 0.5 if self.force_stop.is_set() else 2.5
+        self._kill_reapable_procs(tracked, wait_timeout=cleanup_wait)
 
         # Direct subprocess handle fallback.
         try:
@@ -956,14 +1124,6 @@ class Supervisor:
                 f"Runtime root fallback kill failed pid={process.pid}: {type(exc).__name__}: {exc}"
             )
 
-        cleanup_wait = 0.5 if self.force_stop.is_set() else 2.5
-        if tracked:
-            try:
-                psutil.wait_procs(tracked, timeout=cleanup_wait)
-            except (psutil.Error, OSError) as exc:
-                self.event(
-                    f"Process cleanup wait degraded: {type(exc).__name__}: {exc}"
-                )
         self.owned.clear()
 
         try:
@@ -1037,133 +1197,138 @@ class Supervisor:
                         env.pop("MCP_LOCAL_HTTP_READY_PATH", None)
                     env["MCP_TOOL_ACTIVITY_FILE"] = str(activity_path)
                     env["MCP_RUNTIME_HEALTH_FILE"] = str(health_path)
-                    process = subprocess.Popen(
-                        self.command,
-                        cwd=PROJECT_ROOT,
-                        env=env,
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        creationflags=_creation_flags(),
-                    )
-                    with self.lock:
-                        self._active_process = process
+                    port_ok, port_reason = self._ensure_runtime_port_available()
+                    if not port_ok:
+                        reason = port_reason or "port_in_use"
+                        self.set_state(last_exit_reason=reason, last_exit_code=None)
+                    else:
+                        process = subprocess.Popen(
+                            self.command,
+                            cwd=PROJECT_ROOT,
+                            env=env,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            creationflags=_creation_flags(),
+                        )
+                        with self.lock:
+                            self._active_process = process
 
-                    runtime_started_at = time.time()
-                    self.set_state(
-                        pid=process.pid,
-                        restart_count=attempts,
-                        runtime_started_at=runtime_started_at,
-                        last_runtime_started_at=runtime_started_at,
-                        runtime_generation=attempts + 1,
-                    )
-                    self.event(
-                        f"Runtime started pid={process.pid} restart_count={attempts}"
-                    )
-                    for pipe in (process.stdout, process.stderr):
-                        assert pipe is not None
-                        thread = threading.Thread(
-                            target=self.read_log, args=(pipe,), daemon=True
+                        runtime_started_at = time.time()
+                        self.set_state(
+                            pid=process.pid,
+                            restart_count=attempts,
+                            runtime_started_at=runtime_started_at,
+                            last_runtime_started_at=runtime_started_at,
+                            runtime_generation=attempts + 1,
                         )
-                        thread.start()
-                        readers.append(thread)
-                    missed = 0
-                    try:
-                        while (
-                            process.poll() is None
-                            and not self.stop.is_set()
-                            and not self.restart.is_set()
-                        ):
-                            self.remember_children(process)
-                            healthy = self.healthy(generation_id, local_readiness_path)
-                            if process.poll() is not None:
-                                break
-                            if healthy:
-                                if not ready:
-                                    self.event(
-                                        f"Runtime locally ready pid={process.pid} restart_count={attempts}"
-                                    )
-                                    ready = True
-                                missed = 0
-                                self.set_state(
-                                    state="running", failed_probes=0, local_startup_status="ready"
-                                )
-                            elif time.monotonic() - started > self.grace:
-                                missed += 1
-                                self.set_state(state="unhealthy", failed_probes=missed)
-                                if missed >= 3:
-                                    state = self.state_snapshot()
-                                    if bool(state.get("transport_restart_confirmed")):
-                                        reason = (
-                                            "watchdog_poll_outage"
-                                            if state.get("transport_diagnosis") == "POLL_OUTAGE"
-                                            else "watchdog_poll_stalled"
-                                        )
-                                        self.set_state(
-                                            last_transport_recovery_at=time.time()
-                                        )
-                                        self.event(
-                                            json.dumps(
-                                                {
-                                                    "level": "WARN",
-                                                    "component": "transport",
-                                                    "msg": "confirmed control-plane polling failure; restarting runtime",
-                                                }
-                                            )
-                                        )
-                                    else:
-                                        reason = "watchdog_unhealthy"
-                                    break
-                            # Slice sleep into short 0.2s ticks so Python signal handlers
-                            # on Windows never block for the full 5s interval.
-                            wait_deadline = time.monotonic() + self.interval
-                            while time.monotonic() < wait_deadline:
-                                if (
-                                    self.stop.wait(0.2)
-                                    or self.restart.is_set()
-                                    or process.poll() is not None
-                                ):
-                                    break
-                    except KeyboardInterrupt:
-                        self.request_console_shutdown(source="keyboard_interrupt")
-                        reason = "user_stop"
-                    if self.stop.is_set():
-                        reason = "user_stop"
-                    elif self.restart.is_set():
-                        reason = "user_restart"
-                    if reason in {"watchdog_poll_outage", "watchdog_poll_stalled"}:
-                        self._recovery_budget.record_restart(time.monotonic())
                         self.event(
-                            f"Transport recovery attempt {self._recovery_budget.attempts}"
+                            f"Runtime started pid={process.pid} restart_count={attempts}"
                         )
-                    if process.poll() is None and (
-                        reason.startswith("watchdog_")
-                        or reason in {"user_restart", "user_stop"}
-                    ):
-                        self.drain_runtime(
-                            process,
-                            reason=reason,
-                            control_path=control_path,
-                            status_path=status_path,
-                        )
-                    code = process.poll()
-                    self.event(f"Runtime stopping reason={reason} exit_code={code}")
-                    self.set_state(last_exit_code=code, last_exit_reason=reason)
-                    if (
-                        not reason.startswith("user_")
-                        and not self.snapshot()["last_error"]
-                    ):
-                        self.set_state(last_error=reason)
-                    if reason.startswith("watchdog_") or reason in {
-                        "user_restart",
-                        "user_stop",
-                    }:
-                        audit_action(
-                            "supervisor_terminate_runtime",
-                            target=str(process.pid),
-                            details={"reason": reason},
-                            durable=True,
-                        )
+                        for pipe in (process.stdout, process.stderr):
+                            assert pipe is not None
+                            thread = threading.Thread(
+                                target=self.read_log, args=(pipe,), daemon=True
+                            )
+                            thread.start()
+                            readers.append(thread)
+                        missed = 0
+                        try:
+                            while (
+                                process.poll() is None
+                                and not self.stop.is_set()
+                                and not self.restart.is_set()
+                            ):
+                                self.remember_children(process)
+                                if process.poll() is not None:
+                                    break
+                                healthy = self.healthy(generation_id, local_readiness_path)
+                                if healthy:
+                                    if not ready:
+                                        self.event(
+                                            f"Runtime locally ready pid={process.pid} restart_count={attempts}"
+                                        )
+                                        ready = True
+                                    missed = 0
+                                    self.set_state(
+                                        state="running", failed_probes=0, local_startup_status="ready"
+                                    )
+                                elif time.monotonic() - started > self.grace:
+                                    missed += 1
+                                    self.set_state(state="unhealthy", failed_probes=missed)
+                                    if missed >= 3:
+                                        state = self.state_snapshot()
+                                        if bool(state.get("transport_restart_confirmed")):
+                                            reason = (
+                                                "watchdog_poll_outage"
+                                                if state.get("transport_diagnosis") == "POLL_OUTAGE"
+                                                else "watchdog_poll_stalled"
+                                            )
+                                            self.set_state(
+                                                last_transport_recovery_at=time.time()
+                                            )
+                                            self.event(
+                                                json.dumps(
+                                                    {
+                                                        "level": "WARN",
+                                                        "component": "transport",
+                                                        "msg": "confirmed control-plane polling failure; restarting runtime",
+                                                    }
+                                                )
+                                            )
+                                        else:
+                                            reason = "watchdog_unhealthy"
+                                        break
+                                # Slice sleep into short 0.2s ticks so Python signal handlers
+                                # on Windows never block for the full 5s interval.
+                                wait_deadline = time.monotonic() + self.interval
+                                while time.monotonic() < wait_deadline:
+                                    if (
+                                        self.stop.wait(0.2)
+                                        or self.restart.is_set()
+                                        or process.poll() is not None
+                                    ):
+                                        break
+                        except KeyboardInterrupt:
+                            self.request_console_shutdown(source="keyboard_interrupt")
+                            reason = "user_stop"
+                        if self.stop.is_set():
+                            reason = "user_stop"
+                        elif self.restart.is_set():
+                            reason = "user_restart"
+                        if reason in {"watchdog_poll_outage", "watchdog_poll_stalled"}:
+                            self._recovery_budget.record_restart(time.monotonic())
+                            self.event(
+                                f"Transport recovery attempt {self._recovery_budget.attempts}"
+                            )
+                        if process.poll() is None and (
+                            reason.startswith("watchdog_")
+                            or reason in {"user_restart", "user_stop"}
+                        ):
+                            self.drain_runtime(
+                                process,
+                                reason=reason,
+                                control_path=control_path,
+                                status_path=status_path,
+                            )
+                        code = process.poll()
+                        self.event(f"Runtime stopping reason={reason} exit_code={code}")
+                        self.set_state(last_exit_code=code, last_exit_reason=reason)
+                        if (
+                            not reason.startswith("user_")
+                            and not self.snapshot()["last_error"]
+                        ):
+                            self.set_state(last_error=reason)
+                        if reason.startswith("watchdog_") or reason in {
+                            "user_restart",
+                            "user_stop",
+                        }:
+                            audit_action(
+                                "supervisor_terminate_runtime",
+                                target=str(process.pid),
+                                details={"reason": reason},
+                                durable=True,
+                            )
                 except Exception as exc:
                     stage = "launch" if process is None else "supervision"
                     reason = f"runtime_{stage}_failed"
