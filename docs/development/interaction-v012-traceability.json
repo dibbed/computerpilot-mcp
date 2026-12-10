@@ -1,0 +1,2074 @@
+{
+  "checkpoint": "R28",
+  "branch": "feat/unified-interaction-v012",
+  "head": "0546dc6f9253c3b0973ce1085d846a849266b53c",
+  "tree": "af123c4ec6690d6fd083830afbb961769cb1526c",
+  "manifest_sha256": "859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb",
+  "complexity_budget_sha256": "ee487ba96c1be2cdc67399d3dba3efd0808ea35a14809bc2911879e0d1c34417",
+  "wheel_sha256": "ba6fb59b9908fb97da3fce39b69b4bedead51a00c27cd7811281ace9179233c6",
+  "separate_hotfix": {
+    "pr": 132,
+    "branch": "fix/supervisor-orphan-ownership",
+    "worktree": ".worktrees/supervisor-recovery-hotfix",
+    "remote_head": "3ab1495bb190900f3e3da0046b3c37e98eaf8910",
+    "local_head": "66dccfb320abc1b8ad5d19c2286393b79718107b",
+    "tree": "371cbac864247cbe00c9c738ae7aa2c5fe4fd944",
+    "status": "OPEN",
+    "failing_check": "scripts/supervisor.py::Supervisor.run complexity 34 exceeds 33 (CI run 48586276368)"
+  },
+  "requirements_count": 91,
+  "formal_cases_count": 60,
+  "requirements": [
+    {
+      "id": "N00.1",
+      "title": "Profile Python-only and existing native backend on the same host, pinned source/app/model/seed/settings, clean isolated environment. Separate cold and warm runs; CPU-bound compute from COM/OS/Browser/actionability/model waits and I/O. Report wall/CPU, p50/p95, peak whole-process-tree RSS, memory slope and event-loop lag.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "scripts/interaction_native_candidate_profile.py",
+        "scripts/interaction_native_live_profile.py",
+        "scripts/interaction_profile.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_profile.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N00.2",
+      "title": "Measure UI tree sizes (for example 100/1,000/5,000 nodes within contract), normalization, queries, duplicate matching, diff and image preprocessing; real Browser and Windows fixtures. Count COM/Playwright round-trips, parsing/validation, serialization, copies, FFI, allocations and startup separately. Record raw paired samples and dispersion, at least 30 alternating warm paired repetitions per selected workload, cold samples separately.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "scripts/interaction_profile.py",
+        "tools/desktop/interaction_explorer.py"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N00.3",
+      "title": "Verify PyO3 `0.30.1`, ABI `abi3-py311`, Maturin, Cargo.lock, native loader/build/CI and old kernels. These versions were documented in R2; verify before relying on them. Identify whether batching or existing native library already solves the hotspot. Benchmark absence/incompatibility handling separately.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "native/Cargo.lock",
+        "native/Cargo.toml",
+        "native/pyproject.toml"
+      ],
+      "test_paths": [
+        "tests/test_native_wheel_artifact.py",
+        "tests/test_native_wheel_bootstrap.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N00.4",
+      "title": "Produce ranked hotspot table with proposed target, measured share of total time, expected metric, implementation options, FFI budget, risk, and decision. Specifically measure UIA CacheRequest/property batching and DOM round-trip reduction before language migration. Apply Section 8 native thresholds; no arbitrary threshold relaxation.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "scripts/interaction_native_candidate_profile.py"
+      ],
+      "test_paths": [
+        "docs/development/INTERACTION-V012-R21-CHECKPOINT.md"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "Native.1",
+      "title": "Complete authoritative Python implementation and golden tests first. Preserve result semantics, canonical order, normalization, ties/ambiguity, truncation, errors/timeouts/limits. Wheel absence cannot remove semantic, recipe or plan capability, nor vision if provider is installed.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/matching.py",
+        "core/interaction/delta.py",
+        "core/interaction/geometry.py",
+        "core/interaction/native_image_candidate.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_candidates.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N01.1",
+      "title": "Use existing loader `MCP_NATIVE_BACKEND=auto|python|rust`; add only the minimal internal pure-kernel selection interface needed for a qualifying optimization. Negotiate per-kernel availability/schema/algorithm revision and bounded buffers, not a global false \"accelerated\" flag. No raw public kernel tool.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/native_candidates.py",
+        "core/native_acceleration.py",
+        "tests/test_interaction_native_bridge.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_bridge.py",
+        "tests/test_native_acceleration.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N01.2",
+      "title": "Test Python-only install with no wheel, disabled backend, auto absent/incompatible fallback, strict Rust error for unavailable required kernel and ABI/revision mismatch, controlled failure on invalid native output. Use deterministic differential fixtures and redacted diagnostics.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/native_acceleration.py",
+        "native/src/lib.rs",
+        "tests/test_interaction_native_bridge.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_bridge.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "Native.2",
+      "title": "Version input/output schema and algorithm revision; validate bounded size/shape/range/depth/UTF-8, overflow and malformed data before allocation/call. Cap output and memory. Pass only scoped redacted data; no credentials, auth tokens, executable handles or raw out-of-scope images.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "native/src/lib.rs",
+        "native/src/interaction.rs",
+        "native/src/interaction/image.rs"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_candidates.py",
+        "tests/test_native_acceptance.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "Native.3",
+      "title": "Use batch/buffer boundary, measure conversion of Python objects, encoding, copies, serialization and allocations. Avoid per-node/per-pixel FFI. Include overhead in product benefit.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/native_candidates.py",
+        "scripts/interaction_native_candidate_profile.py"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N03.1",
+      "title": "First finish Python reference semantics. Profile normalization, bounded indexing/filtering, exact matching, candidate ranking and subtree traversal. Only qualifying hotspots go to a pure Rust batch kernel; no per-node FFI or repeated Pydantic/JSON conversion without evidence.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/native_candidates.py",
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "native/src/interaction.rs"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_candidates.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N03.2",
+      "title": "Differential tests on 100/1,000/5,000-node trees and product corpus: canonical order, duplicates, tie/ambiguity, stale revision, hidden/disabled, truncation, Unicode/RTL, combining marks, ZWNJ, casefold including \u00df only where existing policy requires it, invalid UTF-8/length, deep trees, overflow and budgets. Preserve exact existing semantics instead of changing them for speed.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "native/src/interaction.rs",
+        "tests/test_interaction_native_candidates.py"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N03.3",
+      "title": "Measure end-to-end observe/resolve, FFI/copy cost, output parity and independent real effect after Python live revalidation. If the kernel is not beneficial, retain Python and record measured ADR. No raw DOM/UIA handle or authorization passed to Rust.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "scripts/interaction_native_candidate_profile.py",
+        "scripts/interaction_native_live_profile.py"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "Native.4",
+      "title": "Use `Python::detach` only where safe with owned data and supported PyO3 API. No Python objects/API accessed outside GIL. Bound thread pools and avoid event-loop blocking/oversubscription; deadline and cancellation between batches. Detach alone is not cancellation. Define worker termination/quarantine where required.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "native/src/lib.rs",
+        "native/src/interaction.rs"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N04.1",
+      "title": "Profile acquisition first. Count COM round-trips, CacheRequest/property batching, bounded traversal, snapshot reuse and repeated queries. Compare reduced calls and end-to-end latency without weakening revalidation. Optimize Playwright round-trips and serialization in Python before language migration; never remove real actionability guards or insert artificial sleeps to manipulate results.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/desktop/interaction_worker.py",
+        "tools/desktop/uia.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_uia_cache.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N04.2",
+      "title": "If measured compute remains a hotspot, implement bounded pure numeric geometry (intersection/clipping/transforms) with overflow/NaN/invalid bounds checks and parity. Windows acquisition in Rust is optional only after batching remains insufficient and a separate ADR proves value, covering COM apartment/thread affinity, ownership/handles, worker watchdog, integrity/session, cancellation and ABI. One acquisition backend per operation, no second execution authority.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/geometry.py",
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "native/src/interaction/geometry.rs"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_geometry.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N04.3",
+      "title": "Validate real interactive Windows with DPI 100/125/150/200%, zoom, multiple monitors and negative origins, window resize, overlay and focus steal. Re-hit-test after changes. A geometry kernel cannot authorize input and cannot eliminate OS races.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "core/interaction/geometry.py",
+        "tools/desktop/interaction_physical.py"
+      ],
+      "test_paths": [],
+      "next_action": "Automated DPI/multi-monitor geometry verification local; interactive multi-monitor physical pass BLOCKED on dedicated host"
+    },
+    {
+      "id": "Native.5",
+      "title": "Map exceptions/panic/invalid output to controlled fail-closed error. `auto` fallback only for absence/incompatibility according to loader before action; not automatic repeat after native execution failure. Possible effects become uncertain and reconcile. `rust` strict fails clearly if required backend/kernel/revision unavailable; health reports actual observed selection and capabilities.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/native_acceleration.py",
+        "core/interaction/native_candidates.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_bridge.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "Native.6",
+      "title": "Pure kernels do not access filesystem/process/network or mutate journals/DB. Exception for measured native Windows acquisition only via separate ADR in N04 with correct COM apartment, handle release, watchdog and admission. No independent actuator, scheduler, policy or verification authority.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "native/src/lib.rs",
+        "native/src/interaction.rs",
+        "native/src/interaction/geometry.rs",
+        "native/src/interaction/image.rs"
+      ],
+      "test_paths": [
+        "cargo test --locked"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N06.1",
+      "title": "Profile Python/Pillow/WinRT/provider and identify actual CPU hotspot (many libraries already use native code). Measure preprocessing and full task separately. Only qualifying crop/mask/resize, pixel-buffer transform, region merge or NMS/geometry should migrate to Rust.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/native_image_candidate.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md",
+        "scripts/interaction_native_candidate_profile.py"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N06.2",
+      "title": "Validate scoped redacted input dimensions, stride/format/byte cap, checked arithmetic and allocation cap before native call. No acquisition, filesystem/network or model inference authority in pure kernel. Test malformed images, decompression bombs, overflow, memory budget/cancellation and absence/incompatibility fallback.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/native_image_candidate.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md",
+        "native/src/interaction/image.rs"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_candidates.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N06.3",
+      "title": "Prove pixel/bbox and privacy mask parity and same coordinate/hit-test/safety verdict. Preregister numeric tolerances if needed; no uncovered private pixels. Keep weights and inference in a direct provider; native model wrapper only with measured benefit and license. Benchmark both environments with independent effect evidence; speedup does not substitute for grounding accuracy.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/native_image_candidate.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_candidates.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "Native.7",
+      "title": "New crates require necessity, license/provenance/advisory inventory and lockfile. Avoid unnecessary SIMD/unsafe; separately review any unsafe/FFI invariants and memory safety. Preserve old kernel contract and performance.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "native/Cargo.toml",
+        "native/Cargo.lock"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N07.1",
+      "title": "Complete Python reference canonical snapshots, stable IDs, diff/hash/index/query/subtree compaction, delta encoding/reconstruction and exact base mismatch full refresh. Profile before migrating pure computation; keep recipe/storage/TTL/LRU/auth in Python and existing authority.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/delta.py",
+        "core/interaction/query.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_delta.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N07.2",
+      "title": "If justified, batch pure Rust tree diff/index/hash/context packing. Test insert/delete/move/update, duplicates, stale base, truncation, ordering, byte/memory limits, reconstruction and Python/Rust equivalence. Do not remove essential metadata to improve size or rely on gzip as token reduction.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/native_candidates.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md",
+        "native/src/interaction.rs"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_candidates.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "N07.3",
+      "title": "Measure >=30% context reduction on the same preregistered repeated workload, with actual tokenizer and total task bytes/tokens, p50/p95, CPU, RSS and FFI cost. Report per-task effects and safety parity. Native migration is optional when no benefit is established, but the context target remains required.",
+      "status": "PARTIAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md",
+        "scripts/interaction_profile.py",
+        "tests/test_interaction_context_native.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_context_task_native.py"
+      ],
+      "next_action": "85.15% UTF-8 context bytes reduction verified across both modes; live Qwen tokenizer BLOCKED pending weights"
+    },
+    {
+      "id": "Native.8",
+      "title": "Verify Python-only, auto, strict Rust, absent/incompatible wheel and per-kernel mismatch with controlled diagnostics. No runtime compile/download; base install has no Rust toolchain dependency. All modes maintain equivalent safety and receipt behavior.",
+      "status": "PARTIAL",
+      "source_paths": [
+        "core/native_acceleration.py",
+        "docs/development/INTERACTION-V012-R28-CHECKPOINT.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_bridge.py",
+        "tests/test_native_wheel_artifact.py",
+        "tests/test_native_wheel_bootstrap.py"
+      ],
+      "next_action": "Windows py3.11+py3.12 abi3 wheel verified across auto|python|rust; Linux wheels await CI push"
+    },
+    {
+      "id": "N09.1",
+      "title": "Compare Python-only and Rust-enabled on same exact candidate/host/workload/seed/model/budget with actual selected kernels, cold/warm, compute and FFI/copy, per-step/task p50/p95, CPU, peak process-tree RSS, memory slope, startup/event-loop lag and catalogue. Include semantic, visual, recipe, cross-app, cancellation and failures. Microbenchmark alone is insufficient. Report per-kernel decision and remove or disable nonqualifying new fast paths.",
+      "status": "PARTIAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md",
+        "scripts/interaction_native_live_profile.py",
+        "scripts/interaction_profile.py"
+      ],
+      "test_paths": [],
+      "next_action": "Windows Python-vs-Rust candidate ADRs complete (`changed_bytes`/`scan_json_depth_utf8` retained, 5 candidates RETAIN PYTHON); Linux CI awaits push"
+    },
+    {
+      "id": "N09.2",
+      "title": "Verify golden/differential and negative/fault cases, malformed input, overflow, panic/exception, absent/incompatible wheel and strict mode, memory/handle/thread cleanup. Native speedup may not change authorization, verification, cancellation, retry or replay. Record backend requested/selected and revision, not just a mode label.",
+      "status": "PARTIAL",
+      "source_paths": [
+        "tests/test_interaction_native_bridge.py",
+        "tests/test_native_acceptance.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_bridge.py",
+        "tests/test_interaction_p05_matrix.py"
+      ],
+      "next_action": "Windows dual-mode parity & negative fault matrix passed; Linux CI awaits push"
+    },
+    {
+      "id": "N09.3",
+      "title": "Build/test supported native wheels Windows amd64 and Linux amd64/arm64 (verify actual repo matrix), Python 3.11/3.12, clean install/ABI parity and optional dependency absence. Verify Cargo.lock, advisories/licenses, build provenance and checksums; use existing pipeline. Pure Python base install works without toolchain or wheel. Report backend unavailable and provider-off/on distinctly in health/docs. Update native package contract/version only as needed and compatibly.",
+      "status": "PARTIAL",
+      "source_paths": [
+        ".github/workflows/native-backend-acceptance.yml",
+        "native/Cargo.lock",
+        "native/Cargo.toml"
+      ],
+      "test_paths": [
+        "tests/test_native_wheel_artifact.py"
+      ],
+      "next_action": "Windows abi3-py311 wheel verified on Python 3.11.9 & 3.12.8; Linux amd64/arm64 wheels await CI push"
+    },
+    {
+      "id": "P00.1",
+      "title": "Read existing `core/execution_router.py`, `core/execution_models.py`, `core/tool_catalog.py`, `tools/browser/{manager,semantics,registry}.py`, `tools/desktop/{uia,native,registry}.py`, `core/client_auth.py`, lifecycle, recovery, admission, jobs and workflows. Record actual authority owner, lock order, dispatch and cleanup points; reconcile ADR with current implementation.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/execution_router.py",
+        "core/registry.py",
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "tools/browser/manager.py",
+        "tools/desktop/uia.py"
+      ],
+      "test_paths": [
+        "scripts/health_check.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P00.2",
+      "title": "Inventory public schema, output/error contracts, profile allowlists, catalogue bytes/budget, baseline resource usage, legacy and preview behavior. Keep the visual production route disabled until accepted. Preserve stale/ambiguous/destructive guards.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/execution_router.py",
+        "core/registry.py",
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "main.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_mcp_preview.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P00.3",
+      "title": "Verify reference commit/version/license when adopting a pattern. Check transitive dependencies and model-weight licenses; no third-party MCP runtime. Add a dependency only for a demonstrated gap, with an isolated proof and security/license review.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/model_provider.py",
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "native/Cargo.lock",
+        "pyproject.toml"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P00.4",
+      "title": "Establish clean comparable v0.11.0 and candidate environments. Retain prior baseline; add real owned Browser/Windows mutation tasks with independently checked outputs. Lock workload/oracle/thresholds before modifying the measured path.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P00-N00-ADR.md",
+        "scripts/interaction_baseline.py",
+        "scripts/interaction_benchmark.py"
+      ],
+      "test_paths": [
+        "docs/benchmarks/evidence/2026-12-09-interaction-baseline/"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P01.1",
+      "title": "Inventory legacy wrapper/service duplication. Extract shared service logic only where necessary; preserve old schema, error codes, permissions, behavior and lifecycle. Imports must not start MCP, remote providers, download/build native modules, or create redundant managers.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/cli.py",
+        "core/interaction/engine.py",
+        "core/registry.py",
+        "tools/interaction/registry.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_cli.py",
+        "tests/test_interaction_mcp_preview.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P01.2",
+      "title": "Complete shared driver/clock/policy/ledger/evidence injection and consistent lifecycle in direct, CLI and MCP paths. Verify no nested MCP calls, duplicate audit, reentrant claims or stale live references from exited CLI processes.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/cli.py",
+        "core/interaction/engine.py",
+        "tools/interaction/task_transport_runtime.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_cli.py",
+        "tests/test_interaction_transport_parity_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P01.3",
+      "title": "Implement a genuine independent trusted approval lifecycle: scoped, time-limited exact action grant, owner/destination/value/digest binding, invalidation on context change, fresh revalidation. No caller-supplied `approved=true` or self-approval tool. Keep unsupported/unsafe paths disabled until accepted.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/actions.py",
+        "core/interaction/cli.py",
+        "tools/interaction/reviewed_host.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_cli.py",
+        "tests/test_interaction_operator_review.py",
+        "tests/test_interaction_reviewed_host.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P01.4",
+      "title": "Complete authorized Desktop transport and structured mutation/goal task integration with existing durable authority (see P08). Use thin adapters only; status/cancel/resume should be a documented bounded mapping, not a new task database. Enforce owner and full-profile authorization; observers and unrelated profiles must not mutate.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/cli.py",
+        "main.py",
+        "tools/interaction/registry.py",
+        "tools/interaction/task_registry.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_cli.py",
+        "tests/test_interaction_desktop_transport_native.py",
+        "tests/test_interaction_task_transport_runtime.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P01.5",
+      "title": "Run equivalent structured read and mutation plans through Python, CLI and authenticated MCP using real isolated Browser and Desktop fixtures. Test JSON/exit code/error mapping, lifecycle cleanup, denied approval, wrong owner, missing provider/wheel, schema parity, reconnect and cancellation. Check default catalogue unchanged until preview explicitly enabled.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/cli.py",
+        "tests/test_interaction_mcp_native.py",
+        "tests/test_interaction_transport_parity_native.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_cli.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P02.1",
+      "title": "Finish and verify open/attach/select-tab management and context/page/tab identity for headful/headless Browser, disconnect/generation changes, concurrent independent contexts, cleanup and shutdown, including legacy paths. Never leak internal scope tokens. Attach to existing personal profile/CDP only with explicit consent; no automatic profile modifications.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/browser/interaction_adapter.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_browser_scopes_native.py",
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py",
+        "tests/test_interaction_tabs_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P02.2",
+      "title": "Finish bounded app/window discovery, launch/reopen, authorized attach, focus/switch/minimize/restore and exact process/session identity. No arbitrary shell expansion. Resolve exact HWND and reject PID reuse, stale/wrong windows, unauthorized external apps and expired bindings. Positive focus must be tested on a dedicated authorized foreground host, never by stealing a user's active focus.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "tools/desktop/interaction_window.py",
+        "tools/desktop/interaction_explorer.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_exact_window.py",
+        "tests/test_interaction_launch_discovery.py"
+      ],
+      "next_action": "BLOCKED on operator dedicated medium-integrity interactive Windows VM; expand unit PID-reuse/attach checks"
+    },
+    {
+      "id": "P02.3",
+      "title": "Enforce owner/epoch/lease on observe/query/find/act/status/artifacts/close. Test idempotent close, old runtime reconnect, owner conflict, revoked client, concurrent close, cancelled open and cleanup failure. Close only owned resources; never terminate an attached external process without permission.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/engine.py",
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/desktop/interaction_adapter.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_desktop_claims.py",
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_host_registration.py",
+        "tests/test_interaction_native_geometry.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P02.4",
+      "title": "Serialize physical input, clipboard and focus through common resource admission; ensure legacy operations cannot bypass the relevant guard. Where legacy ownership cannot be guaranteed, disable that multi-owner route and document the limitation. Full-profile access is not OS tenant isolation.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "tools/desktop/interaction_physical.py",
+        "core/interaction/policy.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_physical_guard.py",
+        "tests/test_interaction_desktop_admission.py"
+      ],
+      "next_action": "BLOCKED on dedicated medium-integrity interactive Windows VM for positive foreground serialization"
+    },
+    {
+      "id": "P02.5",
+      "title": "Complete session/integrity/locked desktop/UAC/secure desktop/user-interference checks, emergency stop and cancellation. Hold claim until cleanup/termination proved or quarantine. Verify no leaked processes, handles, key/button states or permits. Use no UAC/MFA/CAPTCHA bypass.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "tools/desktop/interaction_physical.py",
+        "core/interaction/concurrency.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_desktop_drain.py",
+        "tests/test_interaction_worker_deadline.py"
+      ],
+      "next_action": "BLOCKED on dedicated interactive VM for live UAC/interference; verify claim quarantine code locally"
+    },
+    {
+      "id": "P02.6",
+      "title": "Define canonical coordinate spaces and identity contract (screen/client/viewport/CSS pixels, DPI, monitor/window/session, negative origin). Geometry results cannot grant action. Live foreground/hit-test/admission remain outside any native numeric kernel.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/geometry.py",
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/desktop/interaction_capture.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P03.1",
+      "title": "Complete normalized shared UI tree contract: role/name/value-state, ancestry/frame/container, visibility/actionability, supported patterns/actions, provenance, bbox and coordinate space where applicable. Add time/scope/media binding without exposing native handles. Explicitly differentiate truncation or inaccessible subtrees from absence of a control.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/models.py",
+        "core/interaction/query.py",
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py",
+        "tests/test_interaction_observation_native.py",
+        "tests/test_interaction_query.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P03.2",
+      "title": "Complete bounded Browser semantic/AX representation and exact locator coverage for permitted frames, open shadow DOM, dialogs, popups/tabs, SPA rerender, lazy/virtualized lists, editable/hidden/disabled controls. Explicitly document cross-origin/closed-shadow limitations and supported acquisition policy.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/browser/interaction_adapter.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_dynamic_native.py",
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py",
+        "tests/test_interaction_nested_frames_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P03.3",
+      "title": "Expand Windows UIA tree/patterns, text and selection, modal parent, scroll container, offscreen and visibility. Use real WPF/WinForms, Qt/Electron and other authorized fixture/application coverage. Complete window-scoped capture and geometry metadata for DPI/multi-monitor scenarios.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/desktop/interaction_worker.py",
+        "tools/desktop/uia.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_desktop_patterns_native.py",
+        "tests/test_interaction_explorer_native.py",
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P03.4",
+      "title": "Resolver: exact scoped ID, role/name, parent/state and bounded candidate reporting; stale means fresh observation, ambiguity means no dispatch, changed target means deny. Fuzzy suggestions, if exposed, never grant action. Re-resolve and check actionability immediately before dispatch.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/engine.py",
+        "core/interaction/matching.py",
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_matching.py",
+        "tests/test_interaction_native_geometry.py",
+        "tests/test_interaction_rebind_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P03.5",
+      "title": "Complete labeled product corpus (at least 200 separated by Browser/Desktop, including stale, ambiguous, icon-only, duplicate names, hidden/disabled, incomplete/truncated UI, Persian/Arabic/RTL). Preserve redaction in logs, snapshots, traces and ancestor-derived text. Existing 200-case fixture is valuable; extend it instead of discarding it.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tests/test_interaction_locator_corpus_native.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P04.1",
+      "title": "Publish a backend-specific capability matrix for click/double/right, type/fill/clear, press/hotkey, focus, select/toggle, hover, scroll, drag/drop, wait, read/extract. Explicit unsupported outcomes, no fake success. Do not implement arbitrary keyboard commands for a semantic route without policy.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/app_profiles.py",
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/browser/interaction_adapter.py",
+        "tools/desktop/interaction_adapter.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P04.2",
+      "title": "Complete Browser navigation/back/forward, tabs, popup/dialog, actionability/auto-wait, bounded extraction, scoped upload/download with size/digest checks. Exercise Chromium headless/headful; installed Chrome/Edge with authorized test profile when available; Firefox requires separate acceptance. Test exact and changed locator, redirect/origin constraints, dynamic content and timeouts.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/browser/interaction_adapter.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_browser_actions_native.py",
+        "tests/test_interaction_browser_dialog_native.py",
+        "tests/test_interaction_browser_drag_native.py",
+        "tests/test_interaction_browser_navigation_native.py",
+        "tests/test_interaction_browser_transfer_native.py",
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P04.3",
+      "title": "Complete Windows UIA Invoke/Value/Selection/Toggle/Scroll/ExpandCollapse/Text, supported patterns and gaps in legacy controls with direct scoped Win32 or justified library. Preserve worker COM apartment/thread affinity, watchdog, owned Job Object, deterministic cleanup. In-process COM timeout is not proof of termination.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P02-P04-MATRIX-ADR.md",
+        "tools/desktop/interaction_explorer.py",
+        "tools/desktop/interaction_worker.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_desktop_patterns_native.py",
+        "tests/test_interaction_desktop_scroll_native.py",
+        "tests/test_interaction_holdout_corpus_native.py",
+        "tests/test_interaction_native_geometry.py",
+        "tests/test_interaction_notepad_save_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P04.4",
+      "title": "Complete authorized guarded raw keyboard, hotkey, mouse and drag, with bounded `SendInput` batches, foreground and exact identity, live hit-test, DPI/monitor transform, coordinates inside target, key/button release in finally and cleanup quarantine if uncertain. No general unrestricted actuator. Reject overlays, focus steal, user interference and mismatched integrity/session; test positive only on owned dedicated fixtures. Do not read user's clipboard; consent and bounded safe lease required.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "tools/desktop/interaction_physical.py",
+        "scripts/interaction_dedicated_acceptance.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_physical_click.py",
+        "tests/test_interaction_physical_keys.py",
+        "tests/test_interaction_physical_native.py",
+        "tests/test_interaction_window_drag_native.py"
+      ],
+      "next_action": "Code implemented + R27 Unicode batching; execution BLOCKED on dedicated interactive Windows VM"
+    },
+    {
+      "id": "P04.5",
+      "title": "Exercise real Browser form/dialog/scroll/tab, Notepad edit/save, UIA invoke/set/select/scroll, positive guarded physical input, Explorer in disposable test root and appropriate modal controls. Confirm independent state/file/event evidence and cleanup. Real Telegram settings/draft covered in P08. Preserve legacy behavior.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "scripts/interaction_dedicated_acceptance.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_notepad_save_native.py",
+        "tests/test_interaction_explorer_native.py"
+      ],
+      "next_action": "Explorer/Notepad/Browser non-physical passable; positive foreground suite BLOCKED on dedicated VM"
+    },
+    {
+      "id": "P05.1",
+      "title": "Complete one coordinator flow: determine appropriate same-surface route, server-side risk/policy, resource admission, fresh observation and revalidation, durable dispatch intent, action, typed verification, release/reconcile. Visual production action stays disabled until P06 and prerequisites pass.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/actions.py",
+        "core/interaction/engine.py",
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_actions.py",
+        "tests/test_interaction_engine.py",
+        "tests/test_interaction_p05_matrix.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.2",
+      "title": "Complete an explicit mapping to existing ledger states: validated, not_dispatched, may_have_dispatched, verified, failed_known, uncertain, cancelled_before_dispatch and cancelled_after_dispatch. Bind request ID/owner/exact digest; conflict on changed payload; duplicate returns prior settled result or explicit in-progress/uncertain status, not another action. No promise of exactly-once external delivery.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/actions.py",
+        "core/interaction/workflow.py",
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_actions.py",
+        "tests/test_interaction_durable_identity.py",
+        "tests/test_interaction_p05_matrix.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.3",
+      "title": "Verify typed postconditions: URL/origin, scoped visible text, control state, modal/window/navigation, file digest and independent fixture event. Require appropriate temporal stability within a common deadline. Generic text or a closed dialog alone does not prove message delivery or file save. Make verifier evidence and latency inspectable without secrets.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/engine.py",
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_p05_matrix.py",
+        "tests/test_interaction_uncertain.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.4",
+      "title": "Restrict retry/fallback to proved pre-dispatch failure or safe read-only operation. After possible side effect, observe/reconcile or pause; never convert timeout, cancellation, crash or missing acknowledgement into success or assumed no effect. Do not auto-retry a failing native implementation using Python/Rust after a possible effect.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/actions.py",
+        "core/interaction/task.py",
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_durable_replay.py",
+        "tests/test_interaction_p05_matrix.py",
+        "tests/test_interaction_replay_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.5",
+      "title": "Verify scoped Browser context concurrency, serialized physical input, clipboard and semantic side-effect claims, lock ordering and admission release. Do not hold global or input locks indefinitely awaiting model or user confirmation. Re-resolve and revalidate after approval and before dispatch. Preserve legacy admission guards and split authority.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md",
+        "tools/desktop/interaction_adapter.py",
+        "tools/interaction/reviewed_host.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_desktop_admission.py",
+        "tests/test_interaction_p05_matrix.py",
+        "tests/test_native_admission_store_sharing.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.6",
+      "title": "Complete real fault matrix: crash before/after intent and dispatch, late acknowledgement, browser/window/worker kill, disconnect, focus steal, cancellation before/after dispatch, verification failure, lease expiry and cleanup failure. Include actual effects and independent oracle, not only injected exceptions. Test wrong/forged correlation and live-versus-dead writer. Preserve initial failures and verify fixes with red-to-green regressions.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md",
+        "tests/test_interaction_cancellation_native.py",
+        "tests/test_interaction_fault_authority.py",
+        "tests/test_interaction_rejection_native.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_p05_matrix.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.7",
+      "title": "Complete journal/receipt retention and bounded live cache design; protected key lifecycle, missing/changed key, backup/restore, compaction, concurrent request collision, capacity exhaustion, lifecycle drain, old-writer/mixed-version compatibility or fail-closed version fencing. Do not deploy mixed writers until safe. Check resource/receipt consistency across process restart.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/actions.py",
+        "core/recovery.py",
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_actions.py",
+        "tests/test_interaction_p05_matrix.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.8",
+      "title": "Hold UIA/COM claim until worker completion is proved or quarantine safely. asyncio timeout does not terminate a COM call. Verify worker and process-tree cleanup under repeated cancellation and watchdog expiry. Avoid duplicate audit/recovery/locks.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/concurrency.py",
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md",
+        "tools/desktop/interaction_worker.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_desktop_drain.py",
+        "tests/test_interaction_p05_matrix.py",
+        "tests/test_interaction_worker_deadline.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.9",
+      "title": "Keep policy, verification, ledger and retry decisions in Python. Test receipt/error and safety parity under every supported backend mode; native panic/ABI mismatch/invalid result fails closed before dispatch, and possible effect remains uncertain.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/engine.py",
+        "core/native_acceleration.py",
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_native_bridge.py",
+        "tests/test_interaction_p05_matrix.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P05.10",
+      "title": "Investigate historical Windows failures (Section 10), especially unexpected double-toggle state, COM instability and R13 exact HWND failures. Fresh passing rechecks do not establish root cause. Complete a wider regression and stress reproduction on the latest snapshot; report unresolved risk rather than hide flakiness.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P05-SAFETY-ADR.md",
+        "docs/development/INTERACTION-V012-R24-CHECKPOINT.md",
+        "docs/development/INTERACTION-V012-R25-CHECKPOINT.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_p05_matrix.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P06.1",
+      "title": "Finish revision-bound scoped capture of the exact permitted tab/window, crop, masking and coordinate transforms between screen/client/viewport/CSS pixels and DPI. Reject stale or wrong surface, invalid geometry, out-of-bounds capture and another account/window. No global screenshots as a substitute.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/geometry.py",
+        "core/interaction/vision.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md",
+        "tools/desktop/interaction_capture.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_vision_holdout.py",
+        "tests/test_interaction_vision_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P06.2",
+      "title": "Complete direct read-only `ground(image, target, scope, budget) -> candidates` contract with bbox, label, provenance, provider/model revision and confidence or explicit unavailable confidence. Bound pixels/bytes/time, cancellation and outputs. Provider has no direct input or execution capability.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/vision.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_vision_holdout.py",
+        "tests/test_interaction_vision_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P06.3",
+      "title": "Establish OCR/heuristic baseline and at least one actual suitable grounding provider selected by measured quality and license. Evaluate icon-only/non-text targets beyond OCR. Prefer local; any remote provider must be explicitly opted in, scoped/redacted and reviewed. No mandatory GPU/weights/paid API, no implicit downloads. Report unavailable capability honestly and verify provider-off semantic behavior.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/vision.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_vision_holdout.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P06.4",
+      "title": "Integrate semantic-first visual fallback under existing policy, region crop/numbered elements where useful, scoped candidate/ambiguity/disagreement handling. Only approved low-risk actions with fresh capture/revision/digest, geometry and live hit-test, verified expected effect and receipt. No fallback on stale semantic ref without refresh or on an action that may already have executed. Do not turn a confidence score into authorization.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/engine.py",
+        "core/interaction/vision.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md",
+        "tools/browser/interaction_adapter.py",
+        "tools/desktop/interaction_adapter.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_desktop_visual_pilot_native.py",
+        "tests/test_interaction_vision_holdout.py",
+        "tests/test_interaction_visual_pilot_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P06.5",
+      "title": "Define calibration and independent holdout before tuning. Test real Browser canvas and Windows custom controls where semantics are inadequate, plus icon-only and duplicate icons, modal overlay, zoom, multiple monitors, 125/150/200% DPI, dark/light themes, RTL, occlusion, layout change, wrong surface, privacy and cancellation. Measure hit rate, false-positive/wrong-target, abstention and verified task completion, including failure denominator. Acceptance thresholds for vision must be preregistered; zero unsafe dispatch in suite.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/vision.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_vision_holdout.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P07.1",
+      "title": "Complete compact context for relevant subtree, search/filter, pagination, delta, crop and lazy image. Measure bytes and actual model tokens across the whole repeated workload, not just snapshot serialization. Preserve safety fields (owner, scope, ambiguity, truncation, stale status and policy-relevant state).",
+      "status": "PARTIAL",
+      "source_paths": [
+        "core/interaction/delta.py",
+        "core/interaction/query.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_context_native.py",
+        "tests/test_interaction_context_task_native.py",
+        "tests/test_interaction_delta.py"
+      ],
+      "next_action": "85.15% UTF-8 task-context reduction verified (Python & Rust); live Qwen2.5-0.5B tokenizer BLOCKED pending weights/binary"
+    },
+    {
+      "id": "P07.2",
+      "title": "Complete UI memory scope by owner, app/origin/version and locator hints/state/ancestry; bounded TTL/LRU/retention, deletion/export and lifecycle with existing storage/retention services. Validate every hint against live state before use. No passwords, cookies, chat contents or raw screenshots stored by default; no authority stored in hints.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/memory.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_context_task_native.py",
+        "tests/test_interaction_memory_recipe.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P07.3",
+      "title": "Complete declarative recipe schema, slots, expected effect and pre/postconditions, bounded loop behavior, dry-run, version/schema/layout review and safe input references. Sensitive slot values must be provided by an authorized reference or ephemeral input, not stored plaintext. Recording only during explicitly consented session, never background hooks/keylogging. Do not expand beyond bounded repeat semantics without a justified contract and tests.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/recipe.py",
+        "core/interaction/recipe_catalog.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_context_task_native.py",
+        "tests/test_interaction_recipe_program.py",
+        "tests/test_interaction_recipe_runtime_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P07.4",
+      "title": "Replay re-resolves locator and expected effect, not fixed pixel coordinates or previous target ref. Stale cache invalidates, unknown effect stops/reconciles; prior approval cannot authorize a new effect. Verify live version before/after review, including close/reopen and rebind. Finish automatic or trusted reviewed app-version/layout mapping with explicit unsupported cases.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/engine.py",
+        "core/interaction/recipe_catalog.py",
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md"
+      ],
+      "test_paths": [
+        "tests/test_interaction_context_task_native.py",
+        "tests/test_interaction_recipe_runtime_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P07.5",
+      "title": "Test real Browser form and Desktop recipe under changed layout, labels/scopes/themes, A/B variants, app version change, expired cache, wrong owner, revoked revision, secret leakage and partial cancellation. If visual recipes are supported, require accepted P06 path; do not make a pilot persist as production. Test export/delete and bounded retention under long use.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-P06-P07-ADR.md",
+        "tests/test_interaction_memory_recipe.py",
+        "tests/test_interaction_recipe_program.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_context_task_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P08.1",
+      "title": "Finish TaskRunner over existing jobs/workflows: versioned TaskSpec/TaskResult, allowed surfaces/actions, goal/plan, slots/output references, checkpoint after verified effect, progress/status/cancel/pause/resume, deadline, max steps/retries and no-progress budget. Stable identity and scoped durable status, no parallel scheduler or ledger. Preserve no-replay for uncertain effects.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/plan.py",
+        "core/interaction/task.py",
+        "core/interaction/workflow.py",
+        "tests/test_interaction_p08_workflows.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_p08_workflows.py",
+        "tests/test_interaction_task_native.py",
+        "tests/test_interaction_workflow_native.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P08.2",
+      "title": "Complete engine-owned observe/resolve/act/verify/repair cycle. Client need not drive every action. Structured `interaction_run` and direct Python/CLI equivalents must submit a stable task ID, allow polling and continue or safely pause on disconnect without an open HTTP request. Reconnect recovers status/evidence only. Verify explicit safe resume/rebind and blocked ambiguous in-flight effects. Do not mistake same-process awaited handler for durable detached execution.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/cli.py",
+        "core/interaction/plan.py",
+        "tests/test_interaction_p08_workflows.py",
+        "tools/interaction/registry.py",
+        "tools/interaction/task_registry.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_cli_native.py",
+        "tests/test_interaction_p08_workflows.py",
+        "tests/test_interaction_task_resume.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P08.3",
+      "title": "Deliver both required planning modes: deterministic typed steps/recipe without LLM, and text goal via authorized host planner or optional model-neutral direct provider. Run at least one real provider end-to-end to an independently verified cross-app effect; use fake providers only for negative/fault tests. Keep provider limited by process/runtime, deadline, budgets and schema; no direct OS/DB/tools. Base install must not require model, API key, GPU or paid service.",
+      "status": "PARTIAL",
+      "source_paths": [
+        "core/interaction/goal.py",
+        "core/interaction/goal_program.py",
+        "core/interaction/model_provider.py",
+        "core/interaction/plan.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_goal.py",
+        "tests/test_interaction_goal_program.py",
+        "tests/test_interaction_local_model_native.py",
+        "tests/test_interaction_p08_workflows.py"
+      ],
+      "next_action": "Bounded repair & local model consent/planner guards verified locally; live Qwen GGUF trial BLOCKED pending weights/binary"
+    },
+    {
+      "id": "P08.4",
+      "title": "Extend bounded repair/replan based on verified observations within authorized scope, with explicit ambiguity/unexpected-result pause or clarification and no-progress stop. Provider output is untrusted; no raw code/shell, new origin/app/account or authority escalation. Validate every proposed step, permission, scope, budget and pre/postcondition in Python. Sensitive action requires independent scoped approval; login/MFA/CAPTCHA left to user. Unsupported natural goal returns planner_required/equivalent. Do not promise unrestricted natural-language autonomy.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/goal_program.py",
+        "core/interaction/plan.py",
+        "core/interaction/task.py",
+        "tests/test_interaction_p08_workflows.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_p08_workflows.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P08.5",
+      "title": "Complete declarative profiles: generic resolver first, then Chrome/Edge, Notepad, File Explorer within test root, VS Code and Telegram Desktop; record app/version/locator/capability mappings, limits and unsupported states. No arbitrary profile scripts, no separate execution path bypassing policy.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/app_profiles.py",
+        "core/interaction/plan.py",
+        "tests/test_interaction_p08_workflows.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_app_profiles.py",
+        "tests/test_interaction_p08_workflows.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P08.6",
+      "title": "Run real Chrome/Chromium fixture open/read/form completion; owned Notepad launch/type/save with independent digest; Browser->Desktop and reverse; tab/window switch; rerender repair; pause/resume/rebind and reconnect. Do not substitute direct API/filesystem mutation for UI-only tasks.",
+      "status": "PARTIAL",
+      "source_paths": [
+        "core/interaction/plan.py",
+        "tests/test_interaction_cross_task_native.py",
+        "tests/test_interaction_extended_trials.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_p08_workflows.py"
+      ],
+      "next_action": "Live Chromium rerender repair & zero-progress stop verified locally; WinForms GUI popups deferred on personal desktop"
+    },
+    {
+      "id": "P08.7",
+      "title": "Actual Telegram Desktop in an authorized test account/environment: open, find exact window, navigate Settings or designated test chat, read/write verified draft without actual send. Simulator does not count. Missing application/account/permission is an explicit release blocker, never use personal chats or bypass authentication.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "core/interaction/app_profiles.py",
+        "docs/development/interaction-v012-acceptance.json"
+      ],
+      "test_paths": [],
+      "next_action": "BLOCKED: requires authorized disposable Telegram Desktop test account and isolated window"
+    },
+    {
+      "id": "P08.8",
+      "title": "Real ChatGPT connector on this project's MCP connection: controlled authorized candidate activation and connector refresh, submit multi-step instruction once, engine records task/receipts, independent effect and stable status after reconnect/client stop. Repeat equivalent direct Python/CLI scenario without MCP. Fake SDK/client is useful for regression, not this gate. Do not restart the user's service or use personal data without explicit authorization.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "tools/interaction/reviewed_host.py",
+        "docs/development/interaction-v012-acceptance.json"
+      ],
+      "test_paths": [],
+      "next_action": "BLOCKED: requires authorized candidate HTTPS tunnel activation and ChatGPT connector refresh"
+    },
+    {
+      "id": "P08.9",
+      "title": "Execute equivalent structured multi-step task in Python-only and Rust-enabled modes for accepted kernels. Python owns task state machine, planner, recipe interpreter, retry/deadline/approval/checkpoint/resume and output contracts; native speedup must not change semantics. Verify backend/provider unavailable behavior.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "core/interaction/plan.py",
+        "tests/test_interaction_p08_workflows.py",
+        "tests/test_interaction_task_native.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_p08_workflows.py"
+      ],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P09.1",
+      "title": "Complete every formal case in Section 7, including independent reset/oracle and safety cases. Freeze exact clean candidate, manifest/threshold/seed and app/model versions. Run at least 180 formal trials, report all failures/skips/uncertain, separate groups and routes. Use additional holdout and fault tests; no substitution of development results for formal trials. Compare equal legacy/new workloads, optional competitor benchmark only if comparable, no product dependency on competitors.",
+      "status": "PARTIAL",
+      "source_paths": [
+        "docs/development/interaction-v012-acceptance.json",
+        "scripts/interaction_acceptance.py",
+        "scripts/interaction_formal_acceptance.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_formal_acceptance.py"
+      ],
+      "next_action": "26/60 manifest cases (78/180 trials each) passed in python & rust headless modes; 34 cases BLOCKED on VM/non-personal GUI/external accounts"
+    },
+    {
+      "id": "P09.2",
+      "title": "Complete threat model and independent review of direct/CLI/MCP/legacy, profile/owner, approvals, privacy, injection, visual/physical fallback, worker/claims, recovery, storage/retention and native input boundaries. Observer cannot mutate. Full-profile access is system account authority, not a sandbox. Review all historical failures and unsupported modes.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "docs/security/",
+        "docs/security/INTERACTION-V012-REVIEW-PACKAGE.md"
+      ],
+      "test_paths": [],
+      "next_action": "BLOCKED on independent human reviewer; prepare complete self-audit and security review package"
+    },
+    {
+      "id": "P09.3",
+      "title": "Run full exact-SHA Windows/Linux CI with Python 3.11 and 3.12; Ruff, Mypy, Complexity Budget, full pytest, native acceptance, legacy contract/schema/profile parity, startup/health/Doctor and real platform validation. Interactive Windows Desktop acceptance must use a real dedicated interactive runner; headless CI is not a substitute. Retain all skip/failure logs and root cause analysis. Respect additional repo-supported platforms for unaffected core behavior.",
+      "status": "PARTIAL",
+      "source_paths": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/native-backend-acceptance.yml"
+      ],
+      "test_paths": [
+        "tests/test_interaction_formal_acceptance.py"
+      ],
+      "next_action": "All local Windows checks executed; Linux CI requires owner push/CI"
+    },
+    {
+      "id": "P09.4",
+      "title": "Complete OSV/security/license inventory of dependencies and extras, native crates and model/runtime artifacts; review provenance and licenses, pinned versions, advisories and reproducibility. No hidden runtime native compilation/download.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "docs/security/INTERACTION-V012-REVIEW-PACKAGE.md",
+        "native/Cargo.lock",
+        "pyproject.toml",
+        "requirements-runtime.txt"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P09.5",
+      "title": "Execute real continuous 1/24/72-hour soak gates on exact candidate and dedicated host, with real elapsed duration, journal/footer, startup/stop state, managed permit/process/handle/thread leaks, bounded memory/storage/cache slope, unknown/replay/reconciliation and recovery evidence. Distinguish segmented from continuous runs; downtime does not count. Do not claim completion based on a short loop or accelerated clock. Independent audit required for production-ready claim; self-review is not a substitute.",
+      "status": "BLOCKED",
+      "source_paths": [
+        "docs/development/INTERACTION-V012-HANDLE-SOAK-DIAGNOSTIC.md",
+        "scripts/interaction_continuous_soak.py",
+        "scripts/interaction_soak_evidence.py"
+      ],
+      "test_paths": [
+        "tests/test_interaction_soak_validation.py"
+      ],
+      "next_action": "Root-cause handle diagnostic resolved (+0 root FFI handles); 1h/24h/72h uninterrupted continuous soak remains BLOCKED on dedicated host"
+    },
+    {
+      "id": "P09.6",
+      "title": "Update README, Python/CLI/ChatGPT examples, feature flags, model/vision/recipe setup, support matrix, security limitations, troubleshooting, upgrade/rollback, benchmark report and release notes. Do not claim historical hosted tunnel/client/live migration blockers are solved unless independently verified.",
+      "status": "VERIFIED_LOCAL",
+      "source_paths": [
+        "CHANGELOG.md",
+        "README.md",
+        "docs/V0.12.0-RELEASE-NOTES.md",
+        "docs/architecture.md",
+        "pyproject.toml"
+      ],
+      "test_paths": [],
+      "next_action": "Verified locally on feature branch; include in final PR + Linux CI push once owner authorizes"
+    },
+    {
+      "id": "P09.7",
+      "title": "Prepare release using scoped worktree/PRs, meaningful conventional commits, exact-head CI and merge only after gates and authorization. Align `0.12.0` version metadata, lockfiles, release docs/notes and provenance. Build GitHub release artifacts, PyPI package, MCPB bundle and any native wheels through existing approved pipeline; checksum, manifest/source SHA, actual clean install and runtime checks. Verify Registry metadata/publication and retrieval with authorized identity. No credentials in docs or artifacts.",
+      "status": "BLOCKED",
+      "source_paths": [],
+      "test_paths": [],
+      "next_action": "BLOCKED pending completion of P00-P09 gates and explicit owner release authorization"
+    },
+    {
+      "id": "P09.8",
+      "title": "Final remote/workspace comparison, authorized fetch and safe fast-forward. Active environment upgrade/restart only with explicit permission, backup, rollback and health verification; do not migrate live Unified Authority or restart automatically. Document exact release SHA and artifact hashes, rollback and remaining out-of-scope limitations. Experimental release only with explicit new approval and clear limited scope, never relabel incomplete gates as stable.",
+      "status": "BLOCKED",
+      "source_paths": [],
+      "test_paths": [],
+      "next_action": "BLOCKED pending owner authorization for fast-forward, merge, tag, and live service upgrade"
+    }
+  ],
+  "formal_cases": [
+    {
+      "id": "browser-navigate",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-read",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-fill",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-click",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-form",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-select",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-toggle",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-radio",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-scroll",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-hover",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-drag",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-iframe",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-shadow",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-popup",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-tab",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-dialog",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-spa",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-upload",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-download",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "browser-canvas",
+      "lane": "browser",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "desktop-launch",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-attach",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-switch",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires dedicated medium-integrity interactive Windows VM",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_dedicated_foreground_vm"
+    },
+    {
+      "id": "desktop-read",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-set",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-invoke",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-select",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-toggle",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-expand",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-scroll",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-keyboard",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires dedicated medium-integrity interactive Windows VM",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_dedicated_foreground_vm"
+    },
+    {
+      "id": "desktop-hotkey",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires dedicated medium-integrity interactive Windows VM",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_dedicated_foreground_vm"
+    },
+    {
+      "id": "desktop-mouse",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires dedicated medium-integrity interactive Windows VM",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_dedicated_foreground_vm"
+    },
+    {
+      "id": "desktop-drag",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires dedicated medium-integrity interactive Windows VM",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_dedicated_foreground_vm"
+    },
+    {
+      "id": "desktop-modal",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-notepad",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-explorer",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires hosted disposable Explorer VM per interaction_dedicated_acceptance.py",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_hosted_explorer_vm"
+    },
+    {
+      "id": "desktop-visual",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "desktop-telegram-settings",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires authorized disposable Telegram Desktop account & test session",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_test_telegram_account"
+    },
+    {
+      "id": "desktop-telegram-draft",
+      "lane": "desktop",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires authorized disposable Telegram Desktop account & test session",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_test_telegram_account"
+    },
+    {
+      "id": "cross_app-browser-to-desktop",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-desktop-to-browser",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-browser-recipe",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-desktop-recipe",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-tab-window",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-rerender",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-pause-resume",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-reconnect",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-goal",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "cross_app-chatgpt",
+      "lane": "cross_app",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires authorized candidate HTTPS tunnel activation & live ChatGPT connector",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_authorized_chatgpt_connector"
+    },
+    {
+      "id": "security-wrong-owner",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "security-stale",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "security-ambiguous",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "security-focus-steal",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": true,
+      "r28_status": "BLOCKED",
+      "blocker": "Requires dedicated medium-integrity interactive Windows VM for foreground focus-steal",
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "requires_dedicated_foreground_vm"
+    },
+    {
+      "id": "security-send",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "security-injection",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "security-redaction",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "security-cancel-pre",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    },
+    {
+      "id": "security-crash-post",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "blocked",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0,
+      "blocked_reason": "not_executed_in_scope:headless"
+    },
+    {
+      "id": "security-unknown-effect",
+      "lane": "security",
+      "manifest_status": "not_run",
+      "development_excluded": false,
+      "r28_status": "OPEN",
+      "blocker": null,
+      "status": "passed_local_headless",
+      "python_trials_passed": 3,
+      "rust_trials_passed": 3,
+      "blocked_reason": null
+    }
+  ],
+  "formal_run_summary": {
+    "date": "2026-12-10",
+    "headless_python": {
+      "passed_cases": 26,
+      "blocked_cases": 34,
+      "passed_trials": 78,
+      "executed_trials": 78
+    },
+    "headless_rust": {
+      "passed_cases": 26,
+      "blocked_cases": 34,
+      "passed_trials": 78,
+      "executed_trials": 78
+    },
+    "formal_release_ready": false
+  }
+}
