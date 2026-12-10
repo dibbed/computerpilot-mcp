@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -9,6 +13,7 @@ from scripts.interaction_dedicated_acceptance import (
     check_junit,
     foreground_nodeids,
     parse_foreground_collection,
+    run_foreground,
     validate_host_mode,
 )
 
@@ -60,3 +65,55 @@ def test_dedicated_mode_does_not_authorize_explorer_or_other_platform(tmp_path: 
             validate_host_mode(hosted, dedicated, suite, env, platform)
     with pytest.raises(RuntimeError):
         validate_host_mode(True, False, "foreground", {}, "win32")
+
+
+def test_foreground_identity_matches_real_collection_without_gui() -> None:
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("MCP_", "COMPUTERPILOT_", "CP_TEST_", "CP_RUN_", "PYTEST_"))}
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--collect-only",
+         "tests/test_interaction_physical_native.py", "tests/test_interaction_window_drag_native.py"],
+        cwd=root, env=env, capture_output=True, text=True, timeout=60, check=True,
+    )
+    assert set(parse_foreground_collection(result.stdout)) == foreground_nodeids()
+
+
+def test_foreground_runner_stops_after_skip_and_drains_owned_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import process_ownership
+
+    calls: list[str] = []
+    nodes = sorted(foreground_nodeids())
+
+    def collect(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 0, stdout="\n".join(nodes))
+
+    class Process:
+        def wait(self, timeout: float) -> int:
+            assert timeout == 120
+            calls.append("wait")
+            return 0
+
+        def poll(self) -> int:
+            return 0
+
+        def close_ownership(self) -> None:
+            calls.append("closed")
+
+    def spawn(command: list[str], **kwargs: Any) -> Process:
+        assert kwargs["require_native"] is True
+        calls.append("spawn")
+        xml = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--junitxml=")))
+        xml.write_text('<testsuites><testsuite tests="1" failures="0" errors="0" skipped="1">'
+                       '<testcase classname="fixture" name="skipped" time="1"><skipped/></testcase>'
+                       '</testsuite></testsuites>', encoding="utf-8")
+        return Process()
+
+    monkeypatch.setattr(subprocess, "run", collect)
+    monkeypatch.setattr(process_ownership, "spawn_owned_process", spawn)
+    with pytest.raises(ValueError, match="without skips"):
+        run_foreground(tmp_path, {})
+    assert calls == ["spawn", "wait", "closed"]
+    assert not (tmp_path / "junit.xml").exists()

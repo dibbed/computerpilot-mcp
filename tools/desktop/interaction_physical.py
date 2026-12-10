@@ -335,7 +335,8 @@ def type_guarded(target: NativeUIATarget, text: str, deadline: float) -> None:
         if time.monotonic() >= deadline:
             raise TimeoutError("Physical edit deadline expired.")
         raw = character.encode("utf-16-le")
-        entries, releases = [], []
+        entries: list[INPUT] = []
+        releases: list[INPUT] = []
         for offset in range(0, len(raw), 2):
             unit = int.from_bytes(raw[offset:offset + 2], "little")
             up = _key(0, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, unit)
