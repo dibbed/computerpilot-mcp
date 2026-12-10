@@ -17,6 +17,7 @@ from core.interaction.engine import NotDispatched
 from core.recovery import OPERATION_RECOVERY, native_uia_mutation
 from core.recovery_models import NativeUIATarget
 from tools.desktop.admission import desktop_input_admission
+from tools.desktop.interaction_deadline import action_deadline, remaining_budget
 
 
 class UIABackend(Protocol):
@@ -640,8 +641,8 @@ class UIAutomationService:
 
         if verb not in PHYSICAL_EDIT_VERBS:
             raise NotDispatched("interaction_unsupported", "Unsupported physical edit verb.")
-        deadline = time.monotonic() + timeout_sec
-        with desktop_input_admission(timeout_sec=timeout_sec):
+        deadline = action_deadline(timeout_sec)
+        with desktop_input_admission(timeout_sec=remaining_budget(deadline)):
             element, current = self._interaction_target(window, locator)
             _, expected_target = self._interaction_target(window, expected_locator)
             if (
@@ -691,8 +692,8 @@ class UIAutomationService:
 
         if locator.control_type != "ButtonControl" or property_name not in {"name", "text"}:
             raise NotDispatched("interaction_input_scope", "Physical click requires a native button and text effect.")
-        deadline = time.monotonic() + timeout_sec
-        with desktop_input_admission(timeout_sec=timeout_sec), pointer_coordinates():
+        deadline = action_deadline(timeout_sec)
+        with desktop_input_admission(timeout_sec=remaining_budget(deadline)), pointer_coordinates():
             _, current = self._interaction_target(window, locator)
             _, expected_target = self._interaction_target(window, expected_locator)
             if current != prepared or current == expected_target:
@@ -737,8 +738,8 @@ class UIAutomationService:
 
         if locator.control_type != "ButtonControl" or destination.control_type != "ButtonControl" or property_name not in {"name", "text"}:
             raise NotDispatched("interaction_drag_scope", "Physical drag pilot requires two native buttons and an exact text effect.")
-        deadline = time.monotonic() + timeout_sec
-        with desktop_input_admission(timeout_sec=timeout_sec), pointer_coordinates():
+        deadline = action_deadline(timeout_sec)
+        with desktop_input_admission(timeout_sec=remaining_budget(deadline)), pointer_coordinates():
             _, current = self._interaction_target(window, locator)
             _, other = self._interaction_target(window, destination)
             _, oracle = self._interaction_target(window, expected_locator)
@@ -777,8 +778,8 @@ class UIAutomationService:
     ) -> None:
         from tools.desktop.interaction_notepad import prepare_save
 
-        deadline = time.monotonic() + timeout_sec
-        with desktop_input_admission(timeout_sec=timeout_sec):
+        deadline = action_deadline(timeout_sec)
+        with desktop_input_admission(timeout_sec=remaining_budget(deadline)):
             element, current = self._interaction_target(window, locator)
             _, expected_target = self._interaction_target(window, expected_locator)
             if current != prepared or expected_target != current:
@@ -802,8 +803,8 @@ class UIAutomationService:
         """Revalidate native identity, dispatch once, and verify in the same COM apartment."""
         if not OPERATION_RECOVERY.enabled:
             raise NotDispatched("interaction_recovery_required", "Enable the existing recovery journal before mutation.")
-        deadline = time.monotonic() + timeout_sec
-        with desktop_input_admission(timeout_sec=timeout_sec):
+        deadline = action_deadline(timeout_sec)
+        with desktop_input_admission(timeout_sec=remaining_budget(deadline)):
             guarded = verb in {"focus", "scroll"}
             if guarded:
                 self._check_view_action(window, expected_locator, prepared, verb, property_name, expected)
@@ -825,6 +826,8 @@ class UIAutomationService:
                         self._require_foreground(window)
                     except NotDispatched as exc:
                         raise RuntimeError("Foreground changed at the dispatch barrier.") from exc
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Action budget expired at the dispatch barrier.")
                 acknowledged = perform()
                 if guarded and acknowledged is False:
                     raise RuntimeError("The native UIA provider did not acknowledge the effect.")

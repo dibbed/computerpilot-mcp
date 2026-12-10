@@ -18,6 +18,7 @@ from core.recovery import native_uia_mutation
 from core.recovery_models import NativeUIATarget
 from tools.desktop.admission import interaction_desktop_admission
 from tools.desktop.interaction_capture import _function, _geometry, capture_client
+from tools.desktop.interaction_deadline import action_deadline, remaining_budget
 from tools.desktop.interaction_window import window_state
 from tools.desktop.native import _windows_dll
 from tools.desktop.uia import UIAutomationService
@@ -127,8 +128,8 @@ def dispatch_visual(
         or target.pid != window.pid or target.process_created != window.process_created or target.window_handle != window.handle
     ):
         raise NotDispatched("interaction_visual_scope", "Exact owned visual proof is required.")
-    deadline = time.monotonic() + request.timeout_sec
-    with interaction_desktop_admission(timeout_sec=request.timeout_sec):
+    deadline = action_deadline(request.timeout_sec)
+    with interaction_desktop_admission(timeout_sec=remaining_budget(deadline)):
         _revalidate(window, target, proof, service)
         locator = verify_window(window, service)
         expected = _element(request.expected.locator)

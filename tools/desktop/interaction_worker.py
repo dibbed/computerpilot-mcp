@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 import time
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -26,6 +26,7 @@ from core.interaction.vision import PixelBox
 from core.process_ownership import spawn_owned_process
 from core.recovery_models import NativeUIATarget
 from core.resource_claims import RESOURCE_CAPABILITY_ENV, current_resource_capability
+from tools.desktop.interaction_deadline import WORKER_DEADLINE_ENV, worker_budget, worker_cutoff
 from tools.desktop.interaction_visual import DesktopVisualProof, dispatch_visual
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -140,9 +141,13 @@ def call_worker(call: WorkerCall, *, timeout_sec: float = _READ_TIMEOUT) -> Any:
     payload = call.model_dump_json().encode("utf-8")
     if len(payload) > _MAX_REQUEST:
         raise ToolError("interaction_uia_worker_invalid", "UIA worker request exceeded its byte limit.")
+    mutation = isinstance(call, (DispatchCall, VisualDispatchCall, PhysicalDragDispatchCall))
+    environment = _environment(mutation=mutation)
+    if mutation:
+        environment[WORKER_DEADLINE_ENV] = str(worker_cutoff(deadline))
     proc = spawn_owned_process(
         [sys.executable, "-E", "-s", "-m", "tools.desktop.interaction_worker"],
-        cwd=_ROOT, env=_environment(mutation=isinstance(call, (DispatchCall, VisualDispatchCall, PhysicalDragDispatchCall))),
+        cwd=_ROOT, env=environment,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         creationflags=0x08000000 if os.name == "nt" else 0, require_native=True,
     )
@@ -240,7 +245,9 @@ def main() -> int:
     except ValidationError:
         return 2
     try:
-        with redirect_stdout(sys.stderr):
+        mutation = isinstance(call, (DispatchCall, VisualDispatchCall, PhysicalDragDispatchCall))
+        budget = worker_budget(os.environ.get(WORKER_DEADLINE_ENV, "")) if mutation else nullcontext()
+        with budget, redirect_stdout(sys.stderr):
             value = _execute(call)
         reply = {"ok": True, "value": value}
     except ToolError as exc:
