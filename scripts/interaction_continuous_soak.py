@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The existing 1024 live-receipt bound is deliberately not changed.
 MAX_CYCLES = 200
 HEARTBEAT_SECONDS = 10
+SPLIT_RESOURCE_KEYS = ('root_rss_bytes', 'root_handles', 'root_cpu_seconds')
 
 
 def append_event(path: Path, **event: Any) -> None:
@@ -34,9 +35,14 @@ def resources() -> dict[str, int | float]:
 
     process = psutil.Process()
     children = process.children(recursive=True)
-    rss = handles = live_children = 0
-    cpu = 0.0
-    for item in (process, *children):
+    # Sample the root once, then aggregate live descendants separately.
+    root_rss = process.memory_info().rss
+    root_times = process.cpu_times()
+    root_cpu = root_times.user + root_times.system
+    root_handles = process.num_handles() if sys.platform == "win32" else 0
+    rss, handles, live_children = root_rss, root_handles, 0
+    cpu = root_cpu
+    for item in children:
         try:
             memory = item.memory_info().rss
             times = item.cpu_times()
@@ -46,9 +52,10 @@ def resources() -> dict[str, int | float]:
         rss += memory
         handles += count
         cpu += times.user + times.system
-        live_children += int(item.pid != process.pid)
+        live_children += 1
     return {"tree_rss_bytes": rss, "children": live_children, "threads": process.num_threads(),
-            "tree_handles": handles, "tree_cpu_seconds": cpu}
+            "tree_handles": handles, "tree_cpu_seconds": cpu, "root_rss_bytes": root_rss,
+            "root_handles": root_handles, "root_cpu_seconds": root_cpu}
 
 
 def child_generations() -> set[tuple[int, float]]:
@@ -72,7 +79,7 @@ def resource_summary(cycles: list[dict[str, Any]], heartbeats: list[dict[str, An
     if any(b <= a for a, b in pairwise(hours)):
         raise ValueError("Post-cycle samples must have increasing monotonic time")
     rows = cycles + heartbeats
-    return {
+    result: dict[str, Any] = {
         "post_cycle_samples": len(cycles), "heartbeat_samples": len(heartbeats),
         "peak_sampled_tree_rss_bytes": max(row["tree_rss_bytes"] for row in rows),
         "peak_sampled_children": max(row["children"] for row in rows),
@@ -85,6 +92,31 @@ def resource_summary(cycles: list[dict[str, Any]], heartbeats: list[dict[str, An
             hours, [row["tree_handles"] for row in cycles]).slope,
         "scope": "sampled live process tree; CPU counters exclude exited children; slopes are evidence, not proof of no leaks",
     }
+
+    present = any(key in row for row in rows for key in SPLIT_RESOURCE_KEYS)
+    if present:
+        pairs = (("root_rss_bytes", "tree_rss_bytes"), ("root_handles", "tree_handles"),
+                 ("root_cpu_seconds", "tree_cpu_seconds"))
+        if any(root not in row or not 0 <= row[root] <= row[tree]
+               for row in rows for root, tree in pairs):
+            raise ValueError("Missing or inconsistent split resource samples")
+        result["peak_sampled_root_handles"] = max(row["root_handles"] for row in rows)
+        result["peak_sampled_root_rss_bytes"] = max(row["root_rss_bytes"] for row in rows)
+        for key, tree, unit in (("root_handles", "tree_handles", "handle"),
+                                ("root_rss_bytes", "tree_rss_bytes", "rss")):
+            suffix = "bytes_per_hour" if unit == "rss" else "per_hour"
+            root_values = [row[key] for row in cycles]
+            child_values = [row[tree] - row[key] for row in cycles]
+            result[f"post_cycle_root_{unit}_slope_{suffix}"] = statistics.linear_regression(hours, root_values).slope
+            result[f"post_cycle_child_{unit}_slope_{suffix}"] = statistics.linear_regression(hours, child_values).slope
+            warm = len(cycles) // 10
+            if warm and len(cycles) - warm >= 2:
+                result[f"post_warmup_root_{unit}_slope_{suffix}"] = statistics.linear_regression(
+                    hours[warm:], root_values[warm:]).slope
+                result[f"post_warmup_child_{unit}_slope_{suffix}"] = statistics.linear_regression(
+                    hours[warm:], child_values[warm:]).slope
+        result["split_metrics"] = True
+    return result
 
 
 async def desktop_cycle(engine: Any, executable: Path, output: Path, seed: str) -> None:
@@ -249,7 +281,7 @@ def main() -> int:
     if not identity["clean"]:
         raise RuntimeError("Continuous soak requires clean immutable source")
     output.mkdir(parents=False, exist_ok=False)
-    append_event(output / "events.jsonl", kind="start", source=identity, duration_hours=args.duration_hours)
+    append_event(output / "events.jsonl", kind="start", source=identity, duration_hours=args.duration_hours, resource_schema=2)
     try:
         fixture = output / "fixture.exe"
         compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -259,7 +291,7 @@ def main() -> int:
         result = asyncio.run(run(output, args.duration_hours * 3600, fixture, args.backend))
         if fingerprint() != identity:
             raise RuntimeError("Source changed during soak")
-        append_event(output / "events.jsonl", kind="complete", source=identity, **result)
+        append_event(output / "events.jsonl", kind="complete", source=identity, resource_schema=2, **result)
     except BaseException as exc:
         # Keep partial evidence and never turn interruption into a completed run.
         append_event(output / "events.jsonl", kind="incomplete", error_type=type(exc).__name__)

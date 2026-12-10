@@ -9,7 +9,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from scripts.interaction_continuous_soak import HEARTBEAT_SECONDS, MAX_CYCLES, resource_summary
+from scripts.interaction_continuous_soak import HEARTBEAT_SECONDS, MAX_CYCLES, SPLIT_RESOURCE_KEYS, resource_summary
 
 MAX_EVIDENCE_BYTES = 64 * 1024 * 1024
 
@@ -26,6 +26,9 @@ def validate(rows: list[dict[str, Any]], *, source_sha: str, backend: str, hours
     start, end = rows[0], rows[-1]
     if any(row.get("kind") not in {"heartbeat", "cycle"} for row in rows[1:-1]):
         raise ValueError("Unexpected or interrupted evidence")
+    schema = start.get("resource_schema", 1)
+    if type(schema) is not int or schema not in (1, 2) or end.get("resource_schema", 1) != schema:
+        raise ValueError("Resource evidence schema mismatch")
     source = start.get("source")
     if (not isinstance(source, dict) or source.get("head") != source_sha or source.get("clean") is not True
             or source != end.get("source") or start.get("duration_hours") != hours or hours not in (1, 24, 72)):
@@ -54,11 +57,16 @@ def validate(rows: list[dict[str, Any]], *, source_sha: str, backend: str, hours
         t = number(row.get("elapsed_seconds"))
         if t > duration or abs((number(row.get("wall_time")) - first_wall) - (t - elapsed[0])) > 5:
             raise ValueError("Wall/monotonic duration mismatch")
-        for key in ("tree_rss_bytes", "children", "threads", "tree_handles", "tree_cpu_seconds"):
+        keys: tuple[str, ...] = ("tree_rss_bytes", "children", "threads", "tree_handles", "tree_cpu_seconds")
+        if schema == 2:
+            keys += SPLIT_RESOURCE_KEYS
+        for key in keys:
             number(row.get(key))
     if abs((number(end.get("wall_time")) - first_wall) - (duration - elapsed[0])) > 30:
         raise ValueError("Completion wall time differs from continuous duration")
     trend = resource_summary(cycles, beats)
+    if schema == 2 and trend.get("split_metrics") is not True:
+        raise ValueError("Required root and child resource evidence missing")
     if trend != end.get("resources"):
         raise ValueError("Resource summary differs from recorded samples")
     return {"scope": "structural_continuity_and_recorded_resource_evidence_only",

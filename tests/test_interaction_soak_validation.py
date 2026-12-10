@@ -51,3 +51,19 @@ def test_soak_evidence_rejects_incomplete_or_inconsistent_logs(defect: str) -> N
         values[-1]["backend"]["selected"] = "python"
     with pytest.raises(ValueError):
         validate(values, source_sha="a" * 40, backend="rust", hours=1)
+
+def test_new_resource_schema_requires_every_split_sample() -> None:
+    values = rows()
+    values[0]["resource_schema"] = values[-1]["resource_schema"] = 2
+    with pytest.raises(ValueError):
+        validate(values, source_sha="a" * 40, backend="rust", hours=1)
+    for row in values[1:-1]:
+        row.update(root_rss_bytes=500, root_handles=10, root_cpu_seconds=0.0)
+    cycles = [row for row in values if row["kind"] == "cycle"]
+    beats = [row for row in values if row["kind"] == "heartbeat"]
+    values[-1]["resources"] = resource_summary(cycles, beats)
+    result = validate(values, source_sha="a" * 40, backend="rust", hours=1)
+    assert result["resources"]["split_metrics"] is True
+    values[1]["root_handles"] = 21
+    with pytest.raises(ValueError):
+        validate(values, source_sha="a" * 40, backend="rust", hours=1)
