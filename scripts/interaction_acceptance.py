@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -23,6 +24,107 @@ TRIAL_TESTS = (
     "tests/test_interaction_extended_trials.py",
     "tests/test_interaction_recovery_trials.py",
 )
+
+# These ten cases require dedicated foreground/external application evidence.
+# A development run must not silently shrink its known 50-case coverage.
+DEVELOPMENT_EXCLUDED = frozenset({
+    "desktop-switch", "desktop-keyboard", "desktop-hotkey", "desktop-mouse", "desktop-drag",
+    "desktop-explorer", "desktop-telegram-settings", "desktop-telegram-draft", "cross_app-chatgpt", "security-focus-steal",
+})
+
+
+def expected_development_trials(manifest: dict[str, Any]) -> set[tuple[str, int]]:
+    return {(case["id"], repeat) for case in manifest["cases"] if case["id"] not in DEVELOPMENT_EXCLUDED
+            for repeat in range(1, manifest["repetitions"] + 1)}
+
+
+def parse_collection(output: str, manifest: dict[str, Any]) -> list[tuple[str, str, int]]:
+    seen: set[tuple[str, int]] = set()
+    trials = []
+    for line in output.splitlines():
+        line = line.strip().replace("\\", "/")
+        if not line.startswith("tests/") or "::" not in line:
+            continue
+        match = re.fullmatch(r"(tests/[^:]+\.py)::test_[A-Za-z_]+\[([A-Za-z0-9_-]+)-(\d+)\]", line)
+        if match is None or match[1] not in TRIAL_TESTS:
+            raise ValueError("Unexpected acceptance test collection")
+        key = (match[2], int(match[3]))
+        if key in seen:
+            raise ValueError("Duplicate acceptance trial collection")
+        seen.add(key)
+        trials.append((line, *key))
+    if seen != expected_development_trials(manifest):
+        raise ValueError("Acceptance collection differs from the exact development subset")
+    return trials
+
+
+def combine_junit(parts: list[Path], destination: Path) -> dict[str, int]:
+    counts = dict.fromkeys(("tests", "failures", "errors", "skipped"), 0)
+    root = ET.Element("testsuites")
+    suite = ET.SubElement(root, "testsuite")
+    seen = set()
+    for path in parts:
+        child = ET.parse(path).getroot().find("testsuite")
+        if child is None or int(child.get("tests", "-1")) != 1:
+            raise ValueError("One independent result per collected trial is required")
+        cases = child.findall("testcase")
+        if len(cases) != 1:
+            raise ValueError("Missing or duplicated result")
+        key = (cases[0].get("classname"), cases[0].get("name"))
+        if key in seen:
+            raise ValueError("Duplicated trial result")
+        seen.add(key)
+        suite.append(cases[0])
+        for name in counts:
+            counts[name] += int(child.get(name, "0"))
+    for name, count in counts.items():
+        suite.set(name, str(count))
+    ET.ElementTree(root).write(destination, encoding="utf-8", xml_declaration=True)
+    return counts
+
+
+def run_independent(directory: Path, manifest: dict[str, Any], env: dict[str, str]) -> int:
+    from core.process_ownership import spawn_owned_process
+
+    base = [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q"]
+    listing = subprocess.run([*base, "--collect-only", *TRIAL_TESTS], cwd=ROOT, env=env,
+                             capture_output=True, text=True, timeout=60, check=True)
+    trials = parse_collection(listing.stdout, manifest)
+    deadlines = {case["id"]: case["deadline_sec"] for case in manifest["cases"]}
+    parts_dir = directory / "junit-parts"
+    parts_dir.mkdir()
+    (directory / "fixtures").mkdir()
+    parts = []
+    results = []
+    for index, (nodeid, case, repeat) in enumerate(trials):
+        xml = parts_dir / f"{index:03d}.xml"
+        # Independent pytest process => independent disposable default authority.
+        # Own all descendants; never proceed if process-tree cleanup is uncertain.
+        proc = spawn_owned_process(
+            [*base, "--tb=short", nodeid, f"--basetemp={directory / 'fixtures' / f'{index:03d}'}",
+             f"--junitxml={xml}"],
+            cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, creationflags=0, require_native=True,
+        )
+        try:
+            stdout, _ = proc.process.communicate(timeout=deadlines[case] + 60)
+            code = proc.returncode
+        finally:
+            proc.close_ownership()
+            if proc.stdout is not None:
+                proc.stdout.close()
+        if proc.poll() is None or code is None:
+            raise RuntimeError("Independent trial process cleanup was not proved")
+        print(f"TRIAL {case}-{repeat}: {code}", flush=True)
+        if code:
+            print(stdout.decode("utf-8", errors="replace")[-12000:], flush=True)
+        results.append({"case": case, "repeat": repeat, "exit_code": code, "owned_process_cleanup": True})
+        (directory / "independent-results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+        if not xml.is_file():
+            raise RuntimeError("Independent trial ended without JUnit evidence")
+        parts.append(xml)
+    combine_junit(parts, directory / "junit.xml")
+    return int(any(row["exit_code"] for row in results))
 
 
 def fingerprint() -> dict[str, Any]:
@@ -84,20 +186,22 @@ def main() -> int:
     directory = args.output.resolve()
     directory.mkdir(parents=False, exist_ok=False)
     before = fingerprint()
+    if not before["clean"]:
+        raise RuntimeError("Acceptance requires a clean immutable checkout")
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     env = {key: value for key, value in os.environ.items() if not key.startswith(("MCP_", "COMPUTERPILOT_"))}
     env.update(CP_RUN_NATIVE_INTERACTION="1", CP_TEST_NATIVE_BACKEND=args.backend)
-    command = [sys.executable, "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", *TRIAL_TESTS,
-               f"--basetemp={directory / 'fixtures'}", f"--junitxml={directory / 'junit.xml'}"]
-    completed = subprocess.run(command, cwd=ROOT, env=env, check=False, timeout=1200)
+    exit_code = run_independent(directory, manifest, env)
     report = collect(directory, manifest)
     after = fingerprint()
     report.update(backend_requested=args.backend, before=before, after=after, source_stable=before == after,
-                  pytest_exit_code=completed.returncode)
+                  pytest_exit_code=exit_code, independent_processes=True)
     (directory / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({key: report[key] for key in ("scope", "recorded", "passed", "formal_required", "junit", "source_stable")}))
     complete = report["passed"] == report["recorded"] == report["junit"].get("tests")
-    return 0 if completed.returncode == 0 and before == after and complete else 1
+    expected = expected_development_trials(manifest)
+    recorded = {(trial["case"], trial["repeat"]) for trial in report["trials"]}
+    return 0 if exit_code == 0 and before == after and complete and recorded == expected else 1
 
 
 if __name__ == "__main__":
