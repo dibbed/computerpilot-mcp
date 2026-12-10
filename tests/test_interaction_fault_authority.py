@@ -110,5 +110,5 @@ def test_same_generation_does_not_authorize_another_process(tmp_path: Path, chan
     assert handle is not None
     begin = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
     begin[change] = os.getpid() + 1 if change == "pid" else 1.0
-    with pytest.raises(ToolError, match="active journal|writer identity"):
+    with pytest.raises(ToolError, match=r"active journal|writer identity"):
         journal._check_interaction_handle(handle, {"begin": begin})
