@@ -30,7 +30,7 @@ from core.process_ownership import OwnedProcess, spawn_owned_process
 from core.recovery import OPERATION_RECOVERY, native_uia_mutation
 from core.recovery_models import NativeUIATarget
 from tools.desktop import interaction_worker as worker
-from tools.desktop.admission import desktop_input_admission
+from tools.desktop.admission import interaction_desktop_admission
 from tools.desktop.interaction_visual import DesktopVisualProof, root_hit_test
 from tools.desktop.interaction_window import OWNED_WINDOW_ID, set_window_state, window_state
 from tools.desktop.native import _windows_dll, require_windows
@@ -609,7 +609,7 @@ class DesktopInteractionDriver:
             window=binding.window, target=prepared.target, node=node, destination=prepared.destination,
             destination_identity=prepared.destination_identity, request=request, receipt=receipt, journal=journal, generation=generation,
         )
-        with RUNTIME_LIFECYCLE.mutation("interaction_desktop_action"), desktop_input_admission(timeout_sec=request.timeout_sec):
+        with RUNTIME_LIFECYCLE.mutation("interaction_desktop_action"), interaction_desktop_admission(timeout_sec=request.timeout_sec):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise NotDispatched("interaction_deadline", "Drag admission consumed the action deadline.")
@@ -637,7 +637,7 @@ class DesktopInteractionDriver:
         call = worker.DispatchCall(
             window=binding, node=node, target=prepared, request=request, receipt=receipt, journal=journal, generation=generation,
         )
-        with RUNTIME_LIFECYCLE.mutation("interaction_desktop_action"), desktop_input_admission(timeout_sec=request.timeout_sec):
+        with RUNTIME_LIFECYCLE.mutation("interaction_desktop_action"), interaction_desktop_admission(timeout_sec=request.timeout_sec):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise NotDispatched("interaction_deadline", "Desktop admission consumed the action deadline.")
@@ -667,7 +667,7 @@ class DesktopInteractionDriver:
             request=request, receipt=receipt, journal=journal, generation=generation,
         )
         deadline = time.monotonic() + request.timeout_sec
-        with RUNTIME_LIFECYCLE.mutation("interaction_desktop_action"), desktop_input_admission(timeout_sec=request.timeout_sec):
+        with RUNTIME_LIFECYCLE.mutation("interaction_desktop_action"), interaction_desktop_admission(timeout_sec=request.timeout_sec):
             if binding.owned is None or binding.owned.poll() is not None or binding.root_identity != prepared.target:
                 raise NotDispatched("interaction_visual_scope", "Owned root identity changed.")
             remaining = deadline-time.monotonic()
@@ -694,7 +694,7 @@ class DesktopInteractionDriver:
         if not OPERATION_RECOVERY.enabled:
             raise NotDispatched("interaction_recovery_required", "Enable the recovery journal before dispatch.")
         deadline = time.monotonic() + request.timeout_sec
-        with desktop_input_admission(timeout_sec=request.timeout_sec):
+        with interaction_desktop_admission(timeout_sec=request.timeout_sec):
             if (
                 not self.is_owned_root_locator(binding, request.expected.locator)
                 or node.role != "window" or node.identifier != OWNED_WINDOW_ID or node.ref != "owned_window"
@@ -734,7 +734,7 @@ class DesktopInteractionDriver:
             raise NotDispatched("interaction_recovery_required", "Enable the recovery journal before dispatch.")
         deadline = time.monotonic() + request.timeout_sec
         source = prepared.source
-        with desktop_input_admission(timeout_sec=request.timeout_sec):
+        with interaction_desktop_admission(timeout_sec=request.timeout_sec):
             fresh = self._bind_switch(binding, prepared.target, node, source)
             if fresh.source_identity != prepared.source_identity or not self.is_owned_root_locator(binding, request.expected.locator):
                 raise NotDispatched("interaction_switch_scope", "Source or destination root identity changed.")

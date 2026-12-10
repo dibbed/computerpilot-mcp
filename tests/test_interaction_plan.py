@@ -161,3 +161,37 @@ def test_dispatch_callback_cannot_forge_receipt_or_retain_unused_grant() -> None
         await engine.shutdown()
 
     asyncio.run(run())
+
+
+def test_local_approval_cannot_outlive_deadline_or_grant_late_effect() -> None:
+    async def run() -> None:
+        driver = Driver()
+        engine = InteractionEngine({"browser": driver})
+        first = await engine.open("alice", BrowserOpen(url="https://example.test"))
+        second = await engine.open("alice", BrowserOpen(url="https://example.test"))
+        cancelled = asyncio.Event()
+
+        async def operator(request: ActionRequest) -> bool:
+            try:
+                await asyncio.sleep(.2)
+                return True
+            finally:
+                cancelled.set()
+
+        try:
+            result = await run_plan(
+                engine, "alice", plan().model_copy(update={"deadline_sec": .05}),
+                {"source": first, "destination": second}, approve=operator,
+            )
+            assert result.outcome == "blocked" and result.reason == "interaction_plan_deadline"
+            assert cancelled.is_set() and not driver.actions
+            assert not result.receipts and result.completed_steps == 1
+        finally:
+            await engine.shutdown()
+
+    # With the current implementation this timeout fires because approval
+    # itself is unbounded, despite the plan's shorter deadline.
+    async def bounded() -> None:
+        await asyncio.wait_for(run(), timeout=.15)
+
+    asyncio.run(bounded())

@@ -7,6 +7,7 @@ runtime. This preview is not a replacement for durable WorkflowStore execution.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 import uuid
@@ -204,7 +205,11 @@ async def run_plan(
                     ),
                     timeout_sec=min(step.timeout_sec, remaining),
                 )
-                if await approve(request) is not True:
+                try:
+                    approved = await asyncio.wait_for(approve(request), timeout=max(0, deadline - time.monotonic()))
+                except TimeoutError:
+                    return result("blocked", "interaction_plan_deadline")
+                if approved is not True:
                     return result("blocked", "interaction_approval_required")
                 if time.monotonic() + request.timeout_sec > deadline:
                     return result("blocked", "interaction_plan_deadline")

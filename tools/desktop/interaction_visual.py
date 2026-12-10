@@ -16,7 +16,7 @@ from core.interaction.models import Contract, DesktopAttach
 from core.interaction.vision import GroundCandidate, PixelBox
 from core.recovery import native_uia_mutation
 from core.recovery_models import NativeUIATarget
-from tools.desktop.admission import desktop_input_admission
+from tools.desktop.admission import interaction_desktop_admission
 from tools.desktop.interaction_capture import _function, _geometry, capture_client
 from tools.desktop.interaction_window import window_state
 from tools.desktop.native import _windows_dll
@@ -128,7 +128,7 @@ def dispatch_visual(
     ):
         raise NotDispatched("interaction_visual_scope", "Exact owned visual proof is required.")
     deadline = time.monotonic() + request.timeout_sec
-    with desktop_input_admission(timeout_sec=request.timeout_sec):
+    with interaction_desktop_admission(timeout_sec=request.timeout_sec):
         _revalidate(window, target, proof, service)
         locator = verify_window(window, service)
         expected = _element(request.expected.locator)

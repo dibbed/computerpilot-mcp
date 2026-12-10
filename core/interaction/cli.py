@@ -24,6 +24,7 @@ from core.interaction.actions import ActionRequest
 from core.interaction.engine import InteractionEngine
 from core.interaction.models import BrowserOpen, Contract, OpenRequest, SurfaceRef
 from core.interaction.native import native_engine
+from core.interaction.operator_review import ConsoleReview
 from core.interaction.plan import ActionStep, Alias, PlanResult, PlanSpec, run_plan
 from core.recovery import OPERATION_RECOVERY
 
@@ -117,19 +118,17 @@ async def execute(
 
 def _operator(spec: CliPlan) -> Approval:
     steps = iter(step for step in spec.plan.steps if isinstance(step, ActionStep))
+    review = ConsoleReview()
 
     async def confirm(request: ActionRequest) -> bool:
         step = next(steps)
-        # Display the exact declared target, destination and action locally;
-        # values may be sensitive, so never echo them in the approval prompt.
-        print(
-            f"Action {request.request_id}: {step.verb} on surface {step.surface}; "
-            f"locator={step.locator.model_dump_json(exclude_none=True)}; "
-            f"value length={len(request.value or '')}. Review the plan before approving.",
-            file=sys.stderr,
-        )
-        print("Type the action ID to approve this single action: ", end="", file=sys.stderr, flush=True)
-        return sys.stdin.readline().strip() == request.request_id
+        # Keep raw values out of the approval console. The local operator
+        # reviewed the declared plan; no model can supply its own approval.
+        return await review("exact_cli_action", {
+            "request_id": request.request_id, "verb": step.verb, "surface": step.surface,
+            "locator": step.locator.model_dump(mode="json", exclude_none=True),
+            "value_length": len(request.value or ""),
+        })
 
     return confirm
 

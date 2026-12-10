@@ -7,9 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
-import sys
-import time
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -25,6 +22,7 @@ from core.interaction.goal import GoalSpec
 from core.interaction.goal_program import HostProgramPlanner, ProgramPlanner
 from core.interaction.model_provider import LocalModelProgramPlanner
 from core.interaction.models import Contract, DesktopLaunch, ExplorerAttach, OwnerId, SurfaceRef, UINode
+from core.interaction.operator_review import ConsoleReview as ConsoleReview
 from core.interaction.plan import ActionStep, Alias, LiteralText, TextSource
 
 Review = Callable[[str, dict[str, Any]], Awaitable[bool]]
@@ -71,48 +69,6 @@ class ReviewedHostCatalog(Contract):
             return cls.model_validate_json(json.dumps(parsed, ensure_ascii=False))
         except (OSError, ValueError, TypeError, RecursionError, ValidationError):
             raise ValueError("Invalid reviewed interaction host catalog.") from None
-
-
-class ConsoleReview:
-    """Bounded local TTY challenge; no abandoned blocking input threads."""
-
-    def __init__(self) -> None:
-        self.lock = asyncio.Lock()
-
-    async def __call__(self, kind: str, payload: dict[str, Any]) -> bool:
-        if not sys.stdin.isatty() or not sys.stderr.isatty():
-            return False
-        async with self.lock:
-            nonce = secrets.token_hex(6)
-            # Escaped local-only details, not a persisted log or model prompt.
-            print(json.dumps({"review": kind, "request": payload}, ensure_ascii=True), file=sys.stderr, flush=True)
-            print(f"Type {nonce} and Enter to approve this exact request within 25 seconds:", file=sys.stderr, flush=True)
-            deadline = time.monotonic() + 25
-            if sys.platform == "win32":
-                import msvcrt
-
-                entered = ""
-                while time.monotonic() < deadline:
-                    if not msvcrt.kbhit():
-                        await asyncio.sleep(.05)
-                        continue
-                    char = msvcrt.getwch()
-                    if char in ("\r", "\n"):
-                        return secrets.compare_digest(entered, nonce)
-                    if char == "\b":
-                        entered = entered[:-1]
-                    elif char in "0123456789abcdef" and len(entered) < len(nonce):
-                        entered += char
-                    else:
-                        return False
-                return False
-            import select
-
-            while time.monotonic() < deadline:
-                if select.select([sys.stdin], [], [], 0)[0]:
-                    return secrets.compare_digest(sys.stdin.readline(64).strip(), nonce)
-                await asyncio.sleep(.05)
-            return False
 
 
 def _text_matches(source: TextSource | None, value: str | None) -> bool:
