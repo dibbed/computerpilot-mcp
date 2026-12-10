@@ -225,7 +225,7 @@ def main() -> int:
     args = parser.parse_args()
     if os.name != "nt":
         raise RuntimeError("Browser plus desktop soak requires a dedicated Windows host")
-    if os.getenv("PYTHONOPTIMIZE"):
+    if os.getenv("PYTHONOPTIMIZE") or not __debug__:
         raise RuntimeError("Run without optimized assertions")
     output = args.output.resolve()
     # Evidence is deliberately outside the checkout.
@@ -238,6 +238,12 @@ def main() -> int:
                       MCP_STATE_DIR=str(output / "tunnel-state"), MCP_AUTHORITY_MODE="split",
                       MCP_EXTENSIONS_ENABLED="0", MCP_NATIVE_BACKEND=args.backend)
     from scripts.interaction_acceptance import fingerprint
+    from tools.desktop.interaction_adapter import windows_session_id
+    from tools.desktop.interaction_physical import require_default_desktop
+
+    if windows_session_id(os.getpid()) == 0:
+        raise RuntimeError("An interactive Windows test session is required")
+    require_default_desktop()
 
     identity = fingerprint()
     if not identity["clean"]:

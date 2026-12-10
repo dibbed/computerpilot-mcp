@@ -1,0 +1,126 @@
+name: Interaction dedicated qualification
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+# Only disposable GitHub-hosted Windows VMs; no self-hosted runner or
+# personal interactive session. Physical input is restricted to the foreground suite.
+jobs:
+  qualification:
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'interaction-qualification' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2025
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [python, rust]
+        suite: [foreground, soak]
+    env:
+      MCP_EXTENSIONS_ENABLED: "0"
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CP_SOAK_BACKEND: ${{ matrix.backend }}
+      CP_SOAK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CP_SOAK_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install isolated runner dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt -r requirements-browser.txt "maturin==1.16.0"
+          python -m playwright install chromium
+      - name: Build exact Rust candidate on the disposable VM
+        if: matrix.backend == 'rust'
+        shell: python
+        run: |
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          subprocess.run(["rustup", "toolchain", "install", "1.100.1", "--profile", "minimal"], check=True)
+          os.environ["SOURCE_DATE_EPOCH"] = subprocess.check_output(["git", "show", "-s", "--format=%ct", "HEAD"], text=True).strip()
+          subprocess.run([sys.executable, "-m", "maturin", "build", "--release", "--locked",
+                          "--manifest-path", "native/Cargo.toml", "--out", "native/dist/soak-wheel"], check=True)
+          wheel, = pathlib.Path("native/dist/soak-wheel").glob("*.whl")
+          subprocess.run([sys.executable, "-m", "pip", "--isolated", "install", "--no-index",
+                          "--no-deps", str(wheel)], check=True)
+          pathlib.Path(os.environ["RUNNER_TEMP"], "cp-soak-wheel.json").write_text(json.dumps({
+              "source": os.environ["CP_SOAK_SHA"], "filename": wheel.name,
+              "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
+          }), encoding="utf-8")
+      - name: Verify isolated interactive Windows session and exact checkout
+        shell: python
+        run: |
+          import os
+          import subprocess
+          from tools.desktop.interaction_adapter import windows_session_id
+          from tools.desktop.interaction_physical import require_default_desktop
+
+          assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == os.environ["CP_SOAK_SHA"]
+          assert not subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()
+          assert windows_session_id(os.getpid()) > 0, "No interactive Windows session"
+          require_default_desktop()
+      - name: Dedicated real foreground and Explorer acceptance
+        if: matrix.suite == 'foreground'
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          output = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-interaction-foreground")
+          subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_dedicated_acceptance",
+                          "--dedicated-github-hosted-windows", "--backend", os.environ["CP_SOAK_BACKEND"],
+                          "--output", str(output)], check=True)
+      - name: Actual continuous browser and owned desktop soak
+        if: matrix.suite == 'soak'
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          output = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-interaction-soak")
+          subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_continuous_soak",
+                          "--execute-native", "--dedicated-windows-host", "--duration-hours", "1",
+                          "--backend", os.environ["CP_SOAK_BACKEND"], "--output", str(output)], check=True)
+      - name: Independently validate recorded continuity and resource evidence
+        if: matrix.suite == 'soak'
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          output = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-interaction-soak")
+          subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_soak_evidence",
+                          "--events", str(output / "events.jsonl"), "--source-sha", os.environ["CP_SOAK_SHA"],
+                          "--backend", os.environ["CP_SOAK_BACKEND"], "--duration-hours", "1",
+                          "--output", str(output / "validation.json")], check=True)
+      - name: Retain evidence including incomplete runs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: interaction-${{ matrix.suite }}-${{ matrix.backend }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/cp-interaction-soak/events.jsonl
+            ${{ runner.temp }}/cp-interaction-soak/validation.json
+            ${{ runner.temp }}/cp-interaction-foreground/junit.xml
+            ${{ runner.temp }}/cp-interaction-foreground/report.json
+            ${{ runner.temp }}/cp-soak-wheel.json
+          if-no-files-found: warn
