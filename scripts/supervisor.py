@@ -1135,6 +1135,76 @@ class Supervisor:
                 f"Runtime wait failed pid={process.pid}: {type(exc).__name__}: {exc}"
             )
 
+    def _watch_runtime(
+        self,
+        process: subprocess.Popen[bytes],
+        *,
+        attempts: int,
+        started: float,
+        generation_id: str,
+        local_readiness_path: str,
+    ) -> tuple[str, bool]:
+        reason = "runtime_exit"
+        ready = False
+        missed = 0
+        try:
+            while (
+                process.poll() is None
+                and not self.stop.is_set()
+                and not self.restart.is_set()
+            ):
+                self.remember_children(process)
+                if process.poll() is not None:
+                    break
+                if self.healthy(generation_id, local_readiness_path):
+                    if not ready:
+                        self.event(
+                            f"Runtime locally ready pid={process.pid} restart_count={attempts}"
+                        )
+                        ready = True
+                    missed = 0
+                    self.set_state(
+                        state="running", failed_probes=0, local_startup_status="ready"
+                    )
+                elif time.monotonic() - started > self.grace:
+                    missed += 1
+                    self.set_state(state="unhealthy", failed_probes=missed)
+                    if missed >= 3:
+                        state = self.state_snapshot()
+                        if bool(state.get("transport_restart_confirmed")):
+                            reason = (
+                                "watchdog_poll_outage"
+                                if state.get("transport_diagnosis") == "POLL_OUTAGE"
+                                else "watchdog_poll_stalled"
+                            )
+                            self.set_state(last_transport_recovery_at=time.time())
+                            self.event(
+                                json.dumps(
+                                    {
+                                        "level": "WARN",
+                                        "component": "transport",
+                                        "msg": "confirmed control-plane polling failure; restarting runtime",
+                                    }
+                                )
+                            )
+                        else:
+                            reason = "watchdog_unhealthy"
+                        break
+                # Slice sleep into short 0.2s ticks so Python signal handlers
+                # on Windows never block for the full 5s interval.
+                wait_deadline = time.monotonic() + self.interval
+                while time.monotonic() < wait_deadline:
+                    if (
+                        self.stop.wait(0.2)
+                        or self.restart.is_set()
+                        or process.poll() is not None
+                    ):
+                        break
+        except KeyboardInterrupt:
+            self.request_console_shutdown(source="keyboard_interrupt")
+            reason = "user_stop"
+        return reason, ready
+
     def run(self) -> int:
         failures = 0
         attempts = 0
@@ -1232,66 +1302,13 @@ class Supervisor:
                             )
                             thread.start()
                             readers.append(thread)
-                        missed = 0
-                        try:
-                            while (
-                                process.poll() is None
-                                and not self.stop.is_set()
-                                and not self.restart.is_set()
-                            ):
-                                self.remember_children(process)
-                                if process.poll() is not None:
-                                    break
-                                healthy = self.healthy(generation_id, local_readiness_path)
-                                if healthy:
-                                    if not ready:
-                                        self.event(
-                                            f"Runtime locally ready pid={process.pid} restart_count={attempts}"
-                                        )
-                                        ready = True
-                                    missed = 0
-                                    self.set_state(
-                                        state="running", failed_probes=0, local_startup_status="ready"
-                                    )
-                                elif time.monotonic() - started > self.grace:
-                                    missed += 1
-                                    self.set_state(state="unhealthy", failed_probes=missed)
-                                    if missed >= 3:
-                                        state = self.state_snapshot()
-                                        if bool(state.get("transport_restart_confirmed")):
-                                            reason = (
-                                                "watchdog_poll_outage"
-                                                if state.get("transport_diagnosis") == "POLL_OUTAGE"
-                                                else "watchdog_poll_stalled"
-                                            )
-                                            self.set_state(
-                                                last_transport_recovery_at=time.time()
-                                            )
-                                            self.event(
-                                                json.dumps(
-                                                    {
-                                                        "level": "WARN",
-                                                        "component": "transport",
-                                                        "msg": "confirmed control-plane polling failure; restarting runtime",
-                                                    }
-                                                )
-                                            )
-                                        else:
-                                            reason = "watchdog_unhealthy"
-                                        break
-                                # Slice sleep into short 0.2s ticks so Python signal handlers
-                                # on Windows never block for the full 5s interval.
-                                wait_deadline = time.monotonic() + self.interval
-                                while time.monotonic() < wait_deadline:
-                                    if (
-                                        self.stop.wait(0.2)
-                                        or self.restart.is_set()
-                                        or process.poll() is not None
-                                    ):
-                                        break
-                        except KeyboardInterrupt:
-                            self.request_console_shutdown(source="keyboard_interrupt")
-                            reason = "user_stop"
+                        reason, ready = self._watch_runtime(
+                            process,
+                            attempts=attempts,
+                            started=started,
+                            generation_id=generation_id,
+                            local_readiness_path=local_readiness_path,
+                        )
                         if self.stop.is_set():
                             reason = "user_stop"
                         elif self.restart.is_set():

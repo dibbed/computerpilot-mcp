@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import socketserver
@@ -13,7 +14,7 @@ import urllib.request
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -1619,3 +1620,89 @@ def test_port_scan_access_denied_is_not_free(monkeypatch: pytest.MonkeyPatch) ->
         raise module.psutil.AccessDenied()
     monkeypatch.setattr(module.psutil, "net_connections", denied)
     assert Supervisor._loopback_listener_pids(8080) is None
+
+
+def test_matches_managed_runtime_distinguishes_venv_launcher_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    venv_dir = tmp_path / "venv"
+    venv_dir.mkdir()
+    venv_python = venv_dir / "python.exe"
+    venv_python.write_text("", encoding="ascii")
+    other_python = tmp_path / "other-python.exe"
+    other_python.write_text("", encoding="ascii")
+    base_python = Path(getattr(sys, "_base_executable", sys.executable)).resolve()
+    monkeypatch.setattr(sys, "executable", str(venv_python))
+    supervisor = Supervisor(
+        [str(venv_python), "main.py", "--port", "8765"],
+        readiness_url=None,
+        local_http_port=8765,
+        state_dir=tmp_path / "state",
+    )
+    try:
+        current_user = module.psutil.Process().username()
+
+        class FakeProc:
+            def __init__(self, argv0: Path, exe_path: Path) -> None:
+                self._argv0 = str(argv0)
+                self._exe = str(exe_path)
+
+            def cmdline(self) -> list[str]:
+                return [self._argv0, "main.py", "--port", "8765"]
+
+            def exe(self) -> str:
+                return self._exe
+
+            def cwd(self) -> str:
+                return str(module.PROJECT_ROOT)
+
+            def username(self) -> str:
+                return current_user
+
+            def is_running(self) -> bool:
+                return True
+
+        assert supervisor._matches_managed_runtime(cast(Any, FakeProc(venv_python, base_python)), 8765) is True
+        assert supervisor._matches_managed_runtime(cast(Any, FakeProc(other_python, base_python)), 8765) is False
+    finally:
+        close_logger(supervisor)
+
+
+def test_orphan_parent_exited_handles_pid_reuse_and_self_or_init_pid(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeChild:
+        def __init__(self, ppid: int, created: float, running: bool = True) -> None:
+            self._ppid = ppid
+            self._created = created
+            self._running = running
+
+        def ppid(self) -> int:
+            return self._ppid
+
+        def create_time(self) -> float:
+            return self._created
+
+        def is_running(self) -> bool:
+            return self._running
+
+    class FakeParent:
+        def __init__(self, created: float) -> None:
+            self._created = created
+
+        def create_time(self) -> float:
+            return self._created
+
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(1, 100.0))) is False
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(os.getpid(), 100.0))) is False
+
+    def missing_parent(pid: int) -> Any:
+        raise module.psutil.NoSuchProcess(pid)
+
+    monkeypatch.setattr(module.psutil, "Process", missing_parent)
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(999999, 100.0, running=True))) is True
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(999999, 100.0, running=False))) is False
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(module.psutil, "Process", lambda pid: FakeParent(200.0))
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(8888, 100.0))) is True
+    monkeypatch.setattr(module.psutil, "Process", lambda pid: FakeParent(50.0))
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(8888, 100.0))) is False
