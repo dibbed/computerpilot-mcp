@@ -23,7 +23,7 @@ fn rasterize(raw: &[u8]) -> Result<Vec<u8>, &'static str> {
     // Sweep events update a horizontal difference array. Work is bounded by
     // O(width*height + masks), including heavily overlapping rectangles.
     let mut events = vec![Vec::<(usize, usize, i32)>::new(); height + 1];
-    for row in raw[8..].chunks_exact(16) {
+    for row in raw[8..].as_chunks::<16>().0 {
         let l = number(&row[0..4]);
         let t = number(&row[4..8]);
         let r = number(&row[8..12]);
