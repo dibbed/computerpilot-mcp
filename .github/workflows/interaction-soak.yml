@@ -12,14 +12,14 @@ permissions:
 # personal interactive session. Physical input is restricted to the foreground suite.
 jobs:
   qualification:
-    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'interaction-qualification' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["interaction-qualification","interaction-foreground"]'), github.event.label.name) && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         backend: [python, rust]
-        suite: [foreground, explorer, soak]
+        suite: ${{ fromJSON(github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
     env:
       MCP_EXTENSIONS_ENABLED: "0"
       RUSTUP_TOOLCHAIN: "1.100.1"
@@ -113,7 +113,7 @@ jobs:
               assert len(result["receipts"]) == 2 and all(r["outcome"] == "verified" for r in result["receipts"])
           print("Three independent SetValue trials verified, without skips.")
       - name: Dedicated real foreground or Explorer acceptance
-        if: matrix.suite != 'soak'
+        if: matrix.suite == 'explorer'
         shell: python
         run: |
           import os
@@ -126,6 +126,9 @@ jobs:
                           "--dedicated-github-hosted-windows", "--suite", os.environ["CP_QUALIFICATION_SUITE"],
                           "--backend", os.environ["CP_SOAK_BACKEND"],
                           "--output", str(output)], check=True)
+      - name: Foreground qualification in ordinary interactive session
+        if: matrix.suite == 'foreground'
+        run: python -B -m scripts.interaction_hosted_foreground --backend "${{ matrix.backend }}"
       - name: Actual continuous browser and owned desktop soak
         if: matrix.suite == 'soak'
         shell: python
@@ -164,6 +167,8 @@ jobs:
             ${{ runner.temp }}/cp-interaction-foreground/junit.xml
             ${{ runner.temp }}/cp-interaction-foreground/report.json
             ${{ runner.temp }}/cp-soak-wheel.json
+            ${{ runner.temp }}/cp-foreground-launch-*/result.json
+            ${{ runner.temp }}/cp-foreground-launch-*/worker.log
             ${{ runner.temp }}/cp-desktop-set-regression/**/junit.xml
             ${{ runner.temp }}/cp-desktop-set-regression/**/trial.json
           if-no-files-found: warn

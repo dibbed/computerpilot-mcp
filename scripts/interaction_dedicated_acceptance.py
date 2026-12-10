@@ -118,6 +118,10 @@ def main() -> int:
     if not source["clean"] or windows_session_id(os.getpid()) == 0:
         raise RuntimeError("Clean source and interactive Windows session required")
     require_default_desktop()
+    if args.suite == "foreground":
+        from scripts.interaction_hosted_foreground import require_medium_session
+
+        require_medium_session(windows_session_id(os.getpid()))
     output.mkdir(parents=False, exist_ok=False)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MCP_", "COMPUTERPILOT_", "CP_TEST_", "CP_RUN_"))}
     env["CP_TEST_NATIVE_BACKEND"] = args.backend
