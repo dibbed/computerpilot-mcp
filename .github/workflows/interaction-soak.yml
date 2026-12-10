@@ -19,10 +19,11 @@ jobs:
       fail-fast: false
       matrix:
         backend: [python, rust]
-        suite: [foreground, soak]
+        suite: [foreground, explorer, soak]
     env:
       MCP_EXTENSIONS_ENABLED: "0"
       RUSTUP_TOOLCHAIN: "1.100.1"
+      CP_QUALIFICATION_SUITE: ${{ matrix.suite }}
       CP_SOAK_BACKEND: ${{ matrix.backend }}
       CP_SOAK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -111,8 +112,8 @@ jobs:
               assert result["backend_requested"] == os.environ["CP_SOAK_BACKEND"]
               assert len(result["receipts"]) == 2 and all(r["outcome"] == "verified" for r in result["receipts"])
           print("Three independent SetValue trials verified, without skips.")
-      - name: Dedicated real foreground and Explorer acceptance
-        if: matrix.suite == 'foreground'
+      - name: Dedicated real foreground or Explorer acceptance
+        if: matrix.suite != 'soak'
         shell: python
         run: |
           import os
@@ -122,7 +123,8 @@ jobs:
 
           output = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-interaction-foreground")
           subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_dedicated_acceptance",
-                          "--dedicated-github-hosted-windows", "--backend", os.environ["CP_SOAK_BACKEND"],
+                          "--dedicated-github-hosted-windows", "--suite", os.environ["CP_QUALIFICATION_SUITE"],
+                          "--backend", os.environ["CP_SOAK_BACKEND"],
                           "--output", str(output)], check=True)
       - name: Actual continuous browser and owned desktop soak
         if: matrix.suite == 'soak'

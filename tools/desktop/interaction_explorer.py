@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import psutil
 
@@ -21,6 +22,36 @@ ROOT_MARKER = "__cp_explorer_test_root__"
 ROOT_NAME = "Reviewed Explorer test folder"
 MAX_SHELL_WINDOWS = 128
 MAX_ENTRIES = 4999
+
+T = TypeVar("T")
+SHELL_WINDOWS_CLSID = "{9BA05972-F6A8-11CF-A442-00A0C90A8F39}"
+
+
+def with_shell_windows(consume: Callable[[Any], T]) -> T:
+    """Use the documented ShellWindows local-server class in an explicit STA.
+
+    Unlike Shell.Application.Windows(), this avoids the extra automation
+    wrapper. The consumer must return only Python data, never COM objects.
+    All COM references are released before balancing this apartment entry.
+    """
+    import pythoncom
+    from win32com.client import Dispatch
+
+    pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+    try:
+        interface = pythoncom.CoCreateInstance(
+            SHELL_WINDOWS_CLSID, None, pythoncom.CLSCTX_LOCAL_SERVER, pythoncom.IID_IDispatch,
+        )
+        try:
+            windows = Dispatch(interface)
+            try:
+                return consume(windows)
+            finally:
+                del windows
+        finally:
+            del interface
+    finally:
+        pythoncom.CoUninitialize()
 
 
 def _same_path(left: Path, right: Path) -> bool:
@@ -103,22 +134,11 @@ def observe_explorer(scope: ExplorerAttach, limit: int) -> DriverObservation:
             raise ToolError("interaction_explorer_scope", "Reviewed HWND does not belong to Windows Explorer.")
         if windows_session_id(scope.window.pid) != windows_session_id(os.getpid()) or window_state(scope.window) == "minimized":
             raise ToolError("interaction_explorer_scope", "Explorer is not in the current visible interactive session.")
-        import pythoncom
-        from win32com.client import Dispatch
-
-        pythoncom.CoInitialize()
-        try:
-            shell = Dispatch("Shell.Application")
-            try:
-                snapshot = read_folder_view(shell.Windows(), scope.window.handle, canonical, limit)
-            finally:
-                del shell
-            # Verify generation/HWND again after the COM read.
-            if window_state(scope.window) == "minimized" or not _same_path(root.resolve(strict=True), canonical):
-                raise ToolError("interaction_explorer_scope", "Explorer scope changed during observation.")
-            return snapshot
-        finally:
-            pythoncom.CoUninitialize()
+        snapshot = with_shell_windows(lambda windows: read_folder_view(windows, scope.window.handle, canonical, limit))
+        # Verify generation/HWND again after the COM read.
+        if window_state(scope.window) == "minimized" or not _same_path(root.resolve(strict=True), canonical):
+            raise ToolError("interaction_explorer_scope", "Explorer scope changed during observation.")
+        return snapshot
     except ToolError:
         raise
     except Exception:

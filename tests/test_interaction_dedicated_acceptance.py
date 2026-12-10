@@ -24,3 +24,11 @@ def test_dedicated_junit_requires_all_unique_passes(tmp_path: Path, defect: str)
     else:
         with pytest.raises(ValueError):
             check_junit(path)
+
+def test_split_suite_does_not_count_other_suite(tmp_path: Path) -> None:
+    path = tmp_path / "junit.xml"
+    rows = "".join(f'<testcase classname="explorer" name="test-{i}" time="1"/>' for i in range(3))
+    path.write_text(f'<testsuites><testsuite tests="3" failures="0" errors="0" skipped="0">{rows}</testsuite></testsuites>')
+    assert check_junit(path, 3)["tests"] == 3
+    with pytest.raises(ValueError):
+        check_junit(path, 24)

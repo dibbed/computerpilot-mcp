@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,7 +14,7 @@ from core.interaction.engine import InteractionEngine
 from core.interaction.models import DesktopAttach, ExplorerAttach, Locator
 from tools.desktop import interaction_worker
 from tools.desktop.interaction_adapter import DesktopInteractionDriver
-from tools.desktop.interaction_explorer import ROOT_MARKER, entry_identifier, read_folder_view
+from tools.desktop.interaction_explorer import ROOT_MARKER, SHELL_WINDOWS_CLSID, entry_identifier, read_folder_view, with_shell_windows
 
 
 def collection(items: list[Any]) -> SimpleNamespace:
@@ -90,3 +91,41 @@ def test_explorer_target_is_resolvable_but_never_actionable(tmp_path: Path, monk
             assert await engine.close("fixture", ref)
 
     asyncio.run(exercise())
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_shell_windows_uses_balanced_explicit_sta_and_direct_collection(
+    monkeypatch: pytest.MonkeyPatch, fail: bool,
+) -> None:
+    events: list[str] = []
+    interface = object()
+    windows = object()
+
+    def create(clsid: str, outer: object, context: int, iid: object) -> object:
+        assert (clsid, outer, context, iid) == (SHELL_WINDOWS_CLSID, None, 4, "IDispatch")
+        events.append("create")
+        return interface
+
+    def dispatch(value: object) -> object:
+        assert value is interface
+        events.append("dispatch")
+        return windows
+
+    def consume(value: object) -> int:
+        assert value is windows
+        events.append("read")
+        if fail:
+            raise RuntimeError("fixture failure")
+        return 3
+
+    pythoncom = SimpleNamespace(COINIT_APARTMENTTHREADED=2, CLSCTX_LOCAL_SERVER=4, IID_IDispatch="IDispatch",
+                                CoInitializeEx=lambda mode: events.append(f"init:{mode}"),
+                                CoCreateInstance=create, CoUninitialize=lambda: events.append("uninit"))
+    monkeypatch.setitem(sys.modules, "pythoncom", pythoncom)
+    monkeypatch.setitem(sys.modules, "win32com", SimpleNamespace(client=SimpleNamespace(Dispatch=dispatch)))
+    monkeypatch.setitem(sys.modules, "win32com.client", SimpleNamespace(Dispatch=dispatch))
+    if fail:
+        with pytest.raises(RuntimeError, match="fixture failure"):
+            with_shell_windows(consume)
+    else:
+        assert with_shell_windows(consume) == 3
+    assert events == ["init:2", "create", "dispatch", "read", "uninit"]
