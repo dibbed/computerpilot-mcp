@@ -64,6 +64,10 @@ jobs:
         run: |
           import os
           import subprocess
+          import sys
+
+          # shell: python runs a temporary script outside the checkout.
+          sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
           from tools.desktop.interaction_adapter import windows_session_id
           from tools.desktop.interaction_physical import require_default_desktop
 
@@ -72,6 +76,41 @@ jobs:
           assert not subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()
           assert windows_session_id(os.getpid()) > 0, "No interactive Windows session"
           require_default_desktop()
+      - name: Independent Desktop SetValue regression
+        if: matrix.suite == 'foreground'
+        shell: python
+        run: |
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-desktop-set-regression")
+          root.mkdir(exist_ok=False)
+          env = {key: value for key, value in os.environ.items()
+                 if not key.startswith(("MCP_", "COMPUTERPILOT_", "CP_TEST_", "CP_RUN_"))}
+          env.update(CP_RUN_NATIVE_INTERACTION="1", CP_TEST_NATIVE_BACKEND=os.environ["CP_SOAK_BACKEND"])
+          for repeat in range(1, 4):
+              directory = root / str(repeat)
+              directory.mkdir()
+              xml = directory / "junit.xml"
+              subprocess.run([sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short",
+                              f"tests/test_interaction_desktop_acceptance_trials.py::test_independent_desktop_trial[desktop-set-{repeat}]",
+                              f"--basetemp={directory / 'fixtures'}", f"--junitxml={xml}"],
+                             env=env, check=True, timeout=90)
+              suite = ET.parse(xml).getroot().find("testsuite")
+              assert suite is not None
+              assert {key: int(suite.get(key, "-1")) for key in ("tests", "failures", "errors", "skipped")} == {
+                  "tests": 1, "failures": 0, "errors": 0, "skipped": 0}
+              evidence, = directory.rglob("trial.json")
+              result = json.loads(evidence.read_text(encoding="utf-8"))
+              assert result["case"] == "desktop-set" and result["repeat"] == repeat
+              assert result["verdict"] == "passed" and result["cleanup"] is True
+              assert result["backend_requested"] == os.environ["CP_SOAK_BACKEND"]
+              assert len(result["receipts"]) == 2 and all(r["outcome"] == "verified" for r in result["receipts"])
+          print("Three independent SetValue trials verified, without skips.")
       - name: Dedicated real foreground and Explorer acceptance
         if: matrix.suite == 'foreground'
         shell: python
@@ -123,4 +162,6 @@ jobs:
             ${{ runner.temp }}/cp-interaction-foreground/junit.xml
             ${{ runner.temp }}/cp-interaction-foreground/report.json
             ${{ runner.temp }}/cp-soak-wheel.json
+            ${{ runner.temp }}/cp-desktop-set-regression/**/junit.xml
+            ${{ runner.temp }}/cp-desktop-set-regression/**/trial.json
           if-no-files-found: warn
