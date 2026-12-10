@@ -55,14 +55,15 @@ async def switch_request(engine: InteractionEngine, source: SurfaceRef, target: 
 
 
 @DEDICATED
+@pytest.mark.parametrize("repeat", range(1, 4))
 @pytest.mark.parametrize("focus_interference", [False, True])
-def test_owned_window_switch_and_stale_foreground_denial(tmp_path: Path, focus_interference: bool) -> None:
+def test_owned_window_switch_and_stale_foreground_denial(tmp_path: Path, focus_interference: bool, repeat: int) -> None:
     executable = compile_fixture(tmp_path, "interaction_winforms.cs")
     OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", uuid.uuid4().hex)
 
     async def exercise() -> None:
         async with native_engine(allow_physical_pilot=True) as engine:
-            refs = [await open_fixture(engine, executable, tmp_path / f"effect-{i}.txt") for i in range(3)]
+            refs = [await open_fixture(engine, executable, tmp_path / f"effect-{repeat}-{i}.txt") for i in range(3)]
             current = foreground_identity()
             source = next((ref for ref in refs if (binding(engine, ref).window.handle, binding(engine, ref).window.pid) == current), None)
             if source is None:
@@ -97,12 +98,13 @@ def test_owned_window_switch_and_stale_foreground_denial(tmp_path: Path, focus_i
 
 
 @DEDICATED
-def test_owned_native_drag_exact_independent_effect(tmp_path: Path) -> None:
+@pytest.mark.parametrize("repeat", range(1, 4))
+def test_owned_native_drag_exact_independent_effect(tmp_path: Path, repeat: int) -> None:
     from core.recovery_models import NativeUIATarget
     from tools.desktop.interaction_physical import pointer_coordinates, require_drag_targets
 
     executable = compile_fixture(tmp_path, "interaction_drag.cs")
-    output = tmp_path / "effect.txt"
+    output = tmp_path / f"effect-{repeat}.txt"
     OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", uuid.uuid4().hex)
 
     async def exercise() -> None:

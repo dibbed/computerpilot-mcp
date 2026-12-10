@@ -22,6 +22,7 @@ from tools.desktop.interaction_physical import pointer_coordinates, require_edit
     os.name != "nt" or os.getenv("CP_RUN_PHYSICAL_INTERACTION") != "1",
     reason="Requires separately opted-in foreground owned fixture and empty clipboard for paste",
 )
+@pytest.mark.parametrize("repeat", range(1, 4))
 @pytest.mark.parametrize(("verb", "value", "expected"), [
     ("physical_type", "fixture text فارسی‌", "fixture text فارسی‌"),
     ("physical_paste", "fixture text فارسی‌", "fixture text فارسی‌"),
@@ -29,7 +30,7 @@ from tools.desktop.interaction_physical import pointer_coordinates, require_edit
     ("physical_hotkey", "Ctrl+Z", ""),
     ("physical_click", "", "clicked"),
 ])
-def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expected: str) -> None:
+def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expected: str, repeat: int) -> None:
     import win32clipboard
 
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -39,7 +40,7 @@ def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expect
     subprocess.run([str(compiler), "/nologo", "/target:winexe", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
                     f"/out:{exe}", str(source)], check=True, capture_output=True, timeout=30)
     OPERATION_RECOVERY.configure(tmp_path/"recovery.jsonl",uuid.uuid4().hex)
-    title="CP physical fixture "+uuid.uuid4().hex
+    title=f"CP physical fixture {repeat} "+uuid.uuid4().hex
 
     async def run() -> None:
         async with native_engine(allow_physical_pilot=True) as engine:

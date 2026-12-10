@@ -5,10 +5,13 @@ import argparse
 import asyncio
 import json
 import os
+import statistics
 import subprocess
+import sys
 import threading
 import time
 import uuid
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -26,18 +29,62 @@ def append_event(path: Path, **event: Any) -> None:
         os.fsync(handle.fileno())
 
 
-def resources() -> dict[str, int]:
+def resources() -> dict[str, int | float]:
     import psutil
 
     process = psutil.Process()
     children = process.children(recursive=True)
-    rss = process.memory_info().rss
-    for child in children:
+    rss = handles = live_children = 0
+    cpu = 0.0
+    for item in (process, *children):
         try:
-            rss += child.memory_info().rss
+            memory = item.memory_info().rss
+            times = item.cpu_times()
+            count = item.num_handles() if sys.platform == "win32" else 0
         except psutil.NoSuchProcess:
             continue
-    return {"tree_rss_bytes": rss, "children": len(children), "threads": process.num_threads()}
+        rss += memory
+        handles += count
+        cpu += times.user + times.system
+        live_children += int(item.pid != process.pid)
+    return {"tree_rss_bytes": rss, "children": live_children, "threads": process.num_threads(),
+            "tree_handles": handles, "tree_cpu_seconds": cpu}
+
+
+def child_generations() -> set[tuple[int, float]]:
+    import psutil
+
+    result = set()
+    for child in psutil.Process().children(recursive=True):
+        try:
+            result.add((child.pid, child.create_time()))
+        except psutil.NoSuchProcess:
+            continue
+    return result
+
+
+def resource_summary(cycles: list[dict[str, Any]], heartbeats: list[dict[str, Any]]) -> dict[str, Any]:
+    # Read evidence only after the measured engine lifetime. Accumulating
+    # heartbeats in memory would itself bias the observed memory slope.
+    if len(cycles) < 2 or not heartbeats:
+        raise ValueError("Missing resource trend samples")
+    hours = [row["elapsed_seconds"] / 3600 for row in cycles]
+    if any(b <= a for a, b in pairwise(hours)):
+        raise ValueError("Post-cycle samples must have increasing monotonic time")
+    rows = cycles + heartbeats
+    return {
+        "post_cycle_samples": len(cycles), "heartbeat_samples": len(heartbeats),
+        "peak_sampled_tree_rss_bytes": max(row["tree_rss_bytes"] for row in rows),
+        "peak_sampled_children": max(row["children"] for row in rows),
+        "peak_sampled_tree_handles": max(row["tree_handles"] for row in rows),
+        "peak_sampled_root_threads": max(row["threads"] for row in rows),
+        "peak_sampled_live_tree_cpu_seconds": max(row["tree_cpu_seconds"] for row in rows),
+        "post_cycle_rss_slope_bytes_per_hour": statistics.linear_regression(
+            hours, [row["tree_rss_bytes"] for row in cycles]).slope,
+        "post_cycle_handle_slope_per_hour": statistics.linear_regression(
+            hours, [row["tree_handles"] for row in cycles]).slope,
+        "scope": "sampled live process tree; CPU counters exclude exited children; slopes are evidence, not proof of no leaks",
+    }
 
 
 async def desktop_cycle(engine: Any, executable: Path, output: Path, seed: str) -> None:
@@ -91,6 +138,7 @@ async def run(output: Path, duration: int, executable: Path, backend: str) -> di
     if native_backend_status()["selected"] != expected_selection:
         raise RuntimeError("Requested strict backend did not initialize")
     journal = output / "events.jsonl"
+    baseline_children = child_generations()
     Handler.events.clear()
     server = loopback_server()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -156,8 +204,15 @@ async def run(output: Path, duration: int, executable: Path, backend: str) -> di
         thread.join(timeout=5)
         if thread.is_alive():
             raise RuntimeError("Loopback fixture did not stop")
+    remaining = child_generations() - baseline_children
+    if remaining:
+        raise RuntimeError("New child process generations remained after soak cleanup")
+    with journal.open(encoding="utf-8") as stream:
+        samples = [json.loads(line) for line in stream]
+    trend = resource_summary([row for row in samples if row["kind"] == "cycle"],
+                             [row for row in samples if row["kind"] == "heartbeat"])
     return {"duration_seconds": elapsed, "cycles": completed, "verified_actions": completed * 4,
-            "backend": native_backend_status(), "cleanup": True}
+            "backend": native_backend_status(), "cleanup": True, "new_child_generations": 0, "resources": trend}
 
 
 def main() -> int:
