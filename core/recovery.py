@@ -12,7 +12,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -1657,6 +1657,71 @@ class OperationRecoveryJournal:
                 "interaction_dispatch": "may_dispatch",
             })
 
+    def _is_interaction_conclusive_settled(self, item: dict[str, Any], view: Mapping[str, Any]) -> bool:
+        stage = self._interaction_dispatch_stage(item)
+        result = item.get("result") or {}
+        if (
+            view["state"] == "succeeded"
+            and stage == "may_dispatch"
+            and result.get("known_result") == "verified"
+            and result.get("interaction_elapsed_ms") is not None
+        ):
+            return True
+        return view["state"] == "failed" and stage == "prepared"
+
+    def settled_interaction_keys(self, keys: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:
+        """Return which (owner, request_id) pairs have conclusively settled durable records."""
+        requested: dict[str, tuple[str, str]] = {}
+        for pair in keys:
+            try:
+                requested[self._interaction_operation_id(pair)] = pair
+            except ToolError:
+                continue
+        if not requested:
+            return set()
+        with self._lock, self._journal_transaction(strict=True) as records:
+            state = self._state(records)
+            settled: set[tuple[str, str]] = set()
+            for op_id, pair in requested.items():
+                item = state.get(op_id)
+                if item is None or item["begin"].get("interaction_request") is not True:
+                    continue
+                item, view = self._recover_authenticated_interaction(op_id, item)
+                if self._is_interaction_conclusive_settled(item, view):
+                    settled.add(pair)
+            return settled
+
+    def interaction_epoch_status(self) -> dict[str, Any]:
+        """Inspect bounded interaction journal saturation and whether epoch rotation is safe."""
+        with self._lock:
+            if not self._enabled:
+                return {
+                    "enabled": False,
+                    "interaction_requests": 0,
+                    "max_interaction_requests": MAX_INTERACTION_REQUESTS,
+                    "unresolved_interactions": 0,
+                    "safe_to_retire": False,
+                }
+        with self._lock, self._journal_transaction(strict=True) as records:
+            state = self._state(records)
+            total = 0
+            unresolved = 0
+            for op_id, item in state.items():
+                if item["begin"].get("interaction_request") is not True:
+                    continue
+                total += 1
+                item, view = self._recover_authenticated_interaction(op_id, item)
+                if not self._is_interaction_conclusive_settled(item, view):
+                    unresolved += 1
+            return {
+                "enabled": True,
+                "interaction_requests": total,
+                "max_interaction_requests": MAX_INTERACTION_REQUESTS,
+                "remaining_slots": max(0, MAX_INTERACTION_REQUESTS - total),
+                "unresolved_interactions": unresolved,
+                "safe_to_retire": unresolved == 0,
+            }
+
     def interaction_status(self, owner: str, request_id: str) -> dict[str, Any]:
         """Trusted owner boundary; return metadata only, never raw action arguments."""
         operation_id = self._interaction_operation_id((owner, request_id))
@@ -1665,6 +1730,16 @@ class OperationRecoveryJournal:
             if item is None or item["begin"].get("interaction_request") is not True:
                 raise ToolError("interaction_receipt_not_found", "No durable receipt matches this owner and request.")
             return self._operation_view(operation_id, item)
+
+    def interaction_pre_dispatch_proven(self, owner: str, request_id: str) -> bool | None:
+        """Return True iff settled pre-dispatch, None if absent, False if dispatched/uncertain."""
+        operation_id = self._interaction_operation_id((owner, request_id))
+        with self._lock, self._journal_transaction(strict=True) as records:
+            item = self._state(records).get(operation_id)
+            if item is None or item["begin"].get("interaction_request") is not True:
+                return None
+            recovered, view = self._recover_authenticated_interaction(operation_id, item)
+            return view["state"] == "failed" and self._interaction_dispatch_stage(recovered) == "prepared"
 
     def begin(
         self,

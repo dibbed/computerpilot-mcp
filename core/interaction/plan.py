@@ -8,11 +8,13 @@ runtime. This preview is not a replacement for durable WorkflowStore execution.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, ValidationError, model_validator
 
@@ -133,6 +135,39 @@ class ReadResult(Contract):
     text: Text
 
 
+REPAIRABLE_PRE_DISPATCH_EVIDENCE = frozenset({"interaction_stale_target", "interaction_target_changed"})
+
+
+class PreDispatchWorkflowError(ToolError):
+    """Internal proof that an admitted workflow action failed before dispatch."""
+
+
+def observation_progress_digest(observation: Any, locator: Locator) -> str:
+    """Canonical structural observation digest excluding volatile IDs and sensitive text."""
+    nodes_payload: list[dict[str, Any] | str] = []
+    for node in getattr(observation, "nodes", ()):
+        if hasattr(node, "model_dump"):
+            dumped = dict(node.model_dump(mode="json"))
+            dumped.pop("ref", None)
+            if dumped.get("sensitive"):
+                for secret_key in ("name", "label", "text", "value"):
+                    dumped[secret_key] = None
+            nodes_payload.append(dumped)
+        else:
+            nodes_payload.append(type(node).__name__)
+    payload = json.dumps(
+        {
+            "locator": locator.model_dump(mode="json"),
+            "truncated": bool(getattr(observation, "truncated", False)),
+            "nodes": nodes_payload,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 class PlanResult(Contract):
     schema_version: Literal[1] = 1
     outcome: Literal["verified", "blocked", "uncertain"]
@@ -140,10 +175,182 @@ class PlanResult(Contract):
     reason: str | None = None
     receipts: tuple[ActionReceipt, ...] = ()
     reads: tuple[ReadResult, ...] = ()
+    repairs_attempted: Annotated[int, Field(ge=0, le=2)] = 0
 
 
 def _value(source: TextSource, outputs: Mapping[str, str]) -> str:
     return source.text if isinstance(source, LiteralText) else outputs[source.output]
+
+
+async def _dispatch_and_record(
+    engine: InteractionEngine,
+    owner: str,
+    ref: SurfaceRef,
+    request: ActionRequest,
+    deadline: float,
+    dispatch: Callable[[ActionRequest, float], Awaitable[ActionReceipt]] | None,
+) -> tuple[ActionReceipt | None, Literal["blocked", "uncertain"] | None, str | None, bool]:
+    await engine.approve(owner, request)
+    try:
+        receipt = (
+            await engine.act(owner, request) if dispatch is None
+            else await dispatch(request, deadline - time.monotonic())
+        )
+        if dispatch is not None and receipt != await engine.verify(owner, request):
+            raise ToolError("interaction_workflow_uncertain", "Dispatch result does not match the exact action receipt.")
+    except ToolError as exc:
+        # Dispatch may have completed before cleanup or receipt lookup failed.
+        # Only prove no dispatch via an explicit not_dispatched receipt, internal
+        # PreDispatchWorkflowError with verified absent receipt, or local pre-begin exit.
+        live_receipt: ActionReceipt | None = None
+        verified_absent = False
+        try:
+            live_receipt = await engine.receipt_status(owner, ref, request.request_id)
+        except ToolError:
+            try:
+                live_receipt = await engine.verify(owner, request)
+            except ToolError as verify_exc:
+                verified_absent = verify_exc.code == "interaction_receipt_not_found"
+        if live_receipt is not None:
+            uncertain = live_receipt.outcome == "uncertain" or exc.code == "interaction_workflow_uncertain"
+            repairable = (
+                not uncertain
+                and exc.code != "interaction_cleanup_failed"
+                and live_receipt.outcome == "not_dispatched"
+                and live_receipt.ledger_state == "not_dispatched"
+                and not live_receipt.retry_allowed
+                and live_receipt.evidence in REPAIRABLE_PRE_DISPATCH_EVIDENCE
+            )
+            return live_receipt, ("uncertain" if uncertain else "blocked"), exc.code, repairable
+        if dispatch is None and verified_absent and exc.code != "interaction_cleanup_failed":
+            outcome: Literal["blocked", "uncertain"] = "uncertain" if exc.code == "interaction_workflow_uncertain" else "blocked"
+            return None, outcome, exc.code, exc.code in REPAIRABLE_PRE_DISPATCH_EVIDENCE
+        if isinstance(exc, PreDispatchWorkflowError) and verified_absent:
+            return None, "blocked", exc.code, exc.code in REPAIRABLE_PRE_DISPATCH_EVIDENCE
+        return None, "uncertain", exc.code, False
+    finally:
+        engine.revoke_approval(owner, request)
+    if receipt.outcome == "verified":
+        return receipt, None, None, False
+    repairable = (
+        receipt.outcome == "not_dispatched"
+        and receipt.ledger_state == "not_dispatched"
+        and not receipt.retry_allowed
+        and receipt.evidence in REPAIRABLE_PRE_DISPATCH_EVIDENCE
+    )
+    return receipt, ("uncertain" if receipt.outcome == "uncertain" else "blocked"), receipt.evidence, repairable
+
+
+async def _execute_plan_step(
+    engine: InteractionEngine,
+    owner: str,
+    ref: SurfaceRef,
+    step: PlanStep,
+    outputs: dict[str, str],
+    deadline: float,
+    approve: Callable[[ActionRequest], Awaitable[bool]],
+    dispatch: Callable[[ActionRequest, float], Awaitable[ActionReceipt]] | None,
+) -> tuple[str, ActionReceipt | None, Literal["blocked", "uncertain"] | None, str | None, str | None]:
+    progress_sig = ""
+    try:
+        observation = await engine.observe(owner, ref)
+        progress_sig = observation_progress_digest(observation, step.locator)
+        if isinstance(step, ReadStep):
+            node = await engine.read_observed(owner, ref, observation.snapshot_id, step.locator)
+            outputs[step.output] = node.text or node.name
+            return progress_sig, None, None, None, None
+        target = await engine.find(owner, ref, observation.snapshot_id, step.locator)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return progress_sig, None, "blocked", "interaction_plan_deadline", None
+        request = ActionRequest(
+            request_id=uuid.uuid4().hex,
+            target=target,
+            verb=step.verb,
+            value=_value(step.value, outputs) if step.value is not None else None,
+            expected=Expectation(
+                locator=step.expected.locator, property=step.expected.property, equals=_value(step.expected.equals, outputs),
+            ),
+            timeout_sec=min(step.timeout_sec, remaining),
+        )
+        try:
+            approved = await asyncio.wait_for(approve(request), timeout=max(0, deadline - time.monotonic()))
+        except TimeoutError:
+            return progress_sig, None, "blocked", "interaction_plan_deadline", None
+        if approved is not True:
+            return progress_sig, None, "blocked", "interaction_approval_required", None
+        if time.monotonic() + request.timeout_sec > deadline:
+            return progress_sig, None, "blocked", "interaction_plan_deadline", None
+        receipt, outcome, reason, repairable = await _dispatch_and_record(
+            engine, owner, ref, request, deadline, dispatch,
+        )
+        evidence_code = (
+            (receipt.evidence if receipt is not None else reason) if repairable else None
+        )
+        return progress_sig, receipt, outcome, reason, evidence_code
+    except ValidationError:
+        return progress_sig, None, "blocked", "interaction_invalid_action_input", None
+    except ToolError as exc:
+        evidence_code = exc.code if exc.code in REPAIRABLE_PRE_DISPATCH_EVIDENCE else None
+        return progress_sig, None, "blocked", exc.code, evidence_code
+
+
+async def _run_plan_loop(
+    engine: InteractionEngine,
+    owner: str,
+    plan: PlanSpec,
+    surfaces: Mapping[str, SurfaceRef],
+    *,
+    approve: Callable[[ActionRequest], Awaitable[bool]],
+    dispatch: Callable[[ActionRequest, float], Awaitable[ActionReceipt]] | None,
+    max_repairs: int,
+) -> PlanResult:
+    if type(max_repairs) is not int or not 0 <= max_repairs <= 2:
+        raise ToolError("interaction_repair_budget", "Bounded plan repair limit must be between 0 and 2.")
+    refs = dict(surfaces)
+    if any(step.surface not in refs or refs[step.surface].owner != owner for step in plan.steps):
+        return PlanResult(outcome="blocked", completed_steps=0, reason="interaction_plan_scope")
+    deadline = time.monotonic() + plan.deadline_sec
+    outputs: dict[str, str] = {}
+    receipts: list[ActionReceipt] = []
+    completed = 0
+    repairs = 0
+
+    def build_result(outcome: Literal["verified", "blocked", "uncertain"], reason: str | None = None) -> PlanResult:
+        return PlanResult(
+            outcome=outcome,
+            reason=reason,
+            completed_steps=completed,
+            receipts=tuple(receipts),
+            reads=tuple(ReadResult(output=key, text=value) for key, value in outputs.items()),
+            repairs_attempted=repairs,
+        )
+
+    for idx, step in enumerate(plan.steps):
+        seen_signatures: set[tuple[int, str, str]] = set()
+        while True:
+            if time.monotonic() >= deadline:
+                return build_result("blocked", "interaction_plan_deadline")
+            progress_sig, receipt, fail_outcome, fail_reason, evidence_code = await _execute_plan_step(
+                engine, owner, refs[step.surface], step, outputs, deadline, approve, dispatch,
+            )
+            if receipt is not None:
+                receipts.append(receipt)
+            if fail_outcome is None:
+                completed += 1
+                break
+            if receipt is not None and receipt.outcome == "verified":
+                completed += 1
+            if max_repairs <= 0 or evidence_code not in REPAIRABLE_PRE_DISPATCH_EVIDENCE:
+                return build_result(fail_outcome, fail_reason)
+            sig = (idx, progress_sig, evidence_code)
+            if sig in seen_signatures:
+                return build_result("blocked", "interaction_repair_no_progress")
+            if repairs >= max_repairs:
+                return build_result("blocked", "interaction_repair_exhausted")
+            seen_signatures.add(sig)
+            repairs += 1
+    return build_result("verified")
 
 
 async def run_plan(
@@ -154,93 +361,31 @@ async def run_plan(
     *,
     approve: Callable[[ActionRequest], Awaitable[bool]],
     dispatch: Callable[[ActionRequest, float], Awaitable[ActionReceipt]] | None = None,
+    max_repairs: int = 0,
 ) -> PlanResult:
-    """Execute a caller-bound plan once; stop at the first unverified action.
+    """Execute a caller-bound plan once, or with opt-in pre-dispatch repair (0..2)."""
+    return await _run_plan_loop(
+        engine, owner, plan, surfaces, approve=approve, dispatch=dispatch, max_repairs=max_repairs,
+    )
 
-    Approval is supplied by trusted local application code for each exact live
-    ActionRequest; a plan or model output cannot grant its own authority.
-    The cooperative deadline is checked between awaits; native COM work may
-    outlive a deadline and is not reported as cancelled while still in flight.
+
+async def run_plan_with_repair(
+    engine: InteractionEngine,
+    owner: str,
+    plan: PlanSpec,
+    surfaces: Mapping[str, SurfaceRef],
+    *,
+    approve: Callable[[ActionRequest], Awaitable[bool]],
+    dispatch: Callable[[ActionRequest, float], Awaitable[ActionReceipt]] | None = None,
+    max_repairs: int = 2,
+) -> PlanResult:
+    """Execute a caller-bound plan with strictly bounded pre-dispatch target repair.
+
+    Only ``not_dispatched`` failures caused by pre-dispatch target staleness or
+    mutation trigger fresh observation, re-binding, a fresh ``request_id``, and
+    explicit re-approval up to ``max_repairs`` (``<= 2``). Post-dispatch,
+    uncertain, approval-denied, or zero-progress failures stop immediately.
     """
-    refs = dict(surfaces)
-    # Validate the entire surface scope before executing any step.
-    for step in plan.steps:
-        if step.surface not in refs or refs[step.surface].owner != owner:
-            return PlanResult(outcome="blocked", completed_steps=0, reason="interaction_plan_scope")
-    deadline = time.monotonic() + plan.deadline_sec
-    outputs: dict[str, str] = {}
-    receipts: list[ActionReceipt] = []
-    completed = 0
-
-    def result(outcome: Literal["verified", "blocked", "uncertain"], reason: str | None = None) -> PlanResult:
-        return PlanResult(
-            outcome=outcome,
-            reason=reason,
-            completed_steps=completed,
-            receipts=tuple(receipts),
-            reads=tuple(ReadResult(output=key, text=value) for key, value in outputs.items()),
-        )
-
-    for step in plan.steps:
-        if time.monotonic() >= deadline:
-            return result("blocked", "interaction_plan_deadline")
-        ref = refs[step.surface]
-        try:
-            observation = await engine.observe(owner, ref)
-            if isinstance(step, ReadStep):
-                node = await engine.read_observed(owner, ref, observation.snapshot_id, step.locator)
-                outputs[step.output] = node.text or node.name
-            else:
-                target = await engine.find(owner, ref, observation.snapshot_id, step.locator)
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return result("blocked", "interaction_plan_deadline")
-                request = ActionRequest(
-                    request_id=uuid.uuid4().hex,
-                    target=target,
-                    verb=step.verb,
-                    value=_value(step.value, outputs) if step.value is not None else None,
-                    expected=Expectation(
-                        locator=step.expected.locator, property=step.expected.property, equals=_value(step.expected.equals, outputs)
-                    ),
-                    timeout_sec=min(step.timeout_sec, remaining),
-                )
-                try:
-                    approved = await asyncio.wait_for(approve(request), timeout=max(0, deadline - time.monotonic()))
-                except TimeoutError:
-                    return result("blocked", "interaction_plan_deadline")
-                if approved is not True:
-                    return result("blocked", "interaction_approval_required")
-                if time.monotonic() + request.timeout_sec > deadline:
-                    return result("blocked", "interaction_plan_deadline")
-                await engine.approve(owner, request)
-                try:
-                    receipt = (
-                        await engine.act(owner, request) if dispatch is None
-                        else await dispatch(request, deadline - time.monotonic())
-                    )
-                    if dispatch is not None and receipt != await engine.verify(owner, request):
-                        raise ToolError("interaction_workflow_uncertain", "Dispatch result does not match the exact action receipt.")
-                except ToolError as exc:
-                    # Dispatch may have completed before cleanup failed. Preserve
-                    # the recorded outcome and never replay the action.
-                    try:
-                        receipt = await engine.receipt_status(owner, ref, request.request_id)
-                    except ToolError:
-                        return result("uncertain" if exc.code == "interaction_workflow_uncertain" else "blocked", exc.code)
-                    receipts.append(receipt)
-                    if receipt.outcome == "verified":
-                        completed += 1
-                    uncertain = receipt.outcome == "uncertain" or exc.code == "interaction_workflow_uncertain"
-                    return result("uncertain" if uncertain else "blocked", exc.code)
-                finally:
-                    engine.revoke_approval(owner, request)
-                receipts.append(receipt)
-                if receipt.outcome != "verified":
-                    return result("uncertain" if receipt.outcome == "uncertain" else "blocked", receipt.evidence)
-        except ValidationError:
-            return result("blocked", "interaction_invalid_action_input")
-        except ToolError as exc:
-            return result("blocked", exc.code)
-        completed += 1
-    return result("verified")
+    if type(max_repairs) is not int or not 0 <= max_repairs <= 2:
+        raise ToolError("interaction_repair_budget", "Bounded plan repair limit must be between 0 and 2.")
+    return await _run_plan_loop(engine, owner, plan, surfaces, approve=approve, dispatch=dispatch, max_repairs=max_repairs)

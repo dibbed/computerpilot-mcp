@@ -123,11 +123,17 @@ async def compile_program(
 async def run_program(
     store: WorkflowStore, engine: InteractionEngine, owner: str, task_id: str, spec: GoalSpec,
     planner: ProgramPlanner, program: GoalProgram, surfaces: Mapping[str, SurfaceRef],
-    *, approve: Callable[[ActionRequest], Awaitable[bool]],
+    *, approve: Callable[[ActionRequest], Awaitable[bool]], max_repairs: int = 0,
 ) -> dict[str, object]:
     """Use the existing durable task authority; never create a new executor."""
+    if type(max_repairs) is not int or not 0 <= max_repairs <= 2:
+        raise ToolError("interaction_repair_budget", "Bounded goal repair limit must be between 0 and 2.")
     plan = await compile_program(spec, planner, program, owner, surfaces)
     used = {name: ref for name, ref in surfaces.items() if any(step.surface == name for step in plan.steps)}
     created = create_plan_task(store, owner, task_id, plan, used)
-    result = await run_plan_task(store, engine, owner, task_id, created["workflow_id"], plan, used, approve=approve)
+    effective_repairs = spec.max_repairs if max_repairs == 0 else max_repairs
+    result = await run_plan_task(
+        store, engine, owner, task_id, created["workflow_id"], plan, used,
+        approve=approve, max_repairs=effective_repairs,
+    )
     return dict(result)

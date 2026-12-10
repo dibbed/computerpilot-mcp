@@ -6,13 +6,21 @@ import asyncio
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from core.errors import ToolError
-from core.interaction.actions import PHYSICAL_VERBS, ActionGate, ActionReceipt, ActionRequest, Expectation
+from core.interaction.actions import (
+    PHYSICAL_VERBS,
+    ActionGate,
+    ActionReceipt,
+    ActionRequest,
+    Expectation,
+    action_route,
+    map_ledger_state,
+)
 from core.interaction.concurrency import CancelledBeforeDispatch
 from core.interaction.delta import SnapshotDelta, make_delta
 from core.interaction.matching import exact_matches
@@ -535,27 +543,33 @@ class InteractionEngine:
         state = found["state"]
         if state == "running":
             raise ToolError("interaction_in_progress", "The durable action has not settled; do not replay.")
+        route = action_route(request.verb, request.target.surface.kind)
         if (
             state == "succeeded" and found["dispatch_stage"] == "may_dispatch"
             and found["known_result"] == "verified" and found["elapsed_ms"] is not None
         ):
+            evidence = "expected_transition_observed"
             return ActionReceipt(
                 request_id=request.request_id, surface=request.target.surface, digest=found["digest"],
-                outcome="verified", evidence="expected_transition_observed", elapsed_ms=found["elapsed_ms"],
+                outcome="verified", evidence=evidence, elapsed_ms=found["elapsed_ms"],
+                ledger_state=map_ledger_state("verified", evidence), route=route, retry_allowed=False,
             )
         if state == "failed" and found["dispatch_stage"] == "prepared":
+            evidence = found["evidence"] or "durable_pre_dispatch_failure"
             return ActionReceipt(
                 request_id=request.request_id, surface=request.target.surface, digest=found["digest"],
-                outcome="not_dispatched", evidence=found["evidence"] or "durable_pre_dispatch_failure",
-                elapsed_ms=found["elapsed_ms"] or 0.0,
+                outcome="not_dispatched", evidence=evidence, elapsed_ms=found["elapsed_ms"] or 0.0,
+                ledger_state=map_ledger_state("not_dispatched", evidence), route=route, retry_allowed=False,
             )
+        evidence = (
+            "interaction_cancelled_after_dispatch"
+            if found["uncertain_reason"] == "interaction_cancelled_after_dispatch"
+            else "durable_effect_uncertain"
+        )
         return ActionReceipt(
             request_id=request.request_id, surface=request.target.surface, digest=found["digest"],
-            outcome="uncertain", evidence=(
-                "interaction_cancelled_after_dispatch"
-                if found["uncertain_reason"] == "interaction_cancelled_after_dispatch"
-                else "durable_effect_uncertain"
-            ),
+            outcome="uncertain", evidence=evidence,
+            ledger_state=map_ledger_state("uncertain", evidence), route=route, retry_allowed=False,
         )
 
     async def verify(self, owner: str, request: ActionRequest) -> ActionReceipt:
@@ -673,7 +687,7 @@ class InteractionEngine:
                     raise ToolError("interaction_switch_scope", "Window switch driver unavailable.")
                 prepared = await record.driver.bind_switch(record.binding, prepared, node, source.binding)
                 record.prepared = (target, node, prepared)
-            self._actions.approve(owner, request)
+            self._actions.approve(owner, request, can_evict_settled=self._settled_durable_batch)
 
     def revoke_approval(self, owner: str, request: ActionRequest) -> None:
         """Trusted local caller abandons an unused exact grant."""
@@ -701,12 +715,23 @@ class InteractionEngine:
             source.context_base = None
             record.context_base = None
 
+    def _settled_durable_batch(self, keys: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:
+        if self._recovery is None or not self._recovery.enabled:
+            return set()
+        try:
+            return self._recovery.settled_interaction_keys(keys)
+        except ToolError:
+            return set()
+
     async def _finish_dispatch(
         self, owner: str, record: _Surface, source: _Surface | None,
         receipt: ActionReceipt, durable_result: bool, started: float,
     ) -> ActionReceipt:
-        if not durable_result:
-            receipt = receipt.model_copy(update={"elapsed_ms": (time.monotonic() - started) * 1000})
+        synced = receipt.model_copy(update={
+            **({} if durable_result else {"elapsed_ms": (time.monotonic() - started) * 1000}),
+            "ledger_state": map_ledger_state(receipt.outcome, receipt.evidence),
+        })
+        receipt = synced
         self._actions.finish(owner, receipt)
         if receipt.outcome == "uncertain":
             record.uncertain = True

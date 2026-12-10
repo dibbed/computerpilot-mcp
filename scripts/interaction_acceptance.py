@@ -127,18 +127,74 @@ def run_independent(directory: Path, manifest: dict[str, Any], env: dict[str, st
     return int(any(row["exit_code"] for row in results))
 
 
+_FINGERPRINT_PREFIXES = ("core/", "tools/", "tests/", "scripts/", "native/", ".github/")
+_FINGERPRINT_ROOT_FILES = frozenset({
+    "main.py",
+    "pypi_entrypoint.py",
+    "local_pc_mcp.py",
+    "pyproject.toml",
+    "uv.lock",
+    "pyrightconfig.json",
+    "requirements.txt",
+    "requirements-runtime.txt",
+    "requirements-browser.txt",
+    "requirements-dev.txt",
+    "requirements-quality.txt",
+    "START_MCP.bat",
+    "start_mcp.sh",
+    "docs/development/interaction-v012-acceptance.json",
+})
+
+
 def fingerprint() -> dict[str, Any]:
     raw = subprocess.check_output(["git", "ls-files", "-c", "-o", "--exclude-standard", "-z"], cwd=ROOT)
     names = sorted(set(raw.decode("utf-8").split("\0")))
-    paths = [name for name in names if name and name.startswith(("core/", "tools/", "tests/", "scripts/", "native/", ".github/"))
-             and (ROOT / name).is_file()]
+    paths = [
+        name for name in names
+        if name and (name.startswith(_FINGERPRINT_PREFIXES) or name in _FINGERPRINT_ROOT_FILES) and (ROOT / name).is_file()
+    ]
     files = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in paths}
     return {
         "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "tree": subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip(),
         "clean": not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip(),
         "source_sha256": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest(),
         "source_count": len(files),
         "manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest(),
+    }
+
+
+def backend_provenance(backend: str) -> dict[str, Any]:
+    """Inspect active runtime native wheel identity and SHA-256 without mutating env."""
+    from importlib import import_module
+
+    from core.native_acceleration import native_backend_status, native_kernels
+
+    native_kernels()
+    status = dict(native_backend_status())
+    mod_file: str | None = None
+    binary_file: str | None = None
+    binary_sha256: str | None = None
+    try:
+        mod = import_module("computerpilot_native")
+        mod_file = getattr(mod, "__file__", None)
+        if mod_file:
+            pkg_dir = Path(mod_file).resolve().parent
+            bins = [*pkg_dir.glob("*.pyd"), *pkg_dir.glob("*.so")]
+            if bins:
+                binary_path = sorted(bins)[0]
+                binary_file = str(binary_path)
+                binary_sha256 = hashlib.sha256(binary_path.read_bytes()).hexdigest()
+    except ImportError:
+        pass
+    return {
+        "requested": backend,
+        "selected": status.get("selected"),
+        "state": status.get("state"),
+        "mode": status.get("mode"),
+        "module_file": mod_file,
+        "binary_file": binary_file,
+        "binary_sha256": binary_sha256,
     }
 
 

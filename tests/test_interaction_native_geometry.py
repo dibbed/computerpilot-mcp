@@ -98,3 +98,30 @@ def test_native_malformed_numeric_buffers() -> None:
         raster(struct.pack("<II", 0xffffffff, 0xffffffff))
     with pytest.raises(ValueError):
         transform(struct.pack("<10i", 0, 0, 1, 1, 0, 0, 1, 0, 1, 1))
+
+
+@pytest.mark.parametrize(
+    ("dpi_percent", "num", "den", "monitor", "local_rect", "expected"),
+    [
+        (100, 1, 1, (0, 0, 1920, 1080), (10, 20, 110, 120), (10, 20, 110, 120)),
+        (125, 5, 4, (-1920, -1080, 0, 0), (8, 12, 108, 92), (-1910, -1065, -1785, -965)),
+        (150, 3, 2, (-2560, 0, 0, 1440), (10, 20, 110, 120), (-2545, 30, -2395, 180)),
+        (200, 2, 1, (1920, -1080, 3840, 0), (15, 25, 65, 75), (1950, -1030, 2050, -930)),
+    ],
+)
+def test_multimonitor_negative_origin_and_dpi_scales_roundtrip(
+    dpi_percent: int, num: int, den: int, monitor: tuple[int, int, int, int],
+    local_rect: tuple[int, int, int, int], expected: tuple[int, int, int, int],
+) -> None:
+    assert dpi_percent in {100, 125, 150, 200}
+    transformed = transform_rectangles(((*local_rect, monitor[0], monitor[1], num, den, num, den),))
+    assert transformed == (expected,)
+    clipped = clip_rectangles(((expected, monitor),))
+    assert clipped == (expected,)
+    # Overlay / outside-monitor rejection (adjacent monitor border is excluded by half-open contract)
+    outside = (monitor[2], monitor[1], monitor[2] + 50, monitor[1] + 50)
+    assert clip_rectangles(((outside, monitor),)) == (None,)
+    if os.getenv("CP_TEST_NATIVE_BACKEND") == "rust":
+        assert experimental_transform_rectangles(((*local_rect, monitor[0], monitor[1], num, den, num, den),)) == (expected,)
+        assert experimental_clip_rectangles(((expected, monitor),)) == (expected,)
+        assert experimental_clip_rectangles(((outside, monitor),)) == (None,)

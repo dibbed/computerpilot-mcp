@@ -134,6 +134,11 @@ async def _matches_expected(page: Any, expected: Expectation, timeout_ms: int) -
     return bool(actual == expected.equals)
 
 
+def _raise_stale_if_playwright(exc: Exception) -> None:
+    if type(exc).__module__.startswith("playwright."):
+        raise NotDispatched("interaction_stale_target", "Browser element or page became stale before dispatch.") from None
+
+
 class BrowserInteractionDriver:
     def __init__(self, manager: BrowserManager = MANAGER) -> None:
         self.manager = manager
@@ -448,24 +453,28 @@ class BrowserInteractionDriver:
         page = self._page(value)
         if self.manager.semantic_generation(value.session_id) != prepared.generation:
             raise NotDispatched("interaction_stale_target", "Browser generation changed.")
-        scope = await self._scope(value, page, node.frame)
-        if scope is not prepared.scope:
-            raise NotDispatched("interaction_stale_target", "Prepared frame identity changed.")
-        locator = await self._live_locator(value, scope, node)
-        current = await locator.element_handle(timeout=1000)
-        if current is None:
-            raise NotDispatched("interaction_stale_target", "Browser element disappeared.")
         try:
-            same = await prepared.handle.evaluate("(el, candidate) => el === candidate && el.isConnected", current)
-        finally:
-            await current.dispose()
-        actual = await prepared.handle.evaluate(ANCESTOR_IDS_JS)
-        if not same or not isinstance(actual, list) or tuple(actual) != node.ancestors:
-            raise NotDispatched("interaction_stale_target", "Browser element or structural ancestry changed.")
-        if not await prepared.handle.is_visible() or not await prepared.handle.is_enabled():
-            raise NotDispatched("interaction_stale_target", "Browser element identity or actionability changed.")
-        if await prepared.handle.get_attribute("type") == "password":
-            raise NotDispatched("interaction_sensitive_target", "Password controls require separate authorization.")
+            scope = await self._scope(value, page, node.frame)
+            if scope is not prepared.scope:
+                raise NotDispatched("interaction_stale_target", "Prepared frame identity changed.")
+            locator = await self._live_locator(value, scope, node)
+            current = await locator.element_handle(timeout=1000)
+            if current is None:
+                raise NotDispatched("interaction_stale_target", "Browser element disappeared.")
+            try:
+                same = await prepared.handle.evaluate("(el, candidate) => el === candidate && el.isConnected", current)
+            finally:
+                await current.dispose()
+            actual = await prepared.handle.evaluate(ANCESTOR_IDS_JS)
+            if not same or not isinstance(actual, list) or tuple(actual) != node.ancestors:
+                raise NotDispatched("interaction_stale_target", "Browser element or structural ancestry changed.")
+            if not await prepared.handle.is_visible() or not await prepared.handle.is_enabled():
+                raise NotDispatched("interaction_stale_target", "Browser element identity or actionability changed.")
+            if await prepared.handle.get_attribute("type") == "password":
+                raise NotDispatched("interaction_sensitive_target", "Password controls require separate authorization.")
+        except Exception as exc:
+            _raise_stale_if_playwright(exc)
+            raise
         return page
 
     @staticmethod
@@ -617,6 +626,9 @@ class BrowserInteractionDriver:
                     raise NotDispatched("interaction_deadline", "Action deadline expired before dispatch.")
             except asyncio.CancelledError:
                 raise CancelledBeforeDispatch from None
+            except Exception as exc:
+                _raise_stale_if_playwright(exc)
+                raise
             with RUNTIME_LIFECYCLE.mutation("interaction_browser_action"):
                 started = time.monotonic()
                 operation = OPERATION_RECOVERY.begin(

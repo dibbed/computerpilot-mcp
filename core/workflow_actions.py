@@ -163,6 +163,7 @@ class ActionContext:
     persist_intent_evidence: Callable[[dict[str, Any]], None]
     durable_job_timeout_sec: float | None = None
     interaction_dispatch: ActionHandler | None = None
+    attempt_generation: int = 1
 
 
 class ActionCancelled(RuntimeError):
@@ -175,6 +176,26 @@ class TransientActionError(RuntimeError):
 
 class SideEffectUncertain(RuntimeError):
     pass
+
+
+class PreDispatchRepairError(RuntimeError):
+    """Raised ONLY after proof that a dynamic interaction action did not dispatch."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        progress_signature: str,
+        request_id: str | None = None,
+        absent_ok: bool = False,
+        retryable: bool = True,
+    ) -> None:
+        super().__init__(code)
+        self.code = code
+        self.progress_signature = progress_signature
+        self.request_id = request_id
+        self.absent_ok = absent_ok
+        self.retryable = retryable
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):

@@ -9,11 +9,12 @@ import math
 import os
 import platform
 import subprocess
-from collections.abc import Sequence
+import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Literal, Protocol
 
-from PIL import Image, ImageDraw, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageStat, UnidentifiedImageError
 from pydantic import Field, model_validator
 
 from core.errors import ToolError
@@ -240,4 +241,177 @@ class WindowsOCR:
         return _match_lines(lines, crop, target)
 
     async def ground(self, png: bytes, crop: PixelBox, target: str, *, timeout_sec: float) -> tuple[tuple[GroundCandidate, ...], bool]:
+        return await await_settled(asyncio.create_task(asyncio.to_thread(self._recognize, png, crop, target, timeout_sec)))
+
+
+def _decode_png_luma(png: bytes, *, max_bytes: int, max_pixels: int) -> tuple[int, int, bytes]:
+    if len(png) > max_bytes:
+        raise ToolError("interaction_vision_budget", "Capture exceeds the vision byte budget.")
+    try:
+        with Image.open(io.BytesIO(png)) as img:
+            width, height = img.size
+            if img.format != "PNG" or width <= 0 or height <= 0 or width * height > max_pixels:
+                raise ToolError("interaction_vision_geometry", "Capture geometry is outside supported vision bounds.")
+            luma = img.convert("L")
+            return width, height, luma.tobytes()
+    except ToolError:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise ToolError("interaction_vision_invalid_image", "Invalid bounded PNG image.") from None
+
+
+def _coarse_sample_points(tpl_bytes: bytes, tw: int, th: int) -> list[tuple[int, int, int]]:
+    min_v, max_v = min(tpl_bytes), max(tpl_bytes)
+    span = max_v - min_v
+    if span < 16:
+        return []
+    bg_pole = (tpl_bytes[0] + tpl_bytes[tw - 1] + tpl_bytes[(th - 1) * tw] + tpl_bytes[th * tw - 1]) / 4.0
+    fg_all = [i for i, v in enumerate(tpl_bytes) if abs(v - bg_pole) >= span * 0.35]
+    bg_all = [i for i, v in enumerate(tpl_bytes) if abs(v - bg_pole) <= span * 0.15]
+    if not fg_all:
+        return []
+    if not bg_all:
+        bg_all = [0, tw - 1, (th - 1) * tw, th * tw - 1]
+    fg_pts = [fg_all[(k * len(fg_all)) // 8] for k in range(8)]
+    bg_pts = [bg_all[(k * len(bg_all)) // 8] for k in range(8)]
+    return [(idx % tw, idx // tw, tpl_bytes[idx]) for idx in (*fg_pts, *bg_pts)]
+
+
+def _scan_luma_scale(
+    hay_img: Image.Image, hay: bytes, hw: int, hh: int, tpl_img: Image.Image, min_confidence: float, deadline: float,
+) -> list[tuple[PixelBox, float]]:
+    tw, th = tpl_img.size
+    if tw > hw or th > hh or tw < 4 or th < 4:
+        return []
+    samples = _coarse_sample_points(tpl_img.tobytes(), tw, th)
+    if not samples:
+        return []
+
+    coarse_hits: list[tuple[int, int]] = []
+    step = max(1, min(tw, th) // 16)
+    max_err = int((1.0 - max(0.45, min_confidence - 0.20)) * 255.0 * len(samples))
+    for oy in range(0, hh - th + 1, step):
+        if time.monotonic() >= deadline:
+            raise ToolError("interaction_vision_timeout", "Local icon matcher exceeded its deadline.")
+        for ox in range(0, hw - tw + 1, step):
+            if sum(abs(hay[(oy + py) * hw + (ox + px)] - pv) for px, py, pv in samples) <= max_err:
+                coarse_hits.append((ox, oy))
+    if not coarse_hits:
+        return []
+
+    matches: list[tuple[PixelBox, float]] = []
+    checked: set[tuple[int, int]] = set()
+    area = 255.0 * tw * th
+    for cx, cy in coarse_hits:
+        if time.monotonic() >= deadline:
+            raise ToolError("interaction_vision_timeout", "Local icon matcher exceeded its deadline.")
+        for oy in range(max(0, cy - step), min(hh - th + 1, cy + step + 1)):
+            for ox in range(max(0, cx - step), min(hw - tw + 1, cx + step + 1)):
+                if (ox, oy) in checked:
+                    continue
+                checked.add((ox, oy))
+                patch = hay_img.crop((ox, oy, ox + tw, oy + th))
+                pmin, pmax = ImageStat.Stat(patch).extrema[0]
+                if pmax - pmin < 24:
+                    continue
+                score = 1.0 - ImageStat.Stat(ImageChops.difference(patch, tpl_img)).sum[0] / area
+                if score >= min_confidence:
+                    matches.append((PixelBox(x=ox, y=oy, width=tw, height=th), round(score, 4)))
+    return matches
+
+
+def _overlap_iou(a: PixelBox, b: PixelBox) -> float:
+    ix0, iy0 = max(a.x, b.x), max(a.y, b.y)
+    ix1, iy1 = min(a.x + a.width, b.x + b.width), min(a.y + a.height, b.y + b.height)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    inter = (ix1 - ix0) * (iy1 - iy0)
+    union = a.width * a.height + b.width * b.height - inter
+    return inter / union if union > 0 else 0.0
+
+
+class LocalIconTemplateMatcher:
+    """Read-only non-text/icon local visual grounding backed by reviewed Pillow templates.
+
+    Accepts only bounded redacted PNG images, returns calibrated confidence
+    scores in [0.0, 1.0], and abstains cleanly when no match meets threshold
+    or multiple duplicate icons exist.
+    """
+
+    name = "local_icon_template"
+    revision = "pillow-template-v1"
+
+    def __init__(
+        self,
+        templates: Mapping[str, bytes],
+        *,
+        min_confidence: float = 0.85,
+        scales: Sequence[float] = (1.0, 1.25, 1.5, 2.0),
+    ) -> None:
+        if not 0.0 < min_confidence <= 1.0 or not templates or len(templates) > 32:
+            raise ValueError("Invalid icon template configuration")
+        self._min_confidence = float(min_confidence)
+        self._scales = tuple(s for s in scales if 0.5 <= s <= 4.0)
+        if not self._scales:
+            raise ValueError("At least one bounded scale is required")
+        decoded: dict[str, tuple[Image.Image, Image.Image]] = {}
+        for label, raw in templates.items():
+            if not 1 <= len(label) <= 256 or len(raw) > 262_144:
+                raise ValueError("Invalid bounded template entry")
+            w, h, luma_bytes = _decode_png_luma(raw, max_bytes=262_144, max_pixels=256 * 256)
+            base_img = Image.frombytes("L", (w, h), luma_bytes)
+            inv_img = ImageOps.invert(base_img)
+            # Reject flat constant sprites so blank crops cannot falsely match everything
+            extrema = base_img.getextrema()
+            if extrema[0] == extrema[1]:
+                raise ValueError("Template must contain non-constant icon features")
+            decoded[label] = (base_img, inv_img)
+        self._templates = decoded
+
+    def _recognize(
+        self, png: bytes, crop: PixelBox, target: str, timeout_sec: float,
+    ) -> tuple[tuple[GroundCandidate, ...], bool]:
+        if not 0 < timeout_sec <= 15 or not 1 <= len(target) <= 256:
+            raise ToolError("interaction_vision_budget", "Invalid icon target or deadline.")
+        if target not in self._templates:
+            return (), False
+        deadline = time.monotonic() + timeout_sec
+        hw, hh, hay = _decode_png_luma(png, max_bytes=MAX_PNG_BYTES, max_pixels=MAX_PIXELS)
+        if hw != crop.width or hh != crop.height:
+            raise ToolError("interaction_vision_geometry", "Capture dimensions do not match crop bounds.")
+        hay_img = Image.frombytes("L", (hw, hh), hay)
+        base_img, inv_img = self._templates[target]
+        raw_hits: list[tuple[PixelBox, float]] = []
+        for scale in self._scales:
+            tw = max(4, round(base_img.width * scale))
+            th = max(4, round(base_img.height * scale))
+            if tw > hw or th > hh or tw * th > 256 * 256:
+                continue
+            for variant in (base_img, inv_img):
+                resized = variant if (tw == variant.width and th == variant.height) else variant.resize((tw, th), Image.Resampling.BILINEAR)
+                raw_hits.extend(_scan_luma_scale(hay_img, hay, hw, hh, resized, self._min_confidence, deadline))
+        kept: list[tuple[PixelBox, float]] = []
+        for box, score in sorted(raw_hits, key=lambda item: (-item[1], item[0].y, item[0].x)):
+            if any(_overlap_iou(box, existing[0]) > 0.45 for existing in kept):
+                continue
+            kept.append((box, score))
+            if len(kept) >= 20:
+                return tuple(
+                    GroundCandidate(
+                        box=PixelBox(x=crop.x + b.x, y=crop.y + b.y, width=b.width, height=b.height),
+                        label=target, confidence=s,
+                    )
+                    for b, s in kept
+                ), True
+        return tuple(
+            GroundCandidate(
+                box=PixelBox(x=crop.x + b.x, y=crop.y + b.y, width=b.width, height=b.height),
+                label=target, confidence=s,
+            )
+            for b, s in kept
+        ), False
+
+    async def ground(
+        self, png: bytes, crop: PixelBox, target: str, *, timeout_sec: float,
+    ) -> tuple[tuple[GroundCandidate, ...], bool]:
         return await await_settled(asyncio.create_task(asyncio.to_thread(self._recognize, png, crop, target, timeout_sec)))

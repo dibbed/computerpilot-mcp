@@ -83,3 +83,73 @@ def test_python_mode_and_unavailable_auto_do_not_run_candidate(monkeypatch: pyte
         monkeypatch.setenv("MCP_NATIVE_BACKEND", mode)
         with pytest.raises(native.NativeBackendUnavailable):
             native.interaction_candidate_kernel(NAME)
+
+
+_ALL_CANDIDATES = (
+    ("interaction_match_indices_v1", "INTERACTION_MATCH_REVISION"),
+    ("interaction_reuse_indices_v1", "INTERACTION_REUSE_REVISION"),
+    ("interaction_batch_indices_v1", "INTERACTION_BATCH_REVISION"),
+    ("interaction_clip_rects_v1", "INTERACTION_CLIP_REVISION"),
+    ("interaction_transform_rects_v1", "INTERACTION_TRANSFORM_REVISION"),
+    ("interaction_redaction_mask_v1", "INTERACTION_REDACTION_REVISION"),
+)
+
+
+@pytest.mark.parametrize(("symbol", "rev_attr"), _ALL_CANDIDATES)
+def test_all_candidate_symbols_enforce_api_revision_and_panic_safety(
+    monkeypatch: pytest.MonkeyPatch, symbol: str, rev_attr: str,
+) -> None:
+    monkeypatch.setenv("MCP_NATIVE_BACKEND", "auto")
+    native._load_native.cache_clear()
+    monkeypatch.setattr(native, "_import_native", lambda: fake_wheel(
+        INTERACTION_CANDIDATE_API=2, **{rev_attr: 1, symbol: lambda raw: []},
+    ))
+    with pytest.raises(native.NativeBackendUnavailable):
+        native.interaction_candidate_kernel(symbol)
+
+    native._load_native.cache_clear()
+    monkeypatch.setattr(native, "_import_native", lambda: fake_wheel(
+        INTERACTION_CANDIDATE_API=1, **{rev_attr: 1, symbol: "not-callable"},
+    ))
+    with pytest.raises(native.NativeBackendUnavailable):
+        native.interaction_candidate_kernel(symbol)
+
+    class PanicException(BaseException):
+        __module__ = "pyo3_runtime"
+
+    calls = 0
+
+    def panic(raw: bytes) -> object:
+        nonlocal calls
+        calls += 1
+        raise PanicException("rust panic detail")
+
+    native._load_native.cache_clear()
+    monkeypatch.setattr(native, "_import_native", lambda: fake_wheel(
+        INTERACTION_CANDIDATE_API=1, **{rev_attr: 1, symbol: panic},
+    ))
+    kernel = native.interaction_candidate_kernel(symbol)
+    with pytest.raises(native.NativeCandidateExecutionError, match="no fallback") as err:
+        kernel(b"abc")
+    assert "rust panic detail" not in str(err.value)
+    assert calls == 1
+    with pytest.raises(ValueError, match="packet"):
+        kernel(b"x" * (16 * 1024 * 1024 + 1))
+
+
+def test_legacy_api_mismatch_auto_fallback_vs_strict_rust_and_invalid_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(native, "_import_native", lambda: SimpleNamespace(API_VERSION=2))
+    native._load_native.cache_clear()
+    monkeypatch.setenv("MCP_NATIVE_BACKEND", "auto")
+    assert native.native_kernels() is None
+    assert native.native_backend_status()["selected"] == "python"
+
+    native._load_native.cache_clear()
+    monkeypatch.setenv("MCP_NATIVE_BACKEND", "rust")
+    with pytest.raises(native.NativeBackendUnavailable):
+        native.native_kernels()
+
+    native._load_native.cache_clear()
+    monkeypatch.setenv("MCP_NATIVE_BACKEND", "invalid_backend")
+    with pytest.raises(native.NativeBackendUnavailable):
+        native.native_kernels()

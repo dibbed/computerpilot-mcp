@@ -29,6 +29,7 @@ class GoalSpec(Contract):
     max_steps: Annotated[int, Field(ge=1, le=100)] = 16
     deadline_sec: Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)] = 60.0
     planner_timeout_sec: Annotated[float, Field(gt=0, le=60, allow_inf_nan=False)] = 5.0
+    max_repairs: Annotated[int, Field(ge=0, le=2)] = 0
 
 
 class RecipeChoice(Contract):
@@ -91,7 +92,10 @@ async def compile_goal(
 async def run_goal(
     store: WorkflowStore, engine: InteractionEngine, owner: str, spec: GoalSpec, planner: GoalPlanner,
     recipes: Sequence[Recipe], values: Mapping[str, str], surfaces: Mapping[str, SurfaceRef],
-    *, approve: Callable[[ActionRequest], Awaitable[bool]],
+    *, approve: Callable[[ActionRequest], Awaitable[bool]], max_repairs: int = 0,
 ) -> AdmittedPlanResult:
+    if type(max_repairs) is not int or not 0 <= max_repairs <= 2:
+        raise ToolError("interaction_repair_budget", "Bounded goal repair limit must be between 0 and 2.")
     plan = await compile_goal(spec, planner, recipes, values, owner, surfaces)
-    return await run_admitted_plan(store, engine, owner, plan, surfaces, approve=approve)
+    effective_repairs = spec.max_repairs if max_repairs == 0 else max_repairs
+    return await run_admitted_plan(store, engine, owner, plan, surfaces, approve=approve, max_repairs=effective_repairs)

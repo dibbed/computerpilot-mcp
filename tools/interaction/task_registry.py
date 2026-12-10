@@ -49,6 +49,7 @@ class _PrepareReviewed(Protocol):
     def __call__(
         self, task_id: str, spec: PlanSpec, surfaces: dict[str, SurfaceRef], pause_after: int | None,
         *, reviewed: ReviewedGoalBinding | None = None, reviewed_refs: dict[str, SurfaceRef] | None = None,
+        max_repairs: int = 0,
     ) -> tuple[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]]]: ...
 
 
@@ -94,7 +95,9 @@ def _register_goal(
             raise ToolError("interaction_stale_surface", "Runtime changed during goal review.")
         used = {name: ref for name, ref in refs.items() if any(step.surface == name for step in spec.steps)}
         with RUNTIME_LIFECYCLE.mutation("interaction_goal_start"):
-            created, execute = prepare_spec(task_id, spec, used, pause_after, reviewed=binding, reviewed_refs=refs)
+            created, execute = prepare_spec(
+                task_id, spec, used, pause_after, reviewed=binding, reviewed_refs=refs, max_repairs=goal.max_repairs,
+            )
             return start_prepared(created, execute, resume_version)
 
 
@@ -116,6 +119,7 @@ def register_task_transport(
     def prepare_spec(
         task_id: str, spec: PlanSpec, surfaces: dict[str, SurfaceRef], pause_after: int | None,
         *, reviewed: ReviewedGoalBinding | None = None, reviewed_refs: dict[str, SurfaceRef] | None = None,
+        max_repairs: int = 0,
     ) -> tuple[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]]]:
         owner, engine = context()
         for ref in surfaces.values():
@@ -137,6 +141,12 @@ def register_task_transport(
             return await approve(owner, request) is True
 
         async def execute() -> dict[str, Any]:
+            if max_repairs:
+                return await _safe(run_plan_task(
+                    store, engine, owner, task_id, wid, spec, refs, approve=local, pause_after=pause_after,
+                    profile_digest=profile_digest, scope_guard=guard if reviewed is not None else None,
+                    max_repairs=max_repairs,
+                ))
             return await _safe(run_plan_task(
                 store, engine, owner, task_id, wid, spec, refs, approve=local, pause_after=pause_after,
                 profile_digest=profile_digest, scope_guard=guard if reviewed is not None else None,
@@ -147,7 +157,7 @@ def register_task_transport(
     def prepare(
         task_id: str, plan: PlanInput, surfaces: dict[str, SurfaceRef], pause_after: int | None,
     ) -> tuple[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]]]:
-        return prepare_spec(task_id, plan.to_plan(), surfaces, pause_after)
+        return prepare_spec(task_id, plan.to_plan(), surfaces, pause_after, max_repairs=plan.max_repairs)
 
     def start_prepared(
         created: dict[str, Any], execute: Callable[[], Awaitable[dict[str, Any]]], resume_version: int | None,

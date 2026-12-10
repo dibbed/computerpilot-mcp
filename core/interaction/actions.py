@@ -6,12 +6,14 @@ receipts are deliberately epoch-scoped; this is not a durable task scheduler.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import os
 import re
 import time
-from typing import Annotated, Literal
+from collections.abc import Callable, Iterable, Mapping
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
@@ -119,6 +121,48 @@ class ActionRequest(Contract):
         return self
 
 
+LedgerState = Literal[
+    "validated",
+    "not_dispatched",
+    "may_have_dispatched",
+    "verified",
+    "failed_known",
+    "uncertain",
+    "cancelled_before_dispatch",
+    "cancelled_after_dispatch",
+]
+
+_KNOWN_PRE_DISPATCH_FAILURES = frozenset({
+    "interaction_prepare_failed",
+    "interaction_dispatch_refused_known",
+    "durable_pre_dispatch_known_failure",
+})
+
+
+def map_ledger_state(outcome: Literal["verified", "not_dispatched", "uncertain"], evidence: str) -> LedgerState:
+    if outcome == "verified":
+        return "verified"
+    if outcome == "not_dispatched":
+        if evidence == "interaction_cancelled_before_dispatch":
+            return "cancelled_before_dispatch"
+        if evidence in _KNOWN_PRE_DISPATCH_FAILURES:
+            return "failed_known"
+        return "not_dispatched"
+    if evidence == "dispatch_pending":
+        return "may_have_dispatched"
+    if evidence in {"cancelled_during_dispatch", "interaction_cancelled_after_dispatch"}:
+        return "cancelled_after_dispatch"
+    return "uncertain"
+
+
+def action_route(verb: Verb, surface_kind: str) -> str:
+    if verb == "visual_click":
+        return f"visual.{surface_kind}"
+    if verb in PHYSICAL_VERBS:
+        return f"physical.{surface_kind}"
+    return f"semantic.{surface_kind}"
+
+
 class ActionReceipt(Contract):
     request_id: OpaqueId
     surface: SurfaceRef
@@ -126,6 +170,46 @@ class ActionReceipt(Contract):
     outcome: Literal["verified", "not_dispatched", "uncertain"]
     evidence: str
     elapsed_ms: Annotated[float, Field(ge=0)] = 0.0
+    ledger_state: LedgerState = "uncertain"
+    route: str = ""
+    retry_allowed: bool = False
+
+    @model_validator(mode="after")
+    def _sync_ledger_state(self) -> ActionReceipt:
+        if self.retry_allowed is not False:
+            raise ValueError("Automatic interaction retry is not permitted")
+        if self.route and (
+            not re.fullmatch(r"(?:semantic|visual|physical)\.(?:browser|desktop)", self.route)
+            or not self.route.endswith("." + self.surface.kind)
+        ):
+            raise ValueError("Invalid interaction action route for surface kind")
+        expected = map_ledger_state(self.outcome, self.evidence)
+        if "ledger_state" in self.model_fields_set:
+            if self.ledger_state != expected:
+                raise ValueError(
+                    f"Receipt ledger_state {self.ledger_state!r} disagrees with outcome/evidence ({expected!r})",
+                )
+        else:
+            object.__setattr__(self, "ledger_state", expected)
+        return self
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> ActionReceipt:
+        if not update:
+            return super().model_copy(deep=deep)
+        updates = dict(update)
+        data = self.model_dump()
+        if ("outcome" in updates or "evidence" in updates) and "ledger_state" not in updates:
+            next_outcome = updates.get("outcome", self.outcome)
+            next_evidence = updates.get("evidence", self.evidence)
+            if (
+                next_outcome in ("verified", "not_dispatched", "uncertain")
+                and isinstance(next_evidence, str)
+            ):
+                updates["ledger_state"] = map_ledger_state(next_outcome, next_evidence)
+        data.update(updates)
+        if deep:
+            data = copy.deepcopy(data)
+        return type(self).model_validate(data)
 
 
 class ActionGate:
@@ -141,7 +225,32 @@ class ActionGate:
         data = (owner + "\0" + request.model_dump_json()).encode("utf-8")
         return hmac.new(self._key, data, hashlib.sha256).hexdigest()
 
-    def approve(self, owner: str, request: ActionRequest) -> None:
+    def _evict_settled_for_capacity(
+        self, settled_durable_batch: Callable[[Iterable[tuple[str, str]]], set[tuple[str, str]]] | None,
+    ) -> None:
+        if settled_durable_batch is None:
+            return
+        candidates = [
+            key
+            for key, receipt in self._receipts.items()
+            if receipt.outcome in {"verified", "not_dispatched"} and receipt.evidence != "dispatch_pending"
+        ][:128]
+        if not candidates:
+            return
+        confirmed = settled_durable_batch(candidates)
+        for key in candidates:
+            if key not in confirmed:
+                continue
+            self._receipts.pop(key, None)
+            self._receipt_digests.pop(key, None)
+
+    def approve(
+        self,
+        owner: str,
+        request: ActionRequest,
+        *,
+        can_evict_settled: Callable[[Iterable[tuple[str, str]]], set[tuple[str, str]]] | None = None,
+    ) -> None:
         if request.target.surface.owner != owner:
             raise ToolError("interaction_wrong_owner", "Action owner does not match the caller.")
         key = (owner, request.request_id)
@@ -150,12 +259,25 @@ class ActionGate:
         if key in self._receipts:
             raise ToolError("interaction_request_exists", "This request already has a live receipt.")
         if len(self._approvals) + len(self._receipts) >= 1024:
+            self._evict_settled_for_capacity(can_evict_settled)
+        if len(self._approvals) + len(self._receipts) >= 1024:
             raise ToolError("interaction_receipt_limit", "Live receipt capacity reached; do not replay requests.")
         digest = self.digest(owner, request)
         previous = self._approvals.get(key)
         if previous is not None and previous[0] != digest:
             raise ToolError("interaction_request_conflict", "Request ID is already bound to different action data.")
         self._approvals[key] = (digest, now + 30.0)
+
+    def approval_state(self, owner: str, request: ActionRequest) -> LedgerState | None:
+        """Inspect current in-memory grant or receipt state mapped onto the canonical 8-state ledger."""
+        key = (owner, request.request_id)
+        receipt = self._receipts.get(key)
+        if receipt is not None:
+            return receipt.ledger_state
+        approval = self._approvals.get(key)
+        if approval is not None and hmac.compare_digest(approval[0], self.digest(owner, request)) and approval[1] > time.monotonic():
+            return "validated"
+        return None
 
     def prior(self, owner: str, request: ActionRequest) -> ActionReceipt | None:
         key = (owner, request.request_id)
@@ -198,11 +320,14 @@ class ActionGate:
         digest = self.require_approved(owner, request)
         del self._approvals[key]
         receipt = ActionReceipt(
-            request_id=request.request_id, surface=request.target.surface, digest=digest, outcome="uncertain", evidence="dispatch_pending"
+            request_id=request.request_id, surface=request.target.surface, digest=digest,
+            outcome="uncertain", evidence="dispatch_pending",
+            route=action_route(request.verb, request.target.surface.kind),
         )
         self._receipts[key] = receipt
         self._receipt_digests[key] = digest
         return receipt
 
     def finish(self, owner: str, receipt: ActionReceipt) -> None:
-        self._receipts[(owner, receipt.request_id)] = receipt
+        synced = receipt.model_copy(update={"ledger_state": map_ledger_state(receipt.outcome, receipt.evidence)})
+        self._receipts[(owner, receipt.request_id)] = synced

@@ -41,6 +41,7 @@ class PlanInput(Contract):
     schema_version: Literal[1] = 1
     steps: Annotated[list[PlanStep], Field(min_length=1, max_length=100)]
     deadline_sec: Annotated[float, Field(gt=0, le=300, allow_inf_nan=False)] = 60.0
+    max_repairs: Annotated[int, Field(ge=0, le=2)] = 0
 
     def to_plan(self) -> PlanSpec:
         try:

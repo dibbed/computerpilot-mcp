@@ -16,10 +16,22 @@ from core.interaction.actions import ActionReceipt, ActionRequest
 from core.interaction.concurrency import await_settled
 from core.interaction.engine import InteractionEngine
 from core.interaction.models import Contract, OpaqueId, SurfaceRef
-from core.interaction.plan import PlanResult, PlanSpec, run_plan
+from core.interaction.plan import (
+    REPAIRABLE_PRE_DISPATCH_EVIDENCE,
+    PlanResult,
+    PlanSpec,
+    PreDispatchWorkflowError,
+    run_plan,
+)
 from core.recovery import OPERATION_RECOVERY
 from core.resource_claims import current_resource_capability, validate_resource_capability
-from core.workflow_actions import ActionCancelled, ActionContext, SideEffectUncertain, derive_action_resource_claims
+from core.workflow_actions import (
+    ActionCancelled,
+    ActionContext,
+    PreDispatchRepairError,
+    SideEffectUncertain,
+    derive_action_resource_claims,
+)
 from core.workflow_executor import NATIVE_ONLY_ROUTING, WorkflowExecutor
 from core.workflow_models import StepDefinition, WorkflowDefinition, WorkflowState
 from core.workflow_store import WorkflowStore
@@ -123,10 +135,33 @@ async def _execute(
             receipt = future.result()
         except ActionCancelled:
             raise
+        except ToolError as exc:
+            if exc.code in REPAIRABLE_PRE_DISPATCH_EVIDENCE:
+                try:
+                    prior = asyncio.run_coroutine_threadsafe(engine.verify(owner, request), loop).result()
+                except ToolError as verify_exc:
+                    if verify_exc.code == "interaction_receipt_not_found":
+                        raise PreDispatchRepairError(
+                            exc.code, progress_signature="", request_id=request.request_id, absent_ok=True, retryable=False,
+                        ) from exc
+                    raise SideEffectUncertain("Native interaction did not return a conclusive receipt.") from exc
+                if (
+                    prior.outcome == "not_dispatched"
+                    and prior.ledger_state == "not_dispatched"
+                    and not prior.retry_allowed
+                ):
+                    raise PreDispatchRepairError(
+                        prior.evidence, progress_signature="", request_id=prior.request_id, retryable=False,
+                    ) from exc
+            raise SideEffectUncertain("Native interaction did not return a conclusive receipt.") from exc
         except Exception as exc:
             raise SideEffectUncertain("Native interaction did not return a conclusive receipt.") from exc
         if receipt.outcome == "uncertain":
             raise SideEffectUncertain("Native interaction effect is uncertain.")
+        if receipt.outcome == "not_dispatched" and receipt.ledger_state == "not_dispatched" and not receipt.retry_allowed:
+            raise PreDispatchRepairError(
+                receipt.evidence, progress_signature="", request_id=receipt.request_id, retryable=False,
+            )
         return {"request_id": receipt.request_id, "digest": receipt.digest, "outcome": receipt.outcome}
 
     executor = WorkflowExecutor(
@@ -161,7 +196,7 @@ class AdmittedPlanResult(Contract):
 
 async def run_admitted_plan(
     store: WorkflowStore, engine: InteractionEngine, owner: str, plan: PlanSpec, surfaces: Mapping[str, SurfaceRef],
-    *, approve: Callable[[ActionRequest], Awaitable[bool]],
+    *, approve: Callable[[ActionRequest], Awaitable[bool]], max_repairs: int = 0,
 ) -> AdmittedPlanResult:
     """Resolve each step live and admit every effect through the existing workflow.
 
@@ -169,6 +204,8 @@ async def run_admitted_plan(
     Workflow IDs are durable per effect, not an automatically resumable parent
     task. Unknown effect or cleanup stops the interpreter without retry.
     """
+    if type(max_repairs) is not int or not 0 <= max_repairs <= 2:
+        raise ToolError("interaction_repair_budget", "Bounded plan repair limit must be between 0 and 2.")
     workflows: list[str] = []
 
     async def dispatch(request: ActionRequest, remaining: float) -> ActionReceipt:
@@ -181,11 +218,32 @@ async def run_admitted_plan(
         if state["state"] == "uncertain":
             raise ToolError("interaction_workflow_uncertain", "Workflow effect or cleanup is uncertain.")
         if state["state"] != "completed":
+            try:
+                receipt = await engine.verify(owner, request)
+            except ToolError as verify_exc:
+                if max_repairs > 0 and verify_exc.code == "interaction_receipt_not_found":
+                    ops = store.list_operations(wid, limit=10)["items"]
+                    err = str(ops[0].get("error") or "") if len(ops) == 1 else ""
+                    if (
+                        len(ops) == 1
+                        and ops[0].get("dispatch_phase") != "may_dispatch"
+                        and err in REPAIRABLE_PRE_DISPATCH_EVIDENCE
+                    ):
+                        raise PreDispatchWorkflowError(err, "Workflow action failed before dispatch.") from None
+                raise ToolError("interaction_workflow_blocked", "Workflow did not complete.") from None
+            if (
+                max_repairs > 0
+                and receipt.outcome == "not_dispatched"
+                and receipt.ledger_state == "not_dispatched"
+                and not receipt.retry_allowed
+                and receipt.evidence in REPAIRABLE_PRE_DISPATCH_EVIDENCE
+            ):
+                return receipt
             raise ToolError("interaction_workflow_blocked", "Workflow did not complete.")
         receipt = await engine.verify(owner, request)
         if receipt.outcome != "verified":
             raise ToolError("interaction_workflow_uncertain", "Workflow lacks a matching verified effect.")
         return receipt
 
-    result = await run_plan(engine, owner, plan, surfaces, approve=approve, dispatch=dispatch)
+    result = await run_plan(engine, owner, plan, surfaces, approve=approve, dispatch=dispatch, max_repairs=max_repairs)
     return AdmittedPlanResult(result=result, workflow_ids=tuple(workflows))

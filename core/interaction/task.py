@@ -14,17 +14,27 @@ import hashlib
 import hmac
 import json
 import re
+import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, NoReturn
 
 from core.errors import ToolError
 from core.interaction.actions import ActionRequest, Expectation
 from core.interaction.concurrency import await_settled
 from core.interaction.engine import InteractionEngine
 from core.interaction.models import SurfaceRef
-from core.interaction.plan import ActionStep, LiteralText, PlanSpec, PlanStep, ReadStep, TextSource
+from core.interaction.plan import (
+    REPAIRABLE_PRE_DISPATCH_EVIDENCE,
+    ActionStep,
+    LiteralText,
+    PlanSpec,
+    PlanStep,
+    ReadStep,
+    TextSource,
+    observation_progress_digest,
+)
 from core.interaction.recipe_catalog import RecipeScope
 from core.interaction.recipe_runtime import reviewed_scopes
 from core.recovery import OPERATION_RECOVERY
@@ -33,6 +43,7 @@ from core.workflow_actions import (
     DYNAMIC_INTERACTION_ACTIONS,
     ActionCancelled,
     ActionContext,
+    PreDispatchRepairError,
     SideEffectUncertain,
     derive_action_resource_claims,
 )
@@ -41,6 +52,25 @@ from core.workflow_models import StepDefinition, WorkflowDefinition, WorkflowSta
 from core.workflow_store import WorkflowStore
 
 REVIEWED_ACTION_PREPARATION_SECONDS = 45.0
+
+
+def task_request_id(owner: str, task_id: str, index: int) -> str:
+    """Deterministic request_id binding one owner, task_id, and step index."""
+    return hashlib.sha256(f"interaction-plan-action-v1\0{owner}\0{task_id}\0{index}".encode()).hexdigest()[:32]
+
+
+def task_attempt_request_id(owner: str, task_id: str, index: int, repair_attempt: int) -> str:
+    """Deterministic per-attempt request_id correlated to one logical task step."""
+    if repair_attempt <= 0:
+        return task_request_id(owner, task_id, index)
+    return hashlib.sha256(
+        f"interaction-plan-action-v1\0{owner}\0{task_id}\0{index}\0repair\0{repair_attempt}".encode(),
+    ).hexdigest()[:32]
+
+
+def task_idempotency_key(owner: str, task_id: str) -> str:
+    """Canonical WorkflowStore idempotency key for a durable interaction task."""
+    return "interaction-plan-" + hashlib.sha256(f"interaction-plan-task-v1\0{owner}\0{task_id}".encode()).hexdigest()
 
 
 def _definition(
@@ -70,7 +100,7 @@ def _definition(
     steps = []
     for index, step in enumerate(plan.steps):
         ref = surfaces[step.surface]
-        request_id = hashlib.sha256(f"interaction-plan-action-v1\0{owner}\0{task_id}\0{index}".encode()).hexdigest()[:32]
+        request_id = task_request_id(owner, task_id, index)
         scope_id = ref.surface_id if scopes is None else hashlib.sha256(
             f"interaction-rebind-scope-v2\0{owner}\0{task_id}\0{step.surface}".encode(),
         ).hexdigest()[:32]
@@ -96,8 +126,7 @@ def create_plan_task(
 ) -> dict[str, Any]:
     plan = PlanSpec.model_validate_json(plan.model_dump_json())
     definition = _definition(owner, task_id, plan, surfaces, profile_digest=profile_digest)
-    key = hashlib.sha256(f"interaction-plan-task-v1\0{owner}\0{task_id}".encode()).hexdigest()
-    return store.create(definition, idempotency_key="interaction-plan-" + key, initial_state=WorkflowState.QUEUED)
+    return store.create(definition, idempotency_key=task_idempotency_key(owner, task_id), initial_state=WorkflowState.QUEUED)
 
 
 async def create_rebindable_plan_task(
@@ -111,8 +140,7 @@ async def create_rebindable_plan_task(
     refs = dict(surfaces)
     scopes = await reviewed_scopes(engine, owner, refs, dict(versions))
     definition = _definition(owner, task_id, plan, refs, scopes=scopes)
-    key = hashlib.sha256(f"interaction-plan-task-v1\0{owner}\0{task_id}".encode()).hexdigest()
-    return store.create(definition, idempotency_key="interaction-plan-" + key, initial_state=WorkflowState.QUEUED)
+    return store.create(definition, idempotency_key=task_idempotency_key(owner, task_id), initial_state=WorkflowState.QUEUED)
 
 
 def plan_task_status(store: WorkflowStore, owner: str, workflow_id: str) -> dict[str, Any]:
@@ -127,8 +155,7 @@ def plan_task_status(store: WorkflowStore, owner: str, workflow_id: str) -> dict
 def lookup_plan_task(store: WorkflowStore, owner: str, task_id: str) -> dict[str, Any]:
     if not re.fullmatch(r"[a-f0-9]{32}", task_id):
         raise ToolError("interaction_task_id", "Task ID must be an opaque hexadecimal ID.")
-    key = hashlib.sha256(f"interaction-plan-task-v1\0{owner}\0{task_id}".encode()).hexdigest()
-    workflow_id = store.find_idempotent_workflow("interaction-plan-" + key)
+    workflow_id = store.find_idempotent_workflow(task_idempotency_key(owner, task_id))
     if workflow_id is None:
         raise ToolError("interaction_task_not_found", "No task matches this exact owner and task ID.")
     return plan_task_status(store, owner, workflow_id)
@@ -139,31 +166,47 @@ def cancel_plan_task(store: WorkflowStore, owner: str, workflow_id: str, expecte
     return store.request_cancel(workflow_id, expected_version, reason="interaction task cancellation")
 
 
-def _deadline(status: Mapping[str, Any], plan: PlanSpec) -> float:
+def task_remaining_deadline(status: Mapping[str, Any], plan: PlanSpec) -> float:
+    """Return remaining seconds against original task creation timestamp without resetting budget."""
     elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(status["created_at"])).total_seconds()
     if elapsed < 0 or elapsed >= plan.deadline_sec:
         raise ToolError("interaction_task_deadline", "Durable task deadline has expired or clock moved backwards.")
-    return time.monotonic() + plan.deadline_sec - elapsed
+    return plan.deadline_sec - elapsed
+
+
+def _deadline(status: Mapping[str, Any], plan: PlanSpec) -> float:
+    return time.monotonic() + task_remaining_deadline(status, plan)
 
 
 class _TaskAdapter:
     def __init__(
         self, store: WorkflowStore, engine: InteractionEngine, owner: str, workflow_id: str, definition: WorkflowDefinition,
         plan: PlanSpec, surfaces: Mapping[str, SurfaceRef], deadline: float, approve: Callable[[ActionRequest], Awaitable[bool]],
-        *, rebind: bool = False, scope_guard: Callable[[SurfaceRef], Awaitable[None]] | None = None,
+        *, task_id: str = "", rebind: bool = False, scope_guard: Callable[[SurfaceRef], Awaitable[None]] | None = None,
+        max_repairs: int = 0,
     ) -> None:
         self.scope_guard = scope_guard
         self.store, self.engine, self.owner, self.workflow_id = store, engine, owner, workflow_id
+        self.task_id, self.max_repairs = task_id, max_repairs
         self.surfaces, self.deadline, self.approve = surfaces, deadline, approve
         self.loop = asyncio.get_running_loop()
-        self.bindings = {step.arguments["request_id"]: (step, plan_step)
-                         for step, plan_step in zip(definition.steps, plan.steps, strict=True)}
-        self.prepared: dict[str, ActionRequest] = {}
+        self.bindings = {step.arguments["request_id"]: (step, plan_step, index)
+                         for index, (step, plan_step) in enumerate(zip(definition.steps, plan.steps, strict=True))}
+        self.prepared: dict[tuple[str, int], tuple[ActionRequest, int]] = {}
         self.outputs: dict[str, str] = {}
         self.rebind = rebind
         self.definition, self.plan = definition, plan
         self.rebind_prefix: tuple[dict[str, Any], ...] = ()
         self.rebind_pending = False
+        self.repair_lock = threading.Lock()
+        self.last_progress: dict[str, str] = {}
+        operations = store.list_operations(workflow_id, limit=500)["items"]
+        self.repairs_used = sum(max(0, int(op.get("attempt_generation") or 1) - 1) for op in operations)
+        self.seen_signatures: dict[int, set[str]] = {}
+        for op in operations:
+            sig = (op.get("evidence") or {}).get("progress_signature")
+            if isinstance(sig, str) and sig:
+                self.seen_signatures.setdefault(int(op["step_index"]), set()).add(sig)
 
     def live_claims(self, definition: StepDefinition) -> tuple[ResourceClaim, ...]:
         bound = self.bindings.get(definition.arguments["request_id"])
@@ -176,19 +219,19 @@ class _TaskAdapter:
             claims.extend(derive_action_resource_claims(definition.action, args, definition.postcondition))
         return canonical_claims(claims)
 
-    def _bound(self, arguments: dict[str, Any], context: ActionContext) -> tuple[StepDefinition, PlanStep]:
+    def _bound(self, arguments: dict[str, Any], context: ActionContext) -> tuple[StepDefinition, PlanStep, int]:
         request_id = arguments.get("request_id")
         bound = self.bindings.get(request_id) if isinstance(request_id, str) else None
         if context.workflow_id != self.workflow_id or bound is None or arguments != bound[0].arguments:
             raise ToolError("interaction_workflow_conflict", "Local task adapter received a different workflow binding.")
-        definition, step = bound
+        definition, step, step_index = bound
         capability = current_resource_capability()
         if capability is None:
             raise ToolError("interaction_admission_required", "An active workflow resource claim is required.")
         baseline = derive_action_resource_claims(definition.action, definition.arguments, definition.postcondition)
         claims = canonical_claims((*baseline, *self.live_claims(definition)))
         validate_resource_capability(capability, claims, self.store)
-        return definition, step
+        return definition, step, step_index
 
     def _remaining(self, limit: float) -> float:
         remaining = min(limit, self.deadline - time.monotonic())
@@ -270,7 +313,11 @@ class _TaskAdapter:
             binding = condition.get("expected") or {}
             if condition.get("kind") != "interaction_receipt" or set(binding) != {"owner", "request_id", "digest"}:
                 raise ToolError("interaction_task_checkpoint_unverified", "A completed action lacks exact receipt evidence.")
-            if binding["owner"] != self.owner or binding["request_id"] != definition.steps[index].arguments["request_id"]:
+            valid_ids = (
+                {task_attempt_request_id(self.owner, self.task_id, index, attempt) for attempt in range(3)}
+                if self.task_id else {definition.steps[index].arguments["request_id"]}
+            )
+            if binding["owner"] != self.owner or binding["request_id"] not in valid_ids:
                 raise ToolError("interaction_task_checkpoint_unverified", "The receipt does not match the completed task step.")
             receipt = OPERATION_RECOVERY.interaction_receipt_evidence(**binding)
             if receipt.get("conclusive") is not True or receipt.get("satisfied") is not True:
@@ -281,8 +328,36 @@ class _TaskAdapter:
             if matched is not True:
                 raise ToolError("interaction_task_checkpoint_changed", "Completed action state changed; do not replay or continue.")
 
+    def _attempt_request_id(self, definition: StepDefinition, step_index: int, context: ActionContext) -> str:
+        repair_attempt = max(0, context.attempt_generation - 1)
+        if self.max_repairs <= 0 or repair_attempt <= 0 or not self.task_id:
+            return str(definition.arguments["request_id"])
+        return task_attempt_request_id(self.owner, self.task_id, step_index, repair_attempt)
+
+    def _maybe_raise_repair(
+        self, step_index: int, code: str, request_id: str | None, progress_sig: str, *, absent_ok: bool = False,
+    ) -> NoReturn:
+        if self.max_repairs <= 0:
+            raise ToolError(code, "Bounded task repair is disabled.")
+        sig = f"{step_index}:{code}:{progress_sig}"
+        with self.repair_lock:
+            seen = self.seen_signatures.setdefault(step_index, set())
+            if sig in seen:
+                raise PreDispatchRepairError(
+                    "interaction_repair_no_progress", progress_signature=sig, request_id=request_id,
+                    absent_ok=absent_ok, retryable=False,
+                )
+            if self.repairs_used >= self.max_repairs:
+                raise PreDispatchRepairError(
+                    "interaction_repair_exhausted", progress_signature=sig, request_id=request_id,
+                    absent_ok=absent_ok, retryable=False,
+                )
+            seen.add(sig)
+            self.repairs_used += 1
+        raise PreDispatchRepairError(code, progress_signature=sig, request_id=request_id, absent_ok=absent_ok)
+
     async def _prepare(
-        self, step: ActionStep, request_id: str, timeout_sec: float, context: ActionContext,
+        self, step: ActionStep, step_index: int, request_id: str, timeout_sec: float, context: ActionContext,
     ) -> ActionRequest:
         end = time.monotonic() + self._remaining(timeout_sec)
         ref = self.surfaces[step.surface]
@@ -295,8 +370,16 @@ class _TaskAdapter:
             # first new effect. No old action is dispatched.
             await self._verify_rebind_prefix()
             self.rebind_pending = False
-        snapshot = await self.engine.observe(self.owner, ref)
-        target = await self.engine.find(self.owner, ref, snapshot.snapshot_id, step.locator)
+        progress_sig = ""
+        try:
+            snapshot = await self.engine.observe(self.owner, ref)
+            progress_sig = observation_progress_digest(snapshot, step.locator)
+            self.last_progress[context.operation_id] = progress_sig
+            target = await self.engine.find(self.owner, ref, snapshot.snapshot_id, step.locator)
+        except ToolError as exc:
+            if self.max_repairs > 0 and progress_sig and exc.code in REPAIRABLE_PRE_DISPATCH_EVIDENCE:
+                self._maybe_raise_repair(step_index, exc.code, None, progress_sig)
+            raise
         request = ActionRequest(
             request_id=request_id, target=target, verb=step.verb,
             value=self._value(step.value) if step.value is not None else None,
@@ -311,17 +394,18 @@ class _TaskAdapter:
         if end - time.monotonic() <= request.timeout_sec:
             raise ToolError("interaction_task_deadline", "Insufficient budget for the approved native action.")
         await self.engine.approve(self.owner, request)
-        self.prepared[context.operation_id] = request
+        self.prepared[(context.operation_id, context.attempt_generation)] = (request, step_index)
         return request
 
     def prepare(
         self, arguments: dict[str, Any], timeout_sec: float, context: ActionContext,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        definition, step = self._bound(arguments, context)
+        definition, step, step_index = self._bound(arguments, context)
         if not isinstance(step, ActionStep):
             raise ToolError("interaction_workflow_conflict", "Dynamic preparation requires an action.")
+        request_id = self._attempt_request_id(definition, step_index, context)
         future = asyncio.run_coroutine_threadsafe(
-            asyncio.wait_for(self._prepare(step, definition.arguments["request_id"], timeout_sec, context),
+            asyncio.wait_for(self._prepare(step, step_index, request_id, timeout_sec, context),
                              timeout=self._remaining(timeout_sec)), self.loop,
         )
         request = future.result()
@@ -329,17 +413,56 @@ class _TaskAdapter:
         binding = {"owner": self.owner, "request_id": request.request_id, "digest": digest}
         return {"kind": "interaction_receipt", "expected": binding}, {"interaction_binding": binding}
 
-    async def _act(self, request: ActionRequest, timeout_sec: float, context: ActionContext) -> dict[str, Any]:
+    async def _act(
+        self, step_index: int, request: ActionRequest, timeout_sec: float, context: ActionContext,
+    ) -> dict[str, Any]:
         await self._review_scope(request.target.surface)
         if context.is_cancel_requested() or self._remaining(timeout_sec) < request.timeout_sec:
             raise ActionCancelled("Task stopped before native dispatch.")
-        receipt = await asyncio.wait_for(self.engine.act(self.owner, request), timeout=self._remaining(timeout_sec))
-        if receipt.outcome != "verified":
-            raise SideEffectUncertain("Native effect did not produce a verified receipt.")
-        return {"request_id": receipt.request_id, "digest": receipt.digest, "outcome": receipt.outcome}
+        try:
+            receipt = await asyncio.wait_for(self.engine.act(self.owner, request), timeout=self._remaining(timeout_sec))
+        except ToolError as exc:
+            if self.max_repairs > 0 and exc.code in REPAIRABLE_PRE_DISPATCH_EVIDENCE:
+                progress_sig = self.last_progress.get(context.operation_id, "")
+                verified_absent = False
+                prior = None
+                try:
+                    prior = await self.engine.verify(self.owner, request)
+                except ToolError as verify_exc:
+                    verified_absent = verify_exc.code == "interaction_receipt_not_found"
+                if (
+                    prior is not None
+                    and prior.outcome == "not_dispatched"
+                    and prior.ledger_state == "not_dispatched"
+                    and not prior.retry_allowed
+                    and prior.evidence in REPAIRABLE_PRE_DISPATCH_EVIDENCE
+                ):
+                    self._maybe_raise_repair(step_index, prior.evidence, prior.request_id, progress_sig)
+                if verified_absent:
+                    self._maybe_raise_repair(step_index, exc.code, request.request_id, progress_sig, absent_ok=True)
+                raise SideEffectUncertain("Native effect outcome could not be proven pre-dispatch.") from exc
+            raise
+        finally:
+            self.prepared.pop((context.operation_id, context.attempt_generation), None)
+            self.engine.revoke_approval(self.owner, request)
+        if receipt.outcome == "verified":
+            return {"request_id": receipt.request_id, "digest": receipt.digest, "outcome": receipt.outcome}
+        if (
+            self.max_repairs > 0
+            and receipt.outcome == "not_dispatched"
+            and receipt.ledger_state == "not_dispatched"
+            and not receipt.retry_allowed
+            and receipt.evidence in REPAIRABLE_PRE_DISPATCH_EVIDENCE
+        ):
+            self._maybe_raise_repair(
+                step_index, receipt.evidence, receipt.request_id, self.last_progress.get(context.operation_id, ""),
+            )
+        if receipt.outcome == "not_dispatched":
+            raise ToolError(receipt.evidence or "interaction_not_dispatched", "Native effect did not execute safely.")
+        raise SideEffectUncertain("Native effect did not produce a verified receipt.")
 
     def dispatch(self, arguments: dict[str, Any], timeout_sec: float, context: ActionContext) -> dict[str, Any]:
-        definition, step = self._bound(arguments, context)
+        definition, step, step_index = self._bound(arguments, context)
         if isinstance(step, ReadStep):
             if context.is_cancel_requested():
                 raise ActionCancelled("Task cancelled before read.")
@@ -347,14 +470,16 @@ class _TaskAdapter:
                 asyncio.wait_for(self._read(step, definition.arguments["request_id"]), timeout=self._remaining(timeout_sec)), self.loop,
             )
             return read_future.result()
-        request = self.prepared.get(context.operation_id)
-        if request is None or request.request_id != arguments["request_id"]:
+        prepared = self.prepared.get((context.operation_id, context.attempt_generation))
+        expected_id = self._attempt_request_id(definition, step_index, context)
+        if prepared is None or prepared[0].request_id != expected_id or prepared[1] != step_index:
             raise ToolError("interaction_workflow_conflict", "Dynamic request was not prepared under this attempt.")
-        future = asyncio.run_coroutine_threadsafe(self._act(request, timeout_sec, context), self.loop)
+        request = prepared[0]
+        future = asyncio.run_coroutine_threadsafe(self._act(step_index, request, timeout_sec, context), self.loop)
         return future.result()
 
     def revoke(self) -> None:
-        for request in self.prepared.values():
+        for request, _ in self.prepared.values():
             self.engine.revoke_approval(self.owner, request)
 
 
@@ -363,6 +488,7 @@ async def run_plan_task(
     plan: PlanSpec, surfaces: Mapping[str, SurfaceRef], *, approve: Callable[[ActionRequest], Awaitable[bool]],
     pause_after: int | None = None, profile_digest: str | None = None,
     scope_guard: Callable[[SurfaceRef], Awaitable[None]] | None = None,
+    max_repairs: int = 0,
 ) -> dict[str, Any]:
     if (profile_digest is None) != (scope_guard is None):
         raise ToolError("interaction_task_scope", "Reviewed profile task requires its exact live context guard.")
@@ -370,13 +496,14 @@ async def run_plan_task(
     refs = dict(surfaces)
     definition = _definition(owner, task_id, plan, refs, profile_digest=profile_digest)
     return await _run_bound_task(store, engine, owner, workflow_id, plan, refs, definition, approve, pause_after,
-                                 scope_guard=scope_guard)
+                                 task_id=task_id, scope_guard=scope_guard, max_repairs=max_repairs)
 
 
 async def run_rebindable_plan_task(
     store: WorkflowStore, engine: InteractionEngine, owner: str, task_id: str, workflow_id: str,
     plan: PlanSpec, surfaces: Mapping[str, SurfaceRef], versions: Mapping[str, str],
     *, approve: Callable[[ActionRequest], Awaitable[bool]], consent: bool = False, pause_after: int | None = None,
+    max_repairs: int = 0,
 ) -> dict[str, Any]:
     """Resume only an explicitly reviewed fresh binding with every prior checkpoint still proven."""
     if consent is not True:
@@ -393,15 +520,19 @@ async def run_rebindable_plan_task(
             return False
         return await reviewed_scopes(engine, owner, refs, reviewed) == scopes
 
-    return await _run_bound_task(store, engine, owner, workflow_id, plan, refs, definition, confirm, pause_after, rebind=True)
+    return await _run_bound_task(store, engine, owner, workflow_id, plan, refs, definition, confirm, pause_after,
+                                 task_id=task_id, rebind=True, max_repairs=max_repairs)
 
 
 async def _run_bound_task(
     store: WorkflowStore, engine: InteractionEngine, owner: str, workflow_id: str, plan: PlanSpec,
     refs: Mapping[str, SurfaceRef], definition: WorkflowDefinition, approve: Callable[[ActionRequest], Awaitable[bool]],
-    pause_after: int | None, *, rebind: bool = False,
+    pause_after: int | None, *, task_id: str = "", rebind: bool = False,
     scope_guard: Callable[[SurfaceRef], Awaitable[None]] | None = None,
+    max_repairs: int = 0,
 ) -> dict[str, Any]:
+    if type(max_repairs) is not int or not 0 <= max_repairs <= 2:
+        raise ToolError("interaction_repair_budget", "Bounded task repair limit must be between 0 and 2.")
     if store.execution_definition(workflow_id) != definition:
         raise ToolError("interaction_workflow_conflict", "Stored task does not match the supplied exact plan and live surface scope.")
     status = plan_task_status(store, owner, workflow_id)
@@ -424,7 +555,7 @@ async def _run_bound_task(
     if time.monotonic() >= deadline:
         raise ToolError("interaction_task_deadline", "Durable task deadline expired during scope review.")
     adapter = _TaskAdapter(store, engine, owner, workflow_id, definition, plan, refs, deadline, approve,
-                           rebind=rebind, scope_guard=scope_guard)
+                           task_id=task_id, rebind=rebind, scope_guard=scope_guard, max_repairs=max_repairs)
     if rebind:
         await adapter.restore_checkpoints(definition, plan)
     else:
@@ -436,7 +567,7 @@ async def _run_bound_task(
     executor = WorkflowExecutor(
         store, route_planner=NATIVE_ONLY_ROUTING, enable_dag_execution=True,
         interaction_prepare=adapter.prepare, interaction_dispatch=adapter.dispatch, interaction_pause_after=pause_after,
-        interaction_claims=adapter.live_claims if rebind else None,
+        interaction_claims=adapter.live_claims if rebind else None, interaction_max_repairs=max_repairs,
     )
     try:
         job = asyncio.create_task(asyncio.to_thread(executor.execute, workflow_id, owner_id="interaction-" + owner))

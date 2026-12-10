@@ -27,6 +27,7 @@ from core.interaction.actions import ActionReceipt, ActionRequest, Expectation, 
 from core.interaction.engine import InteractionEngine
 from core.interaction.models import BrowserOpen, Locator, Observation, SurfaceRef
 from core.interaction.native import native_engine
+from core.native_acceleration import native_backend_status
 from core.recovery import OPERATION_RECOVERY
 from tools.browser.manager import MANAGER
 
@@ -293,6 +294,7 @@ def test_independent_trial(case: str, repeat: int, tmp_path: Path) -> None:
             assert isinstance(binding, BrowserBinding)
             evidence["chromium_version"] = binding.page.context.browser.version
             evidence["backend_requested"] = os.getenv("CP_TEST_NATIVE_BACKEND", "default")
+            evidence["backend_selected"] = native_backend_status()["selected"]
             if case in ADVANCED_CASES:
                 await run_advanced(case, trial, f"http://127.0.0.1:{server.server_port}/", visits, tmp_path)
             elif case.startswith("browser-"):

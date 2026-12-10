@@ -16,7 +16,7 @@ from core.config import SETTINGS
 from core.errors import ToolError
 from core.execution_models import ExecutionIntent
 from core.reconcilers import evaluate_postcondition
-from core.recovery import bind_operation_recovery
+from core.recovery import OPERATION_RECOVERY, bind_operation_recovery
 from core.recovery_models import Postcondition
 from core.resource_claims import ResourceClaim, canonical_claims, make_resource_capability, resource_capability
 from core.workflow_actions import (
@@ -25,6 +25,7 @@ from core.workflow_actions import (
     ActionCancelled,
     ActionContext,
     ActionHandler,
+    PreDispatchRepairError,
     SideEffectUncertain,
     TransientActionError,
     derive_action_resource_claims,
@@ -121,6 +122,7 @@ class WorkflowExecutor:
         interaction_prepare: InteractionPrepare | None = None,
         interaction_pause_after: int | None = None,
         interaction_claims: Callable[[StepDefinition], tuple[ResourceClaim, ...]] | None = None,
+        interaction_max_repairs: int = 0,
     ) -> None:
         """Require every caller to declare how its workflow steps are routed.
 
@@ -129,6 +131,8 @@ class WorkflowExecutor:
         caller that never routes must pass `NATIVE_ONLY_ROUTING` explicitly.
         Omitting the argument is a TypeError instead of a run-time failure.
         """
+        if type(interaction_max_repairs) is not int or not 0 <= interaction_max_repairs <= 2:
+            raise ToolError("interaction_repair_budget", "Bounded interaction repair limit must be between 0 and 2.")
         if isinstance(route_planner, NativeOnlyRouting):
             self.route_planner: RoutePlanner | None = None
         elif callable(route_planner):
@@ -140,6 +144,7 @@ class WorkflowExecutor:
         self._interaction_prepare = interaction_prepare
         self._interaction_pause_after = interaction_pause_after
         self._interaction_claims = interaction_claims
+        self._interaction_max_repairs = interaction_max_repairs
         self.enable_dag_execution = SETTINGS.workflow_dag_enabled if enable_dag_execution is None else enable_dag_execution
 
     def _plan_route(
@@ -302,6 +307,50 @@ class WorkflowExecutor:
             )
         return latest
 
+    def _valid_interaction_binding(
+        self, step: StepDefinition, binding: dict[str, Any], attempt_generation: int,
+    ) -> bool:
+        if binding["owner"] != step.arguments["owner"]:
+            return False
+        req_id = binding["request_id"]
+        if self._interaction_max_repairs <= 0 or attempt_generation <= 1:
+            return bool(req_id == step.arguments["request_id"])
+        return bool(req_id != step.arguments["request_id"] and re.fullmatch(r"[a-f0-9]{32}", str(req_id)))
+
+    def _prove_pre_dispatch(
+        self, step: StepDefinition, exc: PreDispatchRepairError, crossed_dispatch_barrier: bool,
+    ) -> bool:
+        if step.action not in {"interaction_plan_action", "interaction_action"}:
+            return False
+        if not crossed_dispatch_barrier:
+            return True
+        if not exc.request_id:
+            return False
+        if not OPERATION_RECOVERY.enabled:
+            return True
+        owner = str(step.arguments["owner"])
+        try:
+            proven = OPERATION_RECOVERY.interaction_pre_dispatch_proven(owner, exc.request_id)
+        except ToolError:
+            return False
+        return exc.absent_ok if proven is None else proven
+
+    def _is_dag_retryable(self, operation: dict[str, Any], step: StepDefinition) -> bool:
+        evidence = operation.get("evidence") or {}
+        if operation["state"] != "failed" or evidence.get("retry_safe") is not True:
+            return False
+        if step.action == "interaction_plan_action" and self._interaction_max_repairs > 0:
+            return (
+                evidence.get("source") == "interaction_pre_dispatch_repair"
+                and int(operation.get("attempt_generation") or 1) <= self._interaction_max_repairs
+            )
+        descriptor = get_action_descriptor(step.action)
+        return (
+            descriptor.retry_policy == "transient"
+            and not descriptor.mutates
+            and int(operation["attempts"]) <= step.max_retries
+        )
+
     def _prepare_intent(
         self, step: StepDefinition, timeout_sec: float, context: ActionContext,
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -313,7 +362,7 @@ class WorkflowExecutor:
             if (
                 postcondition.get("kind") != "interaction_receipt" or not isinstance(binding, dict)
                 or set(binding) != {"owner", "request_id", "digest"}
-                or any(binding[k] != step.arguments[k] for k in ("owner", "request_id"))
+                or not self._valid_interaction_binding(step, binding, context.attempt_generation)
                 or not isinstance(binding["digest"], str) or not re.fullmatch(r"[a-f0-9]{64}", binding["digest"])
                 or evidence != {"interaction_binding": binding}
             ):
@@ -385,6 +434,8 @@ class WorkflowExecutor:
                         "Workflow operation settled but its durable resource claim could not be released.",
                     )
 
+        attempt_generation = max(1, int(reserved.get("attempt_generation") or 1))
+        repair_evidence: dict[str, Any] | None = None
         context = ActionContext(
             workflow_id=workflow_id,
             operation_id=operation_id,
@@ -393,6 +444,7 @@ class WorkflowExecutor:
             persist_intent_evidence=persist_intent_evidence,
             durable_job_timeout_sec=step.timeout_sec,
             interaction_dispatch=self._interaction_dispatch,
+            attempt_generation=attempt_generation,
         )
         capability = make_resource_capability(resource_request_id, resource_owner_token, self.store.path)
         try:
@@ -457,6 +509,29 @@ class WorkflowExecutor:
                 reason="workflow lease ownership was lost during an active attempt",
             )
             raise
+        except PreDispatchRepairError as exc:
+            error = exc.code
+            proven = self._prove_pre_dispatch(step, exc, crossed_dispatch_barrier)
+            if proven:
+                retry_safe = (
+                    step.action == "interaction_plan_action"
+                    and exc.retryable
+                    and self._interaction_max_repairs > 0
+                    and not stop_signal.is_set()
+                    and exc.code in {"interaction_stale_target", "interaction_target_changed"}
+                )
+                final_state = OperationState.FAILED
+                repair_evidence = {
+                    "source": "interaction_pre_dispatch_repair" if retry_safe else "interaction_pre_dispatch_stop",
+                    "conclusive": True,
+                    "satisfied": False,
+                    "retry_safe": retry_safe,
+                    "progress_signature": exc.progress_signature,
+                    "rejected_request_id": exc.request_id,
+                    "dispatch_phase": "prepared",
+                }
+            else:
+                final_state = OperationState.UNCERTAIN if crossed_dispatch_barrier and effectful else OperationState.FAILED
         except ActionCancelled as exc:
             final_state = OperationState.UNCERTAIN if crossed_dispatch_barrier and effectful else OperationState.CANCELLED
             error = exc.code if isinstance(exc, ToolError) else type(exc).__name__
@@ -482,7 +557,7 @@ class WorkflowExecutor:
                 attempt_token=attempt_token,
                 lease_token=lease_token,
                 final_state=final_state,
-                evidence={
+                evidence=repair_evidence or {
                     "source": "workflow_attempt",
                     "conclusive": final_state is not OperationState.UNCERTAIN,
                     "satisfied": False,
@@ -542,10 +617,7 @@ class WorkflowExecutor:
         initial_completed = 0
 
         def retryable(operation: dict[str, Any], index: int) -> bool:
-            descriptor = get_action_descriptor(definition.steps[index].action)
-            return (operation["state"] == "failed" and descriptor.retry_policy == "transient" and
-                    not descriptor.mutates and (operation.get("evidence") or {}).get("retry_safe") is True and
-                    int(operation["attempts"]) <= definition.steps[index].max_retries)
+            return self._is_dag_retryable(operation, definition.steps[index])
 
         try:
             initial_completed = self._interaction_completed_at_start(workflow_id)
