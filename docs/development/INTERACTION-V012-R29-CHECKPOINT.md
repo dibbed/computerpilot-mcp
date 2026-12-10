@@ -3,7 +3,8 @@
 **Date:** 2026-12-11
 **Branch:** `feat/unified-interaction-v012` (`.worktrees/interaction-v012`)
 **Base HEAD / Tree (pre-R29 commit):** `0546dc6f9253c3b0973ce1085d846a849266b53c` (`af123c4ec6690d6fd083830afbb961769cb1526c`)
-**R29 Code/Test Fingerprint:** `source_count = 613`, `source_sha256 = 414b61f8020d8a10e503445724f520ada2dece8838a2ae6d1853fb759ae802f7`
+**R29 Formal-Run Code/Test Fingerprint:** `source_count = 613`, `source_sha256 = 414b61f8020d8a10e503445724f520ada2dece8838a2ae6d1853fb759ae802f7`
+**R29 Follow-Up Test/Docs Fingerprint (production runtime unchanged from `f569933`):** `source_count = 613`, `source_sha256 = 27def40bf53225371a9e57668e404a8d7b7c6bc5758088dc7dba100a2b55c8c5`
 **Manifest SHA-256 (`docs/development/interaction-v012-acceptance.json`):** `859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb` (`60` cases × `3` repetitions, unmodified)
 **Complexity Budget SHA-256 (`docs/development/complexity-budget.json`):** `ee487ba96c1be2cdc67399d3dba3efd0808ea35a14809bc2911879e0d1c34417` (`34` entries, unmodified; `0` regressions)
 **Native Wheel (`computerpilot_native-0.1.0-cp311-abi3-win_amd64.whl`):** Wheel SHA-256 `ba6fb59b9908fb97da3fce39b69b4bedead51a00c27cd7811281ace9179233c6`; `.pyd` SHA-256 `3bcf3b953772dbc225db21c37763c868940689e4c5cd760dbe178b839ff6c044`
@@ -36,6 +37,11 @@
    - Fixed `BrowserInteractionDriver._revalidate` & pre-dispatch handler in `tools/browser/interaction_adapter.py` so Playwright execution-context destruction on page navigation before dispatch settles as `not_dispatched` (`interaction_stale_target`) rather than false `uncertain`.
    - Added `tests/test_interaction_vision_r29_holdout.py` covering calibrated calibration/holdout icon splits (`8/8` calibration, `6/6` holdout, `0` false positives at `min_confidence=0.90`), deterministic `(y, x)` tie-break, metadata strip & masking, pixel bombs, budget rejections, and 9 live Chromium visual/masking/stale/overlay/provider-off semantic fallback scenarios.
    - Measured all 6 experimental candidate symbols (`interaction_match_indices_v1`, `interaction_reuse_indices_v1`, `interaction_batch_indices_v1` at `n=100/1000/5000`, `interaction_clip_rects_v1`, `interaction_transform_rects_v1`, `interaction_redaction_mask_v1`), `experimental_page_observation`, `experimental_make_delta`, shipped ABI v1 kernels (`changed_bytes`, `scan_json_depth_utf8`), 17 isolated cold subprocess probes, and a 242-node Chromium DOM multi-locator workload (`n00_n09_r29_paired_profile.json`). Published [`INTERACTION-V012-R29-HANDLE-AND-NATIVE-ADR.md`](INTERACTION-V012-R29-HANDLE-AND-NATIVE-ADR.md), clarifying R28's Chromium `+5` warmup handle artifact and recording `RETAIN PYTHON` for all 6 candidate symbols.
+6. **`R29.06`–`R29.07` Post-Review Unit Coverage, Live OSV Audit & CI Snapshot (`P02.2`, `P02.5`, `P09.4`):**
+   - Expanded `tests/test_interaction_launch_discovery.py` with PID-reuse (pre-verify & TOCTOU post-verify `process_created` drift), `session_id == 0` / cross-session mismatch, and `DesktopAttach` attach tests against `verify_window` (`2` tests total).
+   - Expanded `tests/test_interaction_desktop_admission.py` with real SQLite `WorkflowStore` quarantine verification on `process_cleanup_incomplete` (`quarantined_resource_request_count == 1`) and subsequent `NotDispatched("resource_quarantined")` refusal (`5` tests total; `7 passed` in both `python` and `rust` modes).
+   - Executed live `python -m scripts.audit_locked_dependencies --lock uv.lock` (`59` locked packages, `0` matched advisories at `2026-12-10T21:08:22+00:00`), archived at [`../security/evidence/2026-12-11/osv-python311-r29.json`](../security/evidence/2026-12-11/osv-python311-r29.json), and updated [`../security/DEPENDENCY-AUDIT-2026-12-07.md`](../security/DEPENDENCY-AUDIT-2026-12-07.md) and [`../security/INTERACTION-V012-REVIEW-PACKAGE.md`](../security/INTERACTION-V012-REVIEW-PACKAGE.md).
+   - Recorded GitHub Actions pre-followup CI snapshot: PR #132 (`53de49b`) `13/15` green (`2` Windows `Test & Validate` jobs running, `0` failed); PR #130 (`f569933`) `13/20` green including `Native kernels (ubuntu-latest/windows-latest)`, `Release Gate (Linux/Windows)`, `verify-wheel` ×4, `verify-bundle` ×4, `package` (`0` failed; `Native acceptance` ×3 and `Test & Validate` ×4 still running when followup committed).
 
 ---
 
@@ -54,6 +60,8 @@
 | Non-desktop Chromium-native E2E (`CP_RUN_NATIVE_INTERACTION=1`, 2 partitions) | `CP_TEST_NATIVE_BACKEND=rust` | **76 passed, 0 failed** (`3` desktop EXE nodes deselected) | `32` + `44` passed (`0` failures) |
 | Formal acceptance `--scope headless --allow-dirty --allow-partial --execute-native` | `--backend python` | **26/60 cases (`78/78` trials) passed, `34` blocked, `0` failed** | Archived in `docs/benchmarks/evidence/2026-12-10-r29-formal-headless/` |
 | Formal acceptance `--scope headless --allow-dirty --allow-partial --execute-native` | `--backend rust` | **26/60 cases (`78/78` trials) passed, `34` blocked, `0` failed** | Archived in `docs/benchmarks/evidence/2026-12-10-r29-formal-headless/` |
+| `tests/test_interaction_launch_discovery.py` + `tests/test_interaction_desktop_admission.py` (`P02.2`/`P02.5` followup) | `python` & `rust` | **7 passed, 0 failed** (both modes) | Covers `verify_window` PID-reuse/TOCTOU/session & real-store quarantine |
+| `scripts.audit_locked_dependencies --lock uv.lock` (`P09.4`) | Online OSV `querybatch` | **59 packages, 0 advisories** | Archived in `docs/security/evidence/2026-12-11/osv-python311-r29.json` |
 | `tests/test_interaction_local_model_native.py` (`P07`) | Live Qwen2.5-0.5B GGUF | **1 skipped** (`Explicit pinned local model fixture required`) | External weights/binary absent (`BLOCKED`) |
 
 ---

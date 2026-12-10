@@ -27,3 +27,8 @@ Upstream references: https://github.com/modelcontextprotocol/python-sdk/security
 ## 2026-12-08: approved Python 3.11 floor
 
 The maintainer approved retiring Python 3.10 for v0.11.0. The source requirements, UV lock, installed distribution, launchers, MCPB and native release metadata now require Python 3.11 or newer. The repeat OSV query returned zero advisory matches across 59 exact registry name/version pairs in the new lock. [Raw follow-up report](evidence/2026-12-08/osv-python311.json). This supersedes the earlier Python 3.10 compatibility decision, not its historical evidence. Unlocked optional dependencies, native libraries and the OS remain outside this lock audit. Full application security and independent review are separate gates.
+
+
+## 2026-12-10/11: v0.12.0 R29 repeat OSV query
+
+A fresh live OSV querybatch verification against `uv.lock` (`sha256:61836e39974bed631395d3c51d5b3bf165e51066670ddfa952260a83efa41aea`, checked at `2026-12-10T21:08:22.538650+00:00`) returned zero advisory matches across all 59 locked PyPI name/version pairs (`{"packages": 59, "matched_versions": []}`). [Raw R29 report](evidence/2026-12-11/osv-python311-r29.json).

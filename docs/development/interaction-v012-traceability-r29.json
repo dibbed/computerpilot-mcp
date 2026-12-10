@@ -79,6 +79,42 @@
       "uncertain_reconciled": 4,
       "leaked_leases": 0,
       "orphan_operations": 0
+    },
+    "desktop_unit_followup": {
+      "files": [
+        "tests/test_interaction_launch_discovery.py",
+        "tests/test_interaction_desktop_admission.py"
+      ],
+      "python": {
+        "passed": 7,
+        "failed": 0,
+        "skipped": 0
+      },
+      "rust": {
+        "passed": 7,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "live_osv_audit_2026_12_11": {
+      "command": "python -m scripts.audit_locked_dependencies --lock uv.lock --output docs/security/evidence/2026-12-11/osv-python311-r29.json",
+      "packages": 59,
+      "matched_versions": [],
+      "checked_at": "2026-12-10T21:08:22.538650+00:00"
+    },
+    "github_actions_snapshot_pre_followup": {
+      "pr132_hotfix_53de49b": {
+        "total": 15,
+        "completed_success": 13,
+        "in_progress": 2,
+        "failed": 0
+      },
+      "pr130_feature_f569933": {
+        "total": 20,
+        "completed_success": 13,
+        "in_progress": 7,
+        "failed": 0
+      }
     }
   },
   "file_sha256": {
@@ -109,7 +145,12 @@
     "docs/development/INTERACTION-V012-R29-HANDLE-AND-NATIVE-ADR.md": "bee7398b7d00c010ac8c55612d95d5922d02012baae5d2ed8150796a6fd70d6c",
     "docs/benchmarks/evidence/2026-12-10-r29-native-batch-and-vision/n00_n09_r29_paired_profile.json": "90bff9ed2ad1092dfa5d61c91ce189827ab5cb517198ef1565cae8274c86c988",
     "docs/benchmarks/evidence/2026-12-10-r29-formal-headless/python-formal-report.json": "c4ba052d3d77a8fd88f6fb835c92e2c61db53e8d8b19983d3300dd768731fedc",
-    "docs/benchmarks/evidence/2026-12-10-r29-formal-headless/rust-formal-report.json": "b8f0aeafe1a50077752914907fe508cdd81d162a6cd36a7777e8c1e9c594cdc4"
+    "docs/benchmarks/evidence/2026-12-10-r29-formal-headless/rust-formal-report.json": "b8f0aeafe1a50077752914907fe508cdd81d162a6cd36a7777e8c1e9c594cdc4",
+    "tests/test_interaction_launch_discovery.py": "65676a496e9d1d678462ccfaaa604944c4d0b2433e9e244c2ce7b743a3e44aa0",
+    "tests/test_interaction_desktop_admission.py": "a0e24e8fbb5c9475a765b526857e5945fe7f1e19d731c9c19d19d284b5c87f30",
+    "docs/security/DEPENDENCY-AUDIT-2026-12-07.md": "5716e1cc3e2c2b43bdec6235369725a4a9697772ccdd856dcb799bd69cf20701",
+    "docs/security/INTERACTION-V012-REVIEW-PACKAGE.md": "0cf2271e380c33406c248863387eec2d020570c768a0a22d05a47a433af31abd",
+    "docs/security/evidence/2026-12-11/osv-python311-r29.json": "a3fa8f87805db09d4c1ab5019105c12e2484d8c2d9dd77e94b0924e5f4e3278e"
   },
   "requirements_count": 91,
   "formal_cases_count": 60,
@@ -671,7 +712,7 @@
         "tests/test_interaction_exact_window.py",
         "tests/test_interaction_launch_discovery.py"
       ],
-      "next_action": "BLOCKED on operator dedicated medium-integrity interactive Windows VM; expand unit PID-reuse/attach checks"
+      "next_action": "Unit PID-reuse, session==0/cross-session, TOCTOU & attach checks added in test_interaction_launch_discovery.py (dual-mode passed); live interactive desktop focus/attach remains BLOCKED on dedicated medium-integrity VM"
     },
     {
       "id": "P02.3",
@@ -713,10 +754,11 @@
         "core/interaction/concurrency.py"
       ],
       "test_paths": [
+        "tests/test_interaction_desktop_admission.py",
         "tests/test_interaction_desktop_drain.py",
         "tests/test_interaction_worker_deadline.py"
       ],
-      "next_action": "BLOCKED on dedicated interactive VM for live UAC/interference; verify claim quarantine code locally"
+      "next_action": "Local SQLite claim quarantine & followup refusal verified in test_interaction_desktop_admission.py (dual-mode passed); live UAC/interference remains BLOCKED on dedicated interactive VM"
     },
     {
       "id": "P02.6",
@@ -1376,13 +1418,15 @@
       "title": "Complete OSV/security/license inventory of dependencies and extras, native crates and model/runtime artifacts; review provenance and licenses, pinned versions, advisories and reproducibility. No hidden runtime native compilation/download.",
       "status": "VERIFIED_LOCAL",
       "source_paths": [
+        "docs/security/DEPENDENCY-AUDIT-2026-12-07.md",
         "docs/security/INTERACTION-V012-REVIEW-PACKAGE.md",
+        "docs/security/evidence/2026-12-11/osv-python311-r29.json",
         "native/Cargo.lock",
         "pyproject.toml",
         "requirements-runtime.txt"
       ],
       "test_paths": [],
-      "next_action": "Verified locally on feat/unified-interaction-v012 (R29); push PR #130 and verify cross-platform CI"
+      "next_action": "Live OSV uv.lock audit verified 2026-12-10T21:08Z (59 packages, 0 advisories) and archived; verify cross-platform CI on PR #130"
     },
     {
       "id": "P09.5",
@@ -2233,5 +2277,8 @@
       "formal_release_ready": false
     },
     "formal_release_ready": false
-  }
+  },
+  "followup_source_count": 613,
+  "followup_source_sha256": "27def40bf53225371a9e57668e404a8d7b7c6bc5758088dc7dba100a2b55c8c5",
+  "followup_production_code_unchanged_from": "f569933c694b41e6b6d3fc5798b1031e5f701740"
 }

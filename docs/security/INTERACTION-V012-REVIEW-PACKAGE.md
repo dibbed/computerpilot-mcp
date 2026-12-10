@@ -24,6 +24,7 @@
 ## 2. Dependency, Crate & License Inventory (`P00.3`, `P09.4`)
 
 - **Python Runtime Floor (`>= 3.11`):** Approved in v0.11.0 to retire vulnerable Pillow 12.x (`Pillow 13.0.0`, `mcp==2.2.0`, `opentelemetry-api`, `pypdf>=6.21.4`). See [`DEPENDENCY-AUDIT-2026-12-07.md`](DEPENDENCY-AUDIT-2026-12-07.md).
+- **Live OSV Lockfile Audit (`2026-12-10T21:08:22+00:00`):** `python -m scripts.audit_locked_dependencies --lock uv.lock --output docs/security/evidence/2026-12-11/osv-python311-r29.json` returned `{"packages": 59, "matched_versions": []}` across `uv.lock` (`sha256:61836e39974bed631395d3c51d5b3bf165e51066670ddfa952260a83efa41aea`). See [R29 OSV report](evidence/2026-12-11/osv-python311-r29.json).
 - **Verified `.venv` Package Licenses (`0546dc6` measurement):**
   - Permissive licenses only (`MIT`, `Apache-2.0`, `BSD-3-Clause`, `PSF`, `MIT-CMU`, `Apache-2.0 OR BSD-3-Clause`) across `mcp==2.2.0`, `pydantic==2.14.4`, `playwright==1.65.3`, `uiautomation==2.0.29`, `psutil==7.2.2`, `pillow==13.0.0`, `uvicorn==0.56.0`, `anyio==4.16.0`, `pywin32==312`, `cryptography==51.0.1`.
 - **Rust Crate Lock & Reviewed Advisories ([`native/license-inventory.json`](../../native/license-inventory.json)):**
@@ -38,7 +39,7 @@
 ## 3. Independent Reviewer Checklist (`P09.2` — Open Gate)
 
 An independent reviewer outside the implementation session must inspect and sign off on:
-1. Same-SHA `scripts.audit_locked_dependencies` OSV check on online CI runner (`pyproject.toml` / `uv.lock`).
+1. Cross-platform CI runs on exact PR head commits (online `Test & Validate`, `Native kernels`, `Native acceptance`, `Release Gate`, `verify-wheel`, `verify-bundle`, and `package`).
 2. `git diff` across `core/interaction/`, `tools/browser/`, `tools/desktop/`, `core/recovery.py`, and `native/crates/` for replay, privilege escalation, focus/window spoofing, path traversal/symlinks, and redaction leaks.
 3. Dedicated VM physical foreground (`desktop-switch`, `desktop-keyboard`, `desktop-hotkey`, `desktop-mouse`, `desktop-drag`, `security-focus-steal`), Explorer (`desktop-explorer`), isolated Telegram Desktop test account (`desktop-telegram-*`), ChatGPT connector (`cross_app-chatgpt`), and pinned local Qwen2.5-0.5B GGUF verification.
 4. Linux `amd64`/`arm64` native wheel builds, license checks, and CI release packaging gates.
