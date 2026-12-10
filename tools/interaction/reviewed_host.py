@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import secrets
 import sys
 import time
@@ -89,7 +88,7 @@ class ConsoleReview:
             print(json.dumps({"review": kind, "request": payload}, ensure_ascii=True), file=sys.stderr, flush=True)
             print(f"Type {nonce} and Enter to approve this exact request within 25 seconds:", file=sys.stderr, flush=True)
             deadline = time.monotonic() + 25
-            if os.name == "nt":
+            if sys.platform == "win32":
                 import msvcrt
 
                 entered = ""
@@ -171,6 +170,10 @@ class ReviewedHost:
         if set(refs) != {item.alias for item in entry.profile.surfaces} or any(ref.owner != owner for ref in refs.values()):
             return None
         async with self.lock:
+            # Drop the entire reviewed group if any of its exact live refs
+            # closed. A new review never revives or rebinds an old group.
+            self.bound = {ref: admitted for ref, admitted in self.bound.items()
+                          if all(engine.has_live_surface(item) for item in admitted[1].values())}
             if len(set(self.bound) | set(refs.values())) > 64:
                 raise ToolError("interaction_profile_capacity", "Reviewed host surface capacity is reached.")
             if any(ref in self.bound and (self.bound[ref][0].profile != entry.profile or self.bound[ref][1] != refs)

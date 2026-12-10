@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -7,7 +8,11 @@ from typing import Any
 import pytest
 
 from core.errors import ToolError
-from core.interaction.models import DesktopAttach, ExplorerAttach
+from core.interaction.actions import ActionRequest, Expectation
+from core.interaction.engine import InteractionEngine
+from core.interaction.models import DesktopAttach, ExplorerAttach, Locator
+from tools.desktop import interaction_worker
+from tools.desktop.interaction_adapter import DesktopInteractionDriver
 from tools.desktop.interaction_explorer import ROOT_MARKER, entry_identifier, read_folder_view
 
 
@@ -55,3 +60,33 @@ def test_explorer_attach_rejects_nonlocal_or_root_scope() -> None:
     for root in (r"C:\\", r"\\server\share\folder", r"C:\\Fixture\\..\\other", "relative"):
         with pytest.raises(ValidationError):
             ExplorerAttach(window=window, test_root=root)
+
+def test_explorer_target_is_resolvable_but_never_actionable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    scope = ExplorerAttach(window=DesktopAttach(pid=10, process_created=1.0, handle=20, session_id=1),
+                           test_root=r"C:\Fixture\reviewed")
+    view = folder_view(tmp_path, ["a.txt"])
+
+    def call_worker(call: Any, **kwargs: Any) -> Any:
+        assert isinstance(call, interaction_worker.ExplorerObserveCall)
+        return read_folder_view(collection([view]), 20, tmp_path, call.limit).model_dump(mode="json")
+
+    monkeypatch.setattr(interaction_worker, "call_worker", call_worker)
+
+    async def exercise() -> None:
+        engine = InteractionEngine({"desktop": DesktopInteractionDriver()})
+        ref = await engine.open("fixture", scope)
+        try:
+            snapshot = await engine.observe("fixture", ref)
+            locator = Locator(role="listitem", identifier=entry_identifier("a.txt"))
+            assert (await engine.read_observed("fixture", ref, snapshot.snapshot_id, locator)).text == "a.txt"
+            target = await engine.find("fixture", ref, snapshot.snapshot_id, locator)
+            request = ActionRequest(request_id="1" * 32, target=target, verb="click",
+                                    expected=Expectation(locator=locator, property="name", equals="unexpected"))
+            with pytest.raises(ToolError, match="not prepared"):
+                await engine.approve("fixture", request)
+            with pytest.raises(ToolError, match="not prepared"):
+                await engine.act("fixture", request)
+        finally:
+            assert await engine.close("fixture", ref)
+
+    asyncio.run(exercise())

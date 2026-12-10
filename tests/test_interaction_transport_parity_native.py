@@ -151,12 +151,15 @@ def test_native_read_plan_python_cli_and_authenticated_http(tmp_path: Path) -> N
                 # A detached submission must return before the independent
                 # approval can finish. A fresh HTTP connection polls the same
                 # durable task; duplicate admission never repeats the effect.
-                submitted = await call("interaction_task_start", task_args)
+                retry = await call("interaction_task_start", task_args)
+                assert retry["state"] == "paused" and not retry["active"]
+                resume_args = {**task_args, "resume_version": paused["version"]}
+                submitted = await call("interaction_task_start", resume_args)
                 assert submitted["ok"] and submitted["workflow_id"] == wid, submitted
                 assert submitted["accepted"] is True
                 await asyncio.wait_for(approval_entered.wait(), 10)
                 assert Handler.effects == 0
-                duplicate = await call("interaction_task_start", task_args)
+                duplicate = await call("interaction_task_start", resume_args)
                 assert duplicate["workflow_id"] == wid and duplicate["active"] is True
                 assert not (await call("interaction_task_start", task_args, "B"))["ok"]
                 approval_release.set()

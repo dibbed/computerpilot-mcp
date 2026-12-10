@@ -116,7 +116,9 @@ def test_trusted_host_desktop_transport_cross_app_task(tmp_path: Path) -> None:
                 finally:
                     CURRENT_CLIENT.reset(other)
                 assert (await call("interaction_task_status", {"workflow_id": wid}))["state"] == "paused"
-                final = await call("interaction_task_run", args)
+                retry = await call("interaction_task_run", args)
+                assert retry["state"] == "paused" and not approvals and not output.exists()
+                final = await call("interaction_task_run", {**args, "resume_version": paused["version"]})
                 assert final["ok"] and final["state"] == "completed" and final["workflow_id"] == wid, final
                 assert output.read_text(encoding="utf-8-sig") == seed
                 assert approvals == ["fill", "click"] and not Handler.events

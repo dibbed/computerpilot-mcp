@@ -173,6 +173,12 @@ class InteractionEngine:
             raise ToolError("interaction_stale_surface", "Surface is missing, closed or changed.")
         return record
 
+    def has_live_surface(self, ref: SurfaceRef) -> bool:
+        """Trusted host bookkeeping only; no native identity or approval grant."""
+        record = self._surfaces.get(ref.surface_id)
+        return bool(not self._stopping and ref.epoch == self._epoch and record is not None
+                    and record.ref == ref and not record.closed)
+
     def _check_live(self, record: _Surface) -> None:
         if self._stopping:
             raise ToolError("interaction_stopping", "The interaction runtime is stopping.")

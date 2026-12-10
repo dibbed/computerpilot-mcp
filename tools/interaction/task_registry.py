@@ -26,6 +26,25 @@ from tools.interaction.task_transport_runtime import TaskTransportRuntime
 HostApproval = Callable[[str, ActionRequest], Awaitable[bool]]
 
 
+def _start_allowed(runtime: TaskTransportRuntime, created: dict[str, Any], resume_version: int | None) -> bool:
+    # A retried submission after a pause is observational. Resume requires
+    # the exact current durable version and still goes through the executor.
+    state = created["state"]
+    if state == "completed":
+        return False
+    if runtime.active(created["workflow_id"]):
+        return True
+    if state == "paused":
+        if resume_version is None:
+            return False
+        if resume_version != created["version"]:
+            raise ToolError("interaction_task_resume_conflict", "Resume requires the exact paused workflow version.")
+        return True
+    if state != "queued" or resume_version is not None:
+        raise ToolError("interaction_task_state", "Only queued or explicitly resumed paused tasks may start.")
+    return True
+
+
 class _PrepareReviewed(Protocol):
     def __call__(
         self, task_id: str, spec: PlanSpec, surfaces: dict[str, SurfaceRef], pause_after: int | None,
@@ -37,7 +56,7 @@ def _register_goal(
     server: ExtensionMCPServer, context: Callable[[], tuple[str, InteractionEngine]],
     runtime: TaskTransportRuntime, require_surface: Callable[[str, SurfaceRef], None],
     resolve_goal: HostGoal, prepare_spec: _PrepareReviewed,
-    start_prepared: Callable[[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]]], dict[str, Any]],
+    start_prepared: Callable[[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]], int | None], dict[str, Any]],
 ) -> None:
     @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
     @compact_errors("interaction_goal_start")
@@ -45,8 +64,9 @@ def _register_goal(
         task_id: OpaqueId, profile: Alias, goal: GoalSpec,
         surfaces: Annotated[dict[Alias, SurfaceRef], Field(min_length=1, max_length=16)],
         pause_after: Annotated[int | None, Field(ge=1, le=16)] = None,
+        resume_version: Annotated[int | None, Field(ge=1)] = None,
     ) -> dict[str, Any]:
-        """Submit a goal against a host-reviewed profile, never a caller-provided operation catalog."""
+        """Submit a host-reviewed goal. Resume requires its exact paused workflow version."""
         owner, engine = context()
         if not runtime.available:
             raise ToolError("interaction_task_unavailable", "The host task transport is not running.")
@@ -75,7 +95,7 @@ def _register_goal(
         used = {name: ref for name, ref in refs.items() if any(step.surface == name for step in spec.steps)}
         with RUNTIME_LIFECYCLE.mutation("interaction_goal_start"):
             created, execute = prepare_spec(task_id, spec, used, pause_after, reviewed=binding, reviewed_refs=refs)
-            return start_prepared(created, execute)
+            return start_prepared(created, execute, resume_version)
 
 
 
@@ -129,12 +149,11 @@ def register_task_transport(
     ) -> tuple[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]]]:
         return prepare_spec(task_id, plan.to_plan(), surfaces, pause_after)
 
-    def start_prepared(created: dict[str, Any], execute: Callable[[], Awaitable[dict[str, Any]]]) -> dict[str, Any]:
-        wid = created["workflow_id"]
-        if created["state"] != "completed":
-            if not runtime.active(wid) and created["state"] not in {"queued", "paused"}:
-                raise ToolError("interaction_task_state", "Only queued or safely paused tasks may start.")
-            runtime.start(wid, execute)
+    def start_prepared(
+        created: dict[str, Any], execute: Callable[[], Awaitable[dict[str, Any]]], resume_version: int | None,
+    ) -> dict[str, Any]:
+        if _start_allowed(runtime, created, resume_version):
+            runtime.start(created["workflow_id"], execute)
         return {**status(created), "accepted": True}
 
     if host_goal is not None:
@@ -146,14 +165,15 @@ def register_task_transport(
         task_id: OpaqueId, plan: PlanInput,
         surfaces: Annotated[dict[Alias, SurfaceRef], Field(min_length=1, max_length=16)],
         pause_after: Annotated[int | None, Field(ge=1, le=16)] = None,
+        resume_version: Annotated[int | None, Field(ge=1)] = None,
     ) -> dict[str, Any]:
-        """Accept a bounded host-authorized task; poll the workflow ID for actual completion."""
+        """Accept a bounded host-authorized task; poll the workflow ID. Resume needs its exact paused version."""
         context()
         if not runtime.available:
             raise ToolError("interaction_task_unavailable", "The host task transport is not running.")
         with RUNTIME_LIFECYCLE.mutation("interaction_task_start"):
             created, execute = prepare(task_id, plan, surfaces, pause_after)
-            return start_prepared(created, execute)
+            return start_prepared(created, execute, resume_version)
 
     @server.tool(annotations=OPEN_WORLD_WRITE, structured_output=True)
     @compact_errors("interaction_task_run")
@@ -161,16 +181,17 @@ def register_task_transport(
         task_id: OpaqueId, plan: PlanInput,
         surfaces: Annotated[dict[Alias, SurfaceRef], Field(min_length=1, max_length=16)],
         pause_after: Annotated[int | None, Field(ge=1, le=16)] = None,
+        resume_version: Annotated[int | None, Field(ge=1)] = None,
     ) -> dict[str, Any]:
-        """Run an owner-bound task; local host approves each effect independently."""
+        """Run an owner-bound task; resume requires its exact paused version."""
         if runtime.sealed:
             raise ToolError("interaction_task_unavailable", "The host task transport is draining.")
         with RUNTIME_LIFECYCLE.mutation("interaction_task_run"):
             created, execute = prepare(task_id, plan, surfaces, pause_after)
             wid = created["workflow_id"]
-            if runtime.available and created["state"] != "completed":
-                if not runtime.active(wid) and created["state"] not in {"queued", "paused"}:
-                    raise ToolError("interaction_task_state", "Only queued or safely paused tasks may run.")
+            if not _start_allowed(runtime, created, resume_version):
+                return status(created)
+            if runtime.available:
                 waiter = runtime.start(wid, execute)
                 result, error = await asyncio.shield(waiter)
                 if result is None:

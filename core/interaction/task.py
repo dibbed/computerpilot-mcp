@@ -40,6 +40,8 @@ from core.workflow_executor import NATIVE_ONLY_ROUTING, WorkflowExecutor
 from core.workflow_models import StepDefinition, WorkflowDefinition, WorkflowState
 from core.workflow_store import WorkflowStore
 
+REVIEWED_ACTION_PREPARATION_SECONDS = 45.0
+
 
 def _definition(
     owner: str, task_id: str, plan: PlanSpec, surfaces: Mapping[str, SurfaceRef],
@@ -57,7 +59,7 @@ def _definition(
         raise ToolError("interaction_task_scope", "Invalid reviewed profile digest.")
     payload = json.dumps({
         "protocol": (
-            "dynamic-task-v3-profile" if profile_digest is not None else "dynamic-task-v2" if scopes is not None else "dynamic-task-v1"
+            "dynamic-task-v4-profile" if profile_digest is not None else "dynamic-task-v2" if scopes is not None else "dynamic-task-v1"
         ),
         **({"profile_digest": profile_digest} if profile_digest is not None else {}),
         "plan": plan.model_dump(mode="json"),
@@ -77,7 +79,10 @@ def _definition(
         steps.append(StepDefinition(
             name="Dynamic native action" if isinstance(step, ActionStep) else "Dynamic native read",
             action="interaction_plan_action" if isinstance(step, ActionStep) else "interaction_plan_read",
-            arguments=arguments, timeout_sec=step.timeout_sec + 15 if isinstance(step, ActionStep) else 15, max_retries=0,
+            arguments=arguments, timeout_sec=(
+                min(60.0, step.timeout_sec + (REVIEWED_ACTION_PREPARATION_SECONDS if profile_digest is not None else 15))
+                if isinstance(step, ActionStep) else 15
+            ), max_retries=0,
             step_id=f"act{index}", depends_on=(f"act{index-1}",) if index else (),
             postcondition={"kind": "interaction_pending", "expected": {}} if isinstance(step, ActionStep) else None,
         ))

@@ -27,7 +27,7 @@ class TaskTransportRuntime:
 
     @property
     def available(self) -> bool:
-        return self._group is not None
+        return self._group is not None and not self._sealed
 
     @property
     def sealed(self) -> bool:
@@ -37,17 +37,18 @@ class TaskTransportRuntime:
     async def lifespan(self) -> AsyncIterator[None]:
         if self._group is not None:
             raise RuntimeError("Interaction task transport already started")
-        async with asyncio.TaskGroup() as group:
-            self._sealed = False
-            self._group = group
-            try:
-                yield
-            finally:
-                # Seal admission first; TaskGroup settles existing work before
-                # the outer server lifespan closes the engine and journal.
-                self._sealed = True
-                self._group = None
-        self._errors.clear()
+        try:
+            async with asyncio.TaskGroup() as group:
+                self._sealed = False
+                self._group = group
+                try:
+                    yield
+                finally:
+                    # Reject admission and reentry until all old waiters settle.
+                    self._sealed = True
+        finally:
+            self._group = None
+            self._errors.clear()
 
     def active(self, workflow_id: str) -> bool:
         task = self._active.get(workflow_id)
@@ -68,7 +69,7 @@ class TaskTransportRuntime:
         self, workflow_id: str, run: Callable[[], Awaitable[dict[str, Any]]],
     ) -> asyncio.Task[TaskOutcome]:
         group = self._group
-        if group is None:
+        if group is None or self._sealed:
             raise ToolError("interaction_task_unavailable", "The host task transport is not running.")
         previous = self._active.get(workflow_id)
         if previous is not None and not previous.done():

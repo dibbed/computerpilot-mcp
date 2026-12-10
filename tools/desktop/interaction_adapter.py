@@ -402,7 +402,8 @@ class DesktopInteractionDriver:
 
     async def prepare(self, binding: object, node: UINode) -> NativeUIATarget | None:
         if isinstance(binding, DesktopBinding) and binding.explorer is not None:
-            raise NotDispatched("interaction_explorer_readonly", "Explorer folder attachment grants no action authority.")
+            # Resolve a read-only node without manufacturing a native action target.
+            return None
         if node.role not in {"button", "textbox", "listitem", "checkbox", "radio", "treeitem", "tabitem", "combobox", "window"}:
             return None
         if isinstance(binding, DesktopBinding) and node.role == "window" and (
