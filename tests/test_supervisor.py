@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import socketserver
@@ -13,7 +14,7 @@ import urllib.request
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -1405,3 +1406,303 @@ else:
         thread.join(timeout=10)
         close_logger(supervisor)
     assert not thread.is_alive()
+
+
+def test_supervisor_reclaims_orphaned_managed_runtime_holding_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("scripts.supervisor.restart_delay", lambda failures: 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = int(reservation.getsockname()[1])
+
+    orphan_ready = tmp_path / "orphan-ready"
+    script = tmp_path / "fake_runtime.py"
+    script.write_text(
+        """
+import json, os, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+port = int(sys.argv[1])
+ready_marker = Path(sys.argv[2])
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        return
+    def do_GET(self) -> None:
+        body = b"ok" if self.path == "/readyz" else json.dumps({"components": {}}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+ready_marker.write_text(str(os.getpid()), encoding="ascii")
+heartbeat = os.environ.get("MCP_HEARTBEAT_FILE")
+while True:
+    if heartbeat:
+        Path(heartbeat).write_text(str(os.getpid()), encoding="ascii")
+    time.sleep(0.05)
+""",
+        encoding="utf-8",
+    )
+    # The fixture remains owned by pytest. Simulate only the verified-dead
+    # parent predicate, not executable, argv, listener or generation matching.
+    monkeypatch.setattr(Supervisor, "_orphan_parent_exited", staticmethod(lambda proc: proc.pid == orphan.pid))
+    fixture_python = getattr(sys, "_base_executable", sys.executable)
+    orphan = subprocess.Popen([fixture_python, str(script), str(port), str(orphan_ready)], cwd=module.PROJECT_ROOT)
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not orphan_ready.exists():
+            time.sleep(0.02)
+        assert orphan_ready.exists()
+
+        supervisor = Supervisor(
+            [fixture_python, str(script), str(port), str(orphan_ready)],
+            readiness_url=f"http://127.0.0.1:{port}/readyz",
+            state_dir=tmp_path / "state",
+            grace=5,
+            interval=0.05,
+        )
+        thread = threading.Thread(target=supervisor.run)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                snap = supervisor.state_snapshot()
+                if snap["state"] == "running":
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError(supervisor.state_snapshot())
+            assert orphan.poll() is not None
+            assert snap["restart_count"] == 0
+            assert snap["tunnel_healthy"] is True
+            assert snap["mcp_healthy"] is True
+            assert any("Reclaiming orphaned runtime" in line for line in snap["logs"])
+        finally:
+            supervisor.stop.set()
+            thread.join(timeout=10)
+            close_logger(supervisor)
+        assert not thread.is_alive()
+    finally:
+        if orphan.poll() is None:
+            orphan.kill()
+            orphan.wait(timeout=5)
+
+
+def test_supervisor_refuses_unrelated_port_owner_without_terminating_it(tmp_path: Path) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = int(reservation.getsockname()[1])
+
+    ready = tmp_path / "foreign-ready"
+    foreign_code = (
+        "import time;from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer;from pathlib import Path;"
+        f"h=type('H',(BaseHTTPRequestHandler,),{{'log_message':lambda *a:None,'do_GET':lambda s:(s.send_response(200),s.end_headers())}});"
+        f"s=ThreadingHTTPServer(('127.0.0.1',{port}),h);"
+        "import threading;threading.Thread(target=s.serve_forever,daemon=True).start();"
+        f"Path({str(ready)!r}).write_text('ready',encoding='ascii');time.sleep(30)"
+    )
+    foreign = subprocess.Popen([sys.executable, "-c", foreign_code], cwd=tmp_path)
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not ready.exists():
+            time.sleep(0.02)
+        assert ready.exists()
+
+        supervisor = Supervisor(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            readiness_url=f"http://127.0.0.1:{port}/readyz",
+            state_dir=tmp_path / "state",
+            grace=2,
+            interval=0.05,
+        )
+        thread = threading.Thread(target=supervisor.run)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                snap = supervisor.state_snapshot()
+                if snap["state"] == "retrying":
+                    break
+                time.sleep(0.02)
+            else:
+                raise AssertionError(supervisor.state_snapshot())
+            assert foreign.poll() is None
+            assert snap["last_exit_reason"] == "port_in_use"
+            assert snap["local_startup_failure_reason"] == "port_in_use"
+            assert snap["tunnel_healthy"] is None
+            assert any("refusing launch without terminating unrelated process" in line for line in snap["logs"])
+        finally:
+            supervisor.stop.set()
+            thread.join(timeout=10)
+            close_logger(supervisor)
+        assert not thread.is_alive()
+    finally:
+        if foreign.poll() is None:
+            foreign.kill()
+            foreign.wait(timeout=5)
+
+
+def test_healthy_ignores_foreign_readiness_listener(tmp_path: Path) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = int(reservation.getsockname()[1])
+
+    ready = tmp_path / "foreign-ready"
+    foreign_code = (
+        "import json,threading,time\nfrom http.server import BaseHTTPRequestHandler,ThreadingHTTPServer\nfrom pathlib import Path\n"
+        "payload={'components':{'control-plane':{'status':'degraded','state':'backoff','details':{'consecutive_failures':9,'http_status':403}}}}\n"
+        "class H(BaseHTTPRequestHandler):\n"
+        " def log_message(self,*a): return\n"
+        " def do_GET(self):\n"
+        "  body=b'ok' if self.path=='/readyz' else json.dumps(payload).encode()\n"
+        "  self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)\n"
+        f"s=ThreadingHTTPServer(('127.0.0.1',{port}),H);"
+        "threading.Thread(target=s.serve_forever,daemon=True).start();"
+        f"Path({str(ready)!r}).write_text('ready',encoding='ascii');time.sleep(30)"
+    )
+    foreign = subprocess.Popen([sys.executable, "-c", foreign_code], cwd=tmp_path)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], cwd=tmp_path)
+    supervisor = Supervisor(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        readiness_url=f"http://127.0.0.1:{port}/readyz",
+        state_dir=tmp_path / "state",
+    )
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not ready.exists():
+            time.sleep(0.02)
+        assert ready.exists()
+        supervisor.heartbeat.touch()
+        supervisor._active_process = child
+        supervisor.remember_children(child)
+
+        assert supervisor.healthy("gen-1", "") is False
+        snap = supervisor.state_snapshot()
+        assert snap["tunnel_healthy"] is False
+        assert snap["transport_diagnosis"] != "CONTROL_PLANE_REJECTED"
+    finally:
+        supervisor._active_process = None
+        close_logger(supervisor)
+        for proc in (foreign, child):
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+def test_unknown_listener_ownership_blocks_start_and_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    supervisor = Supervisor([sys.executable, "-c", "pass"], readiness_url="http://127.0.0.1:8080/readyz",
+                            state_dir=tmp_path)
+    try:
+        monkeypatch.setattr(supervisor, "_loopback_listener_pids", lambda port: None)
+        assert supervisor._ensure_runtime_port_available() == (False, "port_in_use")
+        monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: pytest.fail("unowned HTTP probe"))
+        assert not supervisor.healthy()
+    finally:
+        close_logger(supervisor)
+
+
+def test_matching_runtime_with_live_parent_is_not_reaped(tmp_path: Path) -> None:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], cwd=module.PROJECT_ROOT)
+    try:
+        proc = module.psutil.Process(child.pid)
+        assert not Supervisor._orphan_parent_exited(proc)
+    finally:
+        child.kill()
+        child.wait(timeout=5)
+
+
+def test_port_scan_access_denied_is_not_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    def denied(**kwargs: Any) -> Any:
+        raise module.psutil.AccessDenied()
+    monkeypatch.setattr(module.psutil, "net_connections", denied)
+    assert Supervisor._loopback_listener_pids(8080) is None
+
+
+def test_matches_managed_runtime_distinguishes_venv_launcher_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    venv_dir = tmp_path / "venv"
+    venv_dir.mkdir()
+    venv_python = venv_dir / "python.exe"
+    venv_python.write_text("", encoding="ascii")
+    other_python = tmp_path / "other-python.exe"
+    other_python.write_text("", encoding="ascii")
+    base_python = Path(getattr(sys, "_base_executable", sys.executable)).resolve()
+    monkeypatch.setattr(sys, "executable", str(venv_python))
+    supervisor = Supervisor(
+        [str(venv_python), "main.py", "--port", "8765"],
+        readiness_url=None,
+        local_http_port=8765,
+        state_dir=tmp_path / "state",
+    )
+    try:
+        current_user = module.psutil.Process().username()
+
+        class FakeProc:
+            def __init__(self, argv0: Path, exe_path: Path) -> None:
+                self._argv0 = str(argv0)
+                self._exe = str(exe_path)
+
+            def cmdline(self) -> list[str]:
+                return [self._argv0, "main.py", "--port", "8765"]
+
+            def exe(self) -> str:
+                return self._exe
+
+            def cwd(self) -> str:
+                return str(module.PROJECT_ROOT)
+
+            def username(self) -> str:
+                return current_user
+
+            def is_running(self) -> bool:
+                return True
+
+        assert supervisor._matches_managed_runtime(cast(Any, FakeProc(venv_python, base_python)), 8765) is True
+        assert supervisor._matches_managed_runtime(cast(Any, FakeProc(other_python, base_python)), 8765) is False
+    finally:
+        close_logger(supervisor)
+
+
+def test_orphan_parent_exited_handles_pid_reuse_and_self_or_init_pid(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeChild:
+        def __init__(self, ppid: int, created: float, running: bool = True) -> None:
+            self._ppid = ppid
+            self._created = created
+            self._running = running
+
+        def ppid(self) -> int:
+            return self._ppid
+
+        def create_time(self) -> float:
+            return self._created
+
+        def is_running(self) -> bool:
+            return self._running
+
+    class FakeParent:
+        def __init__(self, created: float) -> None:
+            self._created = created
+
+        def create_time(self) -> float:
+            return self._created
+
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(1, 100.0))) is False
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(os.getpid(), 100.0))) is False
+
+    def missing_parent(pid: int) -> Any:
+        raise module.psutil.NoSuchProcess(pid)
+
+    monkeypatch.setattr(module.psutil, "Process", missing_parent)
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(999999, 100.0, running=True))) is True
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(999999, 100.0, running=False))) is False
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(module.psutil, "Process", lambda pid: FakeParent(200.0))
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(8888, 100.0))) is True
+    monkeypatch.setattr(module.psutil, "Process", lambda pid: FakeParent(50.0))
+    assert Supervisor._orphan_parent_exited(cast(Any, FakeChild(8888, 100.0))) is False
