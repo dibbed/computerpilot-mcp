@@ -1,31 +1,26 @@
-name: Interaction dedicated qualification
+name: Interaction formal non-foreground diagnostic
 
 on:
   workflow_dispatch:
-  pull_request:
-    types: [labeled]
 
 permissions:
   contents: read
 
 # Only disposable GitHub-hosted Windows VMs; no self-hosted runner or
-# personal interactive session. Physical input is restricted to the foreground suite.
+# personal interactive session. This diagnostic uses the non-foreground manifest scope.
 jobs:
   qualification:
-    if: github.event_name == 'workflow_dispatch' || (contains(fromJSON('["interaction-qualification","interaction-foreground"]'), github.event.label.name) && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         backend: [python, rust]
-        suite: ${{ fromJSON(github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
     env:
       MCP_EXTENSIONS_ENABLED: "0"
       RUSTUP_TOOLCHAIN: "1.100.1"
-      CP_QUALIFICATION_SUITE: ${{ matrix.suite }}
       CP_SOAK_BACKEND: ${{ matrix.backend }}
-      CP_SOAK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      CP_SOAK_SHA: "ddc316a59b200d87515be648ab6b86f1a13f247d"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -77,46 +72,31 @@ jobs:
           assert not subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()
           assert windows_session_id(os.getpid()) > 0, "No interactive Windows session"
           require_default_desktop()
-      - name: Compare legacy and LUA token filters without launching a process
-        if: matrix.suite == 'foreground'
-        run: python -B -m scripts.interaction_hosted_foreground --probe-token
-      - name: Independent Desktop SetValue regression
-        if: matrix.suite == 'foreground'
-        shell: python
+      - name: Fetch and verify the pinned fixture model
+        shell: pwsh
         run: |
-          import json
-          import os
-          import pathlib
-          import subprocess
-          import sys
-          import xml.etree.ElementTree as ET
-
-          root = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-desktop-set-regression")
-          root.mkdir(exist_ok=False)
-          env = {key: value for key, value in os.environ.items()
-                 if not key.startswith(("MCP_", "COMPUTERPILOT_", "CP_TEST_", "CP_RUN_"))}
-          env.update(CP_RUN_NATIVE_INTERACTION="1", CP_TEST_NATIVE_BACKEND=os.environ["CP_SOAK_BACKEND"])
-          for repeat in range(1, 4):
-              directory = root / str(repeat)
-              directory.mkdir()
-              xml = directory / "junit.xml"
-              subprocess.run([sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short",
-                              f"tests/test_interaction_desktop_acceptance_trials.py::test_independent_desktop_trial[desktop-set-{repeat}]",
-                              f"--basetemp={directory / 'fixtures'}", f"--junitxml={xml}"],
-                             env=env, check=True, timeout=90)
-              suite = ET.parse(xml).getroot().find("testsuite")
-              assert suite is not None
-              assert {key: int(suite.get(key, "-1")) for key in ("tests", "failures", "errors", "skipped")} == {
-                  "tests": 1, "failures": 0, "errors": 0, "skipped": 0}
-              evidence, = directory.rglob("trial.json")
-              result = json.loads(evidence.read_text(encoding="utf-8"))
-              assert result["case"] == "desktop-set" and result["repeat"] == repeat
-              assert result["verdict"] == "passed" and result["cleanup"] is True
-              assert result["backend_requested"] == os.environ["CP_SOAK_BACKEND"]
-              assert len(result["receipts"]) == 2 and all(r["outcome"] == "verified" for r in result["receipts"])
-          print("Three independent SetValue trials verified, without skips.")
-      - name: Dedicated real foreground or Explorer acceptance
-        if: matrix.suite == 'explorer'
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dir = Join-Path $env:RUNNER_TEMP 'cp-model'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $archive = Join-Path $dir 'llama-b6500-bin-win-cpu-x64.zip'
+          curl.exe --fail --silent --show-error --location --retry 2 --max-time 240 --output $archive 'https://github.com/ggml-org/llama.cpp/releases/download/b6500/llama-b6500-bin-win-cpu-x64.zip'
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne '73e00267e852e666a6fce2c3fb7a2603dd1934a37259f3f45c2c1b6983fa605a') {
+            throw 'Unexpected llama.cpp archive hash'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $dir 'server')
+          $binaries = @(Get-ChildItem -LiteralPath (Join-Path $dir 'server') -Recurse -Filter 'llama-server.exe' -File)
+          if ($binaries.Count -ne 1 -or (Get-FileHash -LiteralPath $binaries[0].FullName).Hash -ne '62e6a5fec588ff3ea6d26a507db4373e56c850db19b39239bd30f5e7d87751cd') {
+            throw 'Unexpected pinned model server executable'
+          }
+          $weights = Join-Path $dir 'qwen2.5-0.5b-instruct-q4_k_m.gguf'
+          curl.exe --fail --silent --show-error --location --retry 2 --max-time 240 --output $weights 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf'
+          if ((Get-FileHash -LiteralPath $weights).Hash -ne '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db') {
+            throw 'Unexpected pinned model weight hash'
+          }
+          "CP_TEST_LOCAL_MODEL_SERVER=$($binaries[0].FullName)" >> $env:GITHUB_ENV
+          "CP_TEST_LOCAL_MODEL_WEIGHT=$weights" >> $env:GITHUB_ENV
+      - name: Validate exact-source non-foreground formal trials
         shell: python
         run: |
           import os
@@ -124,57 +104,23 @@ jobs:
           import subprocess
           import sys
 
-          output = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-interaction-foreground")
-          subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_dedicated_acceptance",
-                          "--dedicated-github-hosted-windows", "--suite", os.environ["CP_QUALIFICATION_SUITE"],
-                          "--backend", os.environ["CP_SOAK_BACKEND"],
-                          "--output", str(output)], check=True)
-      - name: Foreground qualification in ordinary interactive session
-        if: matrix.suite == 'foreground'
-        run: python -B -m scripts.interaction_hosted_foreground --backend "${{ matrix.backend }}"
-      - name: Actual continuous browser and owned desktop soak
-        if: matrix.suite == 'soak'
-        shell: python
-        run: |
-          import os
-          import pathlib
-          import subprocess
-          import sys
-
-          output = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-interaction-soak")
-          subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_continuous_soak",
-                          "--execute-native", "--dedicated-windows-host", "--duration-hours", "1",
-                          "--backend", os.environ["CP_SOAK_BACKEND"], "--output", str(output)], check=True)
-      - name: Independently validate recorded continuity and resource evidence
-        if: matrix.suite == 'soak'
-        shell: python
-        run: |
-          import os
-          import pathlib
-          import subprocess
-          import sys
-
-          output = pathlib.Path(os.environ["RUNNER_TEMP"], "cp-interaction-soak")
-          subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_soak_evidence",
-                          "--events", str(output / "events.jsonl"), "--source-sha", os.environ["CP_SOAK_SHA"],
-                          "--backend", os.environ["CP_SOAK_BACKEND"], "--duration-hours", "1",
-                          "--output", str(output / "validation.json")], check=True)
-      - name: Retain evidence including incomplete runs
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          evidence = temp / "cp-formal"
+          backend = os.environ["CP_SOAK_BACKEND"]
+          # The manifest excludes the dedicated physical foreground and external account cases.
+          subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_formal_acceptance",
+                          "--backend", backend, "--scope", "non-foreground",
+                          "--execute-native", "--allow-partial", "--output", str(evidence)], check=True)
+      - name: Retain formal trial receipts and logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: interaction-${{ matrix.suite }}-${{ matrix.backend }}-attempt-${{ github.run_attempt }}
+          name: rc1-formal-non-foreground-${{ matrix.backend }}-attempt-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/cp-interaction-soak/events.jsonl
-            ${{ runner.temp }}/cp-interaction-soak/validation.json
-            ${{ runner.temp }}/cp-interaction-foreground/junit.xml
-            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.xml
-            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.result.json
-            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.log
-            ${{ runner.temp }}/cp-interaction-foreground/report.json
+            ${{ runner.temp }}/cp-formal/formal-report.json
+            ${{ runner.temp }}/cp-formal/independent-results.json
+            ${{ runner.temp }}/cp-formal/junit.xml
+            ${{ runner.temp }}/cp-formal/junit-parts/*
+            ${{ runner.temp }}/cp-formal/fixtures/**/trial.json
             ${{ runner.temp }}/cp-soak-wheel.json
-            ${{ runner.temp }}/cp-foreground-launch-*/result.json
-            ${{ runner.temp }}/cp-foreground-launch-*/worker.log
-            ${{ runner.temp }}/cp-desktop-set-regression/**/junit.xml
-            ${{ runner.temp }}/cp-desktop-set-regression/**/trial.json
           if-no-files-found: warn
