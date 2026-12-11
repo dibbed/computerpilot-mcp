@@ -338,6 +338,21 @@ def test_exec_cost_real_sdk_paths_are_equivalent_and_isolated(monkeypatch: pytes
     from core.resource_claims import coordination_claim, managed_resource_claims, path_claim
     from core.workflow_store import WorkflowStore
 
+    # The worker is an isolated synthetic fixture. Preserve bounded failure
+    # diagnostics rather than reducing a child timeout or checksum error to
+    # an uninformative status assertion.
+    original_run = perf_benchmark.run_bounded
+    diagnostic: dict[str, Any] = {}
+
+    def observed_run(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = original_run(*args, **kwargs)
+        diagnostic.update({key: result.get(key) for key in (
+            "ok", "capture_complete", "timed_out", "exit_code", "duration_ms",
+        )})
+        diagnostic["stderr_tail"] = result.get("stderr", {}).get("text", "")[-2000:]
+        return result
+
+    monkeypatch.setattr(perf_benchmark, "run_bounded", observed_run)
     parent = WorkflowStore(tmp_path / "parent" / "workflows.sqlite3", recover=False)
     with managed_resource_claims(
         (coordination_claim(exclusive=True), path_claim(tmp_path, "write", scope="subtree")),
@@ -346,7 +361,7 @@ def test_exec_cost_real_sdk_paths_are_equivalent_and_isolated(monkeypatch: pytes
         report = perf_benchmark._exec_cost_once(1, True)
         assert parent.health_summary()["active_resource_request_count"] == 1
     assert parent.health_summary()["active_resource_request_count"] == 0
-    assert report["status"] == "ok"
+    assert report["status"] == "ok", {"report": report, "child": diagnostic}
     assert report["workers_cleaned"] is True
     assert not (tmp_path / "must-not-create").exists()
     assert len(report["cases"]) == (12 if report["powershell_available"] else 10)

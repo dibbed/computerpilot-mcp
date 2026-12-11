@@ -21,6 +21,12 @@ MEDIUM = 8192
 LIMIT_SECONDS = 2100
 
 
+class QualificationGuardError(RuntimeError):
+    def __init__(self, reason: str) -> None:
+        super().__init__("Ordinary medium-integrity interactive session unavailable; input is not permitted")
+        self.reason = reason
+
+
 def validate_handoff(payload: dict[str, Any], nonce: str, directory: Path) -> tuple[Path, str, str, int]:
     if set(payload) != {"nonce", "source", "backend", "runner_temp", "session"}:
         raise ValueError("Invalid qualification handoff")
@@ -40,8 +46,10 @@ def require_medium_session(session: int) -> None:
     from tools.desktop.interaction_adapter import windows_session_id
     from tools.desktop.interaction_physical import integrity, require_default_desktop
 
-    if integrity(os.getpid()) != MEDIUM or windows_session_id(os.getpid()) != session:
-        raise RuntimeError("Ordinary medium-integrity interactive session unavailable; input is not permitted")
+    if integrity(os.getpid()) != MEDIUM:
+        raise QualificationGuardError("integrity_mismatch")
+    if windows_session_id(os.getpid()) != session:
+        raise QualificationGuardError("session_mismatch")
     require_default_desktop()
 
 
@@ -53,9 +61,11 @@ def worker(directory: Path, nonce: str) -> int:
     temp, source, backend, session = validate_handoff(json.loads(raw), nonce, directory)
     status = 1
     reason = "worker_unsettled"
+    stage = "session_guard"
     try:
         # Never grant physical input based merely on the requested task RunLevel.
         require_medium_session(session)
+        stage = "source_guard"
         from scripts.interaction_acceptance import fingerprint
 
         identity = fingerprint()
@@ -63,6 +73,7 @@ def worker(directory: Path, nonce: str) -> int:
             raise RuntimeError("Qualification source mismatch")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MCP_", "COMPUTERPILOT_", "CP_TEST_", "CP_RUN_"))}
         env.update(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted", RUNNER_TEMP=str(temp))
+        stage = "fixture_launch"
         with (directory / "worker.log").open("wb") as stream:
             status = subprocess.run(
                 [sys.executable, "-B", "-m", "scripts.interaction_dedicated_acceptance",
@@ -73,7 +84,7 @@ def worker(directory: Path, nonce: str) -> int:
             ).returncode
         reason = "complete" if status == 0 else "qualification_failed"
     except Exception as exc:
-        reason = type(exc).__name__
+        reason = exc.reason if isinstance(exc, QualificationGuardError) else f"{stage}:{type(exc).__name__}"
         raise
     finally:
         partial = directory / "result.tmp"

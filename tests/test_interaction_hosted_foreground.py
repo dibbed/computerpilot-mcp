@@ -28,8 +28,9 @@ def test_wrong_token_or_session_never_enters_desktop(
     monkeypatch.setattr(interaction_physical, "integrity", lambda _: level)
     monkeypatch.setattr(interaction_adapter, "windows_session_id", lambda _: session)
     monkeypatch.setattr(interaction_physical, "require_default_desktop", lambda: pytest.fail("Invalid scope entered"))
-    with pytest.raises(RuntimeError, match="medium-integrity"):
+    with pytest.raises(hosted.QualificationGuardError, match="medium-integrity") as exc:
         hosted.require_medium_session(1)
+    assert exc.value.reason == ("integrity_mismatch" if level != hosted.MEDIUM else "session_mismatch")
 
 def test_worker_rejects_high_integrity_before_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     nonce = "2" * 32
@@ -46,7 +47,9 @@ def test_worker_rejects_high_integrity_before_launch(tmp_path: Path, monkeypatch
     monkeypatch.setattr(hosted.subprocess, "run", lambda *a, **k: pytest.fail("No fixture may launch"))
     with pytest.raises(RuntimeError, match="Not medium"):
         hosted.worker(directory, nonce)
-    assert json.loads((directory / "result.json").read_text(encoding="utf-8"))["exit_code"] == 1
+    result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+    assert result["exit_code"] == 1
+    assert result["reason"] == "session_guard:RuntimeError"
     assert not (tmp_path / "cp-interaction-foreground").exists()
 
 
