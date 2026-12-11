@@ -731,7 +731,7 @@ class UIAutomationService:
         interaction_request: tuple[str, str], interaction_payload: bytes,
     ) -> None:
         from tools.desktop.interaction_physical import (
-            drag_capture_released,
+            DragCapturePending,
             drag_guarded,
             last_input_tick,
             pointer_coordinates,
@@ -768,14 +768,16 @@ class UIAutomationService:
                     observed_capture = False
                     while time.monotonic() < deadline:
                         stage = "settle_scope"
-                        if not drag_capture_released(current):
+                        try:
+                            settled_points = require_drag_targets(current, other, settling_drag=True)
+                        except DragCapturePending:
                             if not observed_capture:
                                 logging.getLogger(__name__).warning("Physical drag waiting for owned root capture release")
                                 observed_capture = True
                             consecutive = 0
                             time.sleep(.05)
                             continue
-                        if require_drag_targets(current, other) != points:
+                        if settled_points != points:
                             raise RuntimeError("Drag endpoints changed during verification.")
                         stage = "effect_verification"
                         matched = self._interaction_expected(window, expected_locator, property_name, expected, identity=oracle)

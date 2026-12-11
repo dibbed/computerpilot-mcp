@@ -148,7 +148,8 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settl
             and win32gui.GetAncestor(info.capture, 2) == target.window_handle
             and win32process.GetWindowThreadProcessId(info.capture) == (thread_id, target.pid)
         ):
-            reason = "source_capture" if info.capture == target.element_handle else "other_capture"
+            reason = ("unowned_settlement_capture" if settling_drag else
+                      "source_capture" if info.capture == target.element_handle else "other_capture")
         elif info.menu or info.move or info.flags & 0x1e:
             reason = "menu_or_move"
         if reason is not None:
@@ -158,6 +159,10 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settl
     except (OSError, psutil.Error):
         logging.getLogger(__name__).warning("Native foreground predicate rejected: os_query")
         raise NotDispatched("interaction_foreground_changed", "Native focus could not be established.") from None
+
+
+class DragCapturePending(RuntimeError):
+    """Owned capture has not settled; only the read-only verification loop may wait."""
 
 
 def drag_capture_released(source: NativeUIATarget) -> bool:
@@ -245,10 +250,14 @@ def pointer_coordinates() -> Iterator[None]:
             raise ToolError("process_cleanup_incomplete", "Pointer DPI context could not be restored.")
 
 
-def require_pointer_target(target: NativeUIATarget) -> tuple[int, int]:
+def require_pointer_target(target: NativeUIATarget, *, settling_drag: bool = False) -> tuple[int, int]:
     import win32gui
 
-    _require_foreground_target(target, keyboard=False)
+    if settling_drag:
+        if not drag_capture_released(target):
+            raise DragCapturePending("Owned drag capture is still active")
+    else:
+        _require_foreground_target(target, keyboard=False)
     assert target.pid is not None and target.window_handle is not None and target.element_handle is not None
     if target.window_handle == target.element_handle or integrity(os.getpid()) != 8192 or integrity(target.pid) != 8192:
         raise NotDispatched("interaction_input_scope", "Pointer pilot requires an exact native child and medium integrity.")
@@ -304,7 +313,9 @@ def _virtual_bounds() -> tuple[int, int, int, int]:
     return int(metrics(76)), int(metrics(77)), int(metrics(78)), int(metrics(79))
 
 
-def require_drag_targets(source: NativeUIATarget, destination: NativeUIATarget) -> tuple[tuple[int, int], tuple[int, int]]:
+def require_drag_targets(
+    source: NativeUIATarget, destination: NativeUIATarget, *, settling_drag: bool = False,
+) -> tuple[tuple[int, int], tuple[int, int]]:
     import win32gui
 
     if (
@@ -312,7 +323,8 @@ def require_drag_targets(source: NativeUIATarget, destination: NativeUIATarget) 
         or source.window_handle != destination.window_handle or source.element_handle == destination.element_handle
     ):
         raise NotDispatched("interaction_drag_scope", "Drag endpoints must be distinct native children of the same root.")
-    start, end = require_pointer_target(source), require_pointer_target(destination)
+    start = require_pointer_target(source, settling_drag=settling_drag)
+    end = require_pointer_target(destination, settling_drag=settling_drag)
     if start == end:
         raise NotDispatched("interaction_drag_scope", "Drag endpoints overlap.")
     # Sample the bounded segment, rejecting crossing another root or overlay.

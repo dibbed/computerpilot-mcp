@@ -91,6 +91,36 @@ def test_drag_settlement_only_waits_for_owned_root_capture(
         assert physical.drag_capture_released(source) is (capture == 0)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Native ctypes input structure")
+def test_drag_settlement_rechecks_both_endpoints_without_redispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = NativeUIATarget(pid=10, process_created=1.0, window_handle=20, element_handle=21, element_runtime_id=(42, 21))
+    destination = NativeUIATarget(pid=10, process_created=1.0, window_handle=20, element_handle=22, element_runtime_id=(42, 22))
+    calls: list[tuple[int | None, bool]] = []
+    states = iter((True, False))
+
+    def foreground(target: NativeUIATarget, *, keyboard: bool, settling_drag: bool = False) -> bool:
+        assert not keyboard
+        calls.append((target.element_handle, settling_drag))
+        return next(states)
+
+    monkeypatch.setattr(physical, "_require_foreground_target", foreground)
+    monkeypatch.setattr(physical, "integrity", lambda _: 8192)
+    monkeypatch.setattr(physical, "require_idle_keys", lambda: None)
+    monkeypatch.setattr(physical, "_user32", lambda: SimpleNamespace(GetDpiForWindow=lambda _: 96))
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(
+        GetClientRect=lambda _: (0, 0, 20, 20),
+        ClientToScreen=lambda handle, point: (point[0] + handle * 100, point[1]),
+        WindowFromPoint=lambda _: 21,
+    ))
+    monkeypatch.setattr(physical, "_send_batch", lambda *args: pytest.fail("Settlement must not dispatch input"))
+    # Capture becomes busy after the source check but before the destination
+    # check. This must defer observation, not turn an already-completed effect
+    # into uncertainty via a strict pre-dispatch check.
+    with pytest.raises(RuntimeError, match="Owned drag capture is still active"):
+        physical.require_drag_targets(source, destination, settling_drag=True)
+    assert calls == [(21, True), (22, True)]
+
+
 class Driver:
     async def open(self, request: object) -> object:
         return object()
