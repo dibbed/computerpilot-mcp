@@ -39,7 +39,10 @@ async def run():
         assert 'read_file' in names and 'run_process' not in names and 'write_file' not in names
         result = await client.call_tool('read_file', {'path':fixture,'max_chars':100})
         assert not result.is_error and result.structured_content['content'] == 'bundle verification'
-        print(json.dumps({'ok':True,'tool_count':len(names),'python':sys.version.split()[0]}))
+        health = await client.call_tool('server_health', {})
+        assert not health.is_error and health.structured_content['ok']
+        print(json.dumps({'ok':True,'tool_count':len(names),'python':sys.version.split()[0],
+                          'version':health.structured_content['version']}))
 asyncio.run(run())
 """
 
@@ -92,6 +95,9 @@ def verify(bundle: Path, uv: str, python: str) -> dict[str, Any]:
         report: dict[str, Any] = json.loads(process.stdout.strip().splitlines()[-1])
         if report.get("ok") is not True:
             raise RuntimeError("Bundle probe did not pass")
+        manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+        if report.get("version") != manifest.get("version"):
+            raise RuntimeError("Installed bundle version differs from its manifest")
         report.update(
             source_commit=(source / "SOURCE-COMMIT.txt").read_text(encoding="utf-8").strip(),
             sha256=hashlib.sha256(bundle.read_bytes()).hexdigest(), platform=sys.platform,

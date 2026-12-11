@@ -22,6 +22,8 @@ jobs:
     outputs:
       publish: ${{ steps.release.outputs.publish }}
       version: ${{ steps.release.outputs.version }}
+      created: ${{ steps.github_release.outputs.created }}
+      python_version: ${{ steps.release.outputs.python_version }}
     env:
       GH_TOKEN: ${{ github.token }}
       SHA: ${{ github.event.workflow_run.head_sha }}
@@ -38,14 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           subject="$(git log -1 --pretty=%s "$SHA")"
-          if [[ "$subject" =~ ^release:\ v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            version="${BASH_REMATCH[1]}"
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-            echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          fi
+          python -m scripts.release_version --subject="$subject" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python 3.12
         if: steps.release.outputs.publish == 'true'
@@ -111,6 +106,7 @@ jobs:
         env:
           VERSION: ${{ steps.release.outputs.version }}
           NATIVE_RUN_ID: ${{ steps.gates.outputs.native_run_id }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
           set -euo pipefail
           [[ "$NATIVE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
@@ -120,29 +116,58 @@ jobs:
           python -m scripts.build_mcpb --ref "$SHA" --version "$VERSION" --output "dist/$bundle"
           python -m scripts.build_mcpb --ref "$SHA" --version "$VERSION" --output ".agent_state/$bundle"
           cmp "dist/$bundle" ".agent_state/$bundle"
-          python -m scripts.registry_candidate --bundle "dist/$bundle" --version "$VERSION" --output dist/server.json
+          registry=()
+          if [[ "$PRERELEASE" == false ]]; then
+            python -m scripts.registry_candidate --bundle "dist/$bundle" --version "$VERSION" --output dist/server.json
+            registry=(server.json)
+          else
+            test "$PRERELEASE" = true
+            test ! -e dist/server.json
+          fi
           python -m pip install uv==0.13.13
           python -m scripts.verify_mcpb --bundle "dist/$bundle" --output .agent_state/release-bundle-verification.json
-          (cd dist && sha256sum "$bundle" server.json >> SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
+          (cd dist && sha256sum "$bundle" "${registry[@]}" >> SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
           notes="docs/V${VERSION}-RELEASE-NOTES.md"
           test -s "$notes"
 
       - name: Publish GitHub release
+        id: github_release
         if: steps.release.outputs.publish == 'true'
         shell: bash
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
           set -euo pipefail
-          TAG="${{ steps.release.outputs.tag }}"
-          VERSION="${{ steps.release.outputs.version }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; leaving it unchanged."
+            echo "created=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          gh release create "$TAG" dist/*             --target "$SHA"             --title "ComputerPilot MCP $TAG - Cross-Platform Preview"             --notes-file "docs/V${VERSION}-RELEASE-NOTES.md"
+          # Refuse pre-existing tags and transport failures rather than letting
+          # gh release create silently use a tag at another commit.
+          status=0
+          git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null || status=$?
+          if [[ "$status" != 2 ]]; then
+            echo "Tag already exists or could not be checked; refusing publication." >&2
+            exit 1
+          fi
+          flags=()
+          title="ComputerPilot MCP $TAG - Cross-Platform Preview"
+          if [[ "$PRERELEASE" == true ]]; then
+            flags=(--prerelease --latest=false)
+            title="ComputerPilot $TAG"
+            test ! -e dist/server.json
+          else
+            test "$PRERELEASE" = false
+          fi
+          gh release create "$TAG" dist/* --target "$SHA" --title "$title" --notes-file "docs/V${VERSION}-RELEASE-NOTES.md" "${flags[@]}"
+          echo "created=true" >> "$GITHUB_OUTPUT"
 
   build-pypi:
     needs: publish
-    if: needs.publish.outputs.publish == 'true'
+    if: needs.publish.outputs.publish == 'true' && needs.publish.outputs.created == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -169,7 +194,7 @@ jobs:
           python -m twine check --strict pypi-dist/*
           wheel=(pypi-dist/*.whl)
           test "${#wheel[@]}" = 1
-          python -m scripts.verify_pypi --wheel "${wheel[0]}" --output .agent_state/pypi-verification.json
+          python -m scripts.verify_pypi --wheel "${wheel[0]}" --expected-version "$VERSION" --output .agent_state/pypi-verification.json
       - uses: actions/upload-artifact@v7
         with:
           name: pypi-release-distributions
@@ -178,7 +203,7 @@ jobs:
 
   publish-pypi:
     needs: [publish, build-pypi]
-    if: needs.publish.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    if: needs.publish.outputs.publish == 'true' && needs.publish.outputs.created == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -191,5 +216,22 @@ jobs:
         with:
           name: pypi-release-distributions
           path: dist/
+      - name: Refuse existing PyPI versions
+        shell: python
+        env:
+          PACKAGE_VERSION: ${{ needs.publish.outputs.python_version }}
+        run: |
+          import os
+          import re
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+          version = os.environ["PACKAGE_VERSION"]
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:rc[1-9][0-9]*)?", version)
+          try:
+              with urlopen(f"https://pypi.org/pypi/computerpilot-mcp/{version}/json", timeout=20):
+                  raise RuntimeError("PyPI version already exists; refusing publication.")
+          except HTTPError as exc:
+              if exc.code != 404:
+                  raise
       - name: Publish via PyPI Trusted Publishing
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

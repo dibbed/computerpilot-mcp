@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          version="$(python -c 'from core.config import SETTINGS; print(SETTINGS.version)')"
           python -m scripts.stage_pypi --ref HEAD --version "$version" --output .agent_state/pypi-source
           uv build --out-dir dist/pypi .agent_state/pypi-source
           python -m twine check --strict dist/pypi/*
@@ -40,7 +40,8 @@ jobs:
           set -euo pipefail
           wheel=(dist/pypi/*.whl)
           test "${#wheel[@]}" = 1
-          python -m scripts.verify_pypi --wheel "${wheel[0]}" --output dist/verification.json
+          version="$(python -c 'from core.config import SETTINGS; print(SETTINGS.version)')"
+          python -m scripts.verify_pypi --wheel "${wheel[0]}" --expected-version "$version" --output dist/verification.json
       - name: Retain candidate artifacts
         uses: actions/upload-artifact@v7
         with:

@@ -13,6 +13,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from scripts.release_version import python_version
+
 CLIENT = """
 import asyncio,json,sys,time,uuid
 from pathlib import Path
@@ -33,6 +35,7 @@ async def run():
     fixture=root/'fixture.txt'
     fixture.write_text('installed package fixture',encoding='utf-8')
     counts={}
+    runtime_versions=set()
     for profile in ('observer','full'):
         params=StdioServerParameters(command=cli,
             args=['--state-dir',str(root/profile),'--profile',profile],cwd=root)
@@ -41,6 +44,8 @@ async def run():
             names={t.name for t in listing.tools}
             assert len(names)==len(listing.tools)
             counts[profile]=len(names)
+            health=await call(client,'server_health',{})
+            runtime_versions.add(health['version'])
             data=await call(client,'read_file',{'path':str(fixture),'max_chars':100})
             assert data['content']=='installed package fixture'
             if profile=='observer':
@@ -64,7 +69,8 @@ async def run():
             assert status['status']=='succeeded' and effect.read_text()=='ok'
             output=await call(client,'job_output',{'job_id':first['job_id'],'delivery':'inline'})
             assert 'WHEEL_JOB_OK' in output['stdout']['text']
-    print(json.dumps({'ok':True,'counts':counts,'durable_job':True,'idempotency':True,
+    assert len(runtime_versions)==1
+    print(json.dumps({'ok':True,'counts':counts,'durable_job':True,'idempotency':True,'runtime_version':runtime_versions.pop(),
         'python':sys.version.split()[0],'version':version('computerpilot-mcp'),'pillow':version('Pillow'),'mcp':version('mcp')}))
 asyncio.run(run())
 """
@@ -119,11 +125,17 @@ def main() -> int:
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--uv", default=shutil.which("uv"))
     parser.add_argument("--python", default=sys.executable)
+    parser.add_argument("--expected-version", help="Expected canonical runtime release version")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not args.uv:
         parser.error("UV is required.")
     report = verify(args.wheel.resolve(strict=True), str(Path(args.uv).resolve()), args.python)
+    if args.expected_version is not None and (
+        report.get("version") != python_version(args.expected_version)
+        or report.get("runtime_version") != args.expected_version
+    ):
+        raise RuntimeError("Installed package or runtime version differs from the requested release.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as out:
         json.dump(report, out, indent=2)
