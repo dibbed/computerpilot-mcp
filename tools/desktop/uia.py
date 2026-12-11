@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections import deque
@@ -730,6 +731,7 @@ class UIAutomationService:
         interaction_request: tuple[str, str], interaction_payload: bytes,
     ) -> None:
         from tools.desktop.interaction_physical import (
+            DragCapturePending,
             drag_guarded,
             last_input_tick,
             pointer_coordinates,
@@ -754,21 +756,42 @@ class UIAutomationService:
             with native_uia_mutation(
                 "interaction_physical_drag", current, interaction_request=interaction_request, interaction_payload=interaction_payload,
             ):
-                _, fresh_source = self._interaction_target(window, locator)
-                _, fresh_destination = self._interaction_target(window, destination)
-                if fresh_source != current or fresh_destination != other:
-                    raise RuntimeError("Drag endpoint identity changed at dispatch.")
-                drag_guarded(current, other, points, tick, deadline)
-                consecutive = 0
-                while time.monotonic() < deadline:
-                    if require_drag_targets(current, other) != points:
-                        raise RuntimeError("Drag endpoints changed during verification.")
-                    matched = self._interaction_expected(window, expected_locator, property_name, expected, identity=oracle)
-                    consecutive = consecutive + 1 if matched else 0
-                    if consecutive >= 2:
-                        return
-                    time.sleep(.05)
-                raise TimeoutError("Physical drag effect was not verified.")
+                stage = "revalidate"
+                try:
+                    _, fresh_source = self._interaction_target(window, locator)
+                    _, fresh_destination = self._interaction_target(window, destination)
+                    if fresh_source != current or fresh_destination != other:
+                        raise RuntimeError("Drag endpoint identity changed at dispatch.")
+                    stage = "dispatch"
+                    drag_guarded(current, other, points, tick, deadline)
+                    consecutive = 0
+                    observed_capture = False
+                    while time.monotonic() < deadline:
+                        stage = "settle_scope"
+                        try:
+                            settled_points = require_drag_targets(current, other, settling_drag=True)
+                        except DragCapturePending:
+                            if not observed_capture:
+                                logging.getLogger(__name__).warning("Physical drag waiting for capture state to settle")
+                                observed_capture = True
+                            consecutive = 0
+                            time.sleep(.05)
+                            continue
+                        if settled_points != points:
+                            raise RuntimeError("Drag endpoints changed during verification.")
+                        stage = "effect_verification"
+                        matched = self._interaction_expected(window, expected_locator, property_name, expected, identity=oracle)
+                        consecutive = consecutive + 1 if matched else 0
+                        if consecutive >= 2:
+                            return
+                        time.sleep(.05)
+                    raise TimeoutError("Physical drag effect was not verified.")
+                except Exception as exc:
+                    # Report only fixed stages and existing bounded codes;
+                    # never log UI text, paths, coordinates or exception text.
+                    reason = exc.code if isinstance(exc, ToolError) else type(exc).__name__
+                    logging.getLogger(__name__).warning("Physical drag stopped: %s (%s)", stage, reason)
+                    raise
 
     @_uia_thread
     def interaction_save_notepad(

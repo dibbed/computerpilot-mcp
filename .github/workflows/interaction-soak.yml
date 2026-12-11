@@ -77,6 +77,9 @@ jobs:
           assert not subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()
           assert windows_session_id(os.getpid()) > 0, "No interactive Windows session"
           require_default_desktop()
+      - name: Compare legacy and LUA token filters without launching a process
+        if: matrix.suite == 'foreground'
+        run: python -B -m scripts.interaction_hosted_foreground --probe-token
       - name: Independent Desktop SetValue regression
         if: matrix.suite == 'foreground'
         shell: python
@@ -165,6 +168,9 @@ jobs:
             ${{ runner.temp }}/cp-interaction-soak/events.jsonl
             ${{ runner.temp }}/cp-interaction-soak/validation.json
             ${{ runner.temp }}/cp-interaction-foreground/junit.xml
+            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.xml
+            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.result.json
+            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.log
             ${{ runner.temp }}/cp-interaction-foreground/report.json
             ${{ runner.temp }}/cp-soak-wheel.json
             ${{ runner.temp }}/cp-foreground-launch-*/result.json

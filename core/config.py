@@ -47,7 +47,7 @@ class Settings:
     """Small immutable runtime configuration."""
 
     server_name: str = "ali_windows_agent_mcp"
-    version: str = "0.11.0"
+    version: str = "0.12.0-rc.1"
     tool_profile: str = os.getenv("MCP_TOOL_PROFILE", "full")
     authority_mode: str = os.getenv("MCP_AUTHORITY_MODE", "split").strip().casefold()
     native_read_batch_enabled: bool = os.getenv("MCP_NATIVE_READ_BATCH_ENABLED", "").strip().casefold() in {"1", "true", "yes", "on"}

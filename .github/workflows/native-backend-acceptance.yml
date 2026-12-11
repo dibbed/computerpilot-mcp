@@ -31,6 +31,17 @@ on:
       - 'tools/filesystem/service.py'
       - '.github/workflows/native-backend-acceptance.yml'
   workflow_dispatch:
+    inputs:
+      diagnostic_base_sha:
+        description: "Exact failed ARM64 base SHA for a focused diagnostic (not release acceptance)"
+        type: string
+        required: false
+        default: ""
+      diagnostic_control:
+        description: "Independent diagnostic order; never release acceptance"
+        type: choice
+        options: [original, raw-first]
+        default: original
 
 # Cancel superseded first-attempt PR validation, not independent main pushes,
 # manual acceptance, or explicitly requested reruns of historical commits.
@@ -47,6 +58,7 @@ env:
 
 jobs:
   acceptance:
+    if: github.event_name != 'workflow_dispatch' || inputs.diagnostic_base_sha == ''
     name: Native acceptance (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
@@ -77,29 +89,18 @@ jobs:
           import json
           import os
           import pathlib
-          import subprocess
-          import time
+          import sys
 
-          # Exact-base diagnostics established an independent cold pwsh cost.
-          # Provision once before compilation; do not retry or relax test budgets.
-          started = time.monotonic()
-          report = {"scope": "runner_dependency_setup", "setup_timeout_s": 15}
-          try:
-              result = subprocess.run(
-                  ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "echo independent"],
-                  stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False,
-              )
-              report.update(exit_code=result.returncode, effect_verified=result.stdout.strip() == b"independent",
-                            timed_out=False)
-          except subprocess.TimeoutExpired:
-              report.update(exit_code=None, effect_verified=False, timed_out=True)
-          finally:
-              report["elapsed_ms"] = round((time.monotonic() - started) * 1000, 3)
-              report["met_original_3s_budget"] = report["elapsed_ms"] < 3000 and report.get("effect_verified") is True
-              pathlib.Path(os.environ["RUNNER_TEMP"], "native-arm64-shell-readiness.json").write_text(
-                  json.dumps(report, indent=2), encoding="utf-8")
-              print(json.dumps(report), flush=True)
-          assert report["exit_code"] == 0 and report["effect_verified"] and not report["timed_out"], report
+          sys.path.insert(0, os.getcwd())
+          from scripts.diagnose_arm64_terminal import measure_startup
+
+          # Provision the independent shell dependency before heavy native
+          # compilation. Keep the existing 15s ceiling and all test deadlines.
+          report = measure_startup(None, executable="pwsh", script="echo independent")
+          report.update(scope="runner_dependency_setup", setup_timeout_s=15)
+          pathlib.Path(os.environ["RUNNER_TEMP"], "native-arm64-shell-readiness.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps(report), flush=True)
+          assert report["exit_code"] == 0 and report["effect_verified"] and not report["measurement_timed_out"], report
       - name: Prepare pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Rust gates and dependency inventory
@@ -299,3 +300,60 @@ jobs:
             interaction-profile-ci.json
             native-wheel-reproducibility.json
             native/Cargo.lock
+
+  arm64_diagnostic:
+    name: Exact-source ARM64 diagnostic (not release acceptance)
+    if: github.event_name == 'workflow_dispatch' && inputs.diagnostic_base_sha != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      DIAGNOSTIC_BASE_SHA: ${{ inputs.diagnostic_base_sha }}
+      DIAGNOSTIC_CONTROL: ${{ inputs.diagnostic_control }}
+      CP_TEST_NATIVE_BACKEND: rust
+    steps:
+      - name: Validate requested immutable source
+        shell: bash
+        run: |
+          [[ "$DIAGNOSTIC_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: probe
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.diagnostic_base_sha }}
+          path: diagnostic-base
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Build and install the exact base native wheel
+        working-directory: diagnostic-base
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$DIAGNOSTIC_BASE_SHA"
+          test "$(uname -m)" = aarch64
+          python -m pip install -r requirements-dev.txt "maturin==1.16.0"
+          rustup toolchain install 1.100.1 --profile minimal
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          python -m maturin build --locked --release --manifest-path native/Cargo.toml --out native/dist/diagnostic
+          python -m pip --isolated install --no-index --no-deps native/dist/diagnostic/*.whl
+          test -z "$(git status --porcelain)"
+      - name: Reproduce both original failing tests with bounded phase metadata
+        working-directory: diagnostic-base
+        shell: bash
+        run: |
+          python -B ../probe/scripts/diagnose_arm64_terminal.py \
+            --checkout "$PWD" --sha "$DIAGNOSTIC_BASE_SHA" \
+            --output "$RUNNER_TEMP/arm64-diagnostic" --control "$DIAGNOSTIC_CONTROL"
+      - name: Retain diagnostic evidence even when a test fails
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: arm64-diagnostic-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/arm64-diagnostic/report.json
+            ${{ runner.temp }}/arm64-diagnostic/junit.xml
+          if-no-files-found: warn

@@ -11,6 +11,8 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from scripts.release_version import python_version
+
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/dibbed/computerpilot-mcp"
 REQUIRED = {"main.py", "pyproject.toml", "uv.lock", "README.md", "LICENSE", "scripts/bundle_entrypoint.py"}
@@ -19,8 +21,7 @@ ROOT_FILES = REQUIRED | {"NOTICE", "THIRD_PARTY_NOTICES.md", "BINARY_PROVENANCE.
 
 
 def manifest(version: str) -> dict[str, Any]:
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("Expected stable release version.")
+    python_version(version)
     return {
         "manifest_version": "0.4", "name": "computerpilot-mcp", "display_name": "ComputerPilot MCP",
         "version": version, "description": "Local development and computer-use MCP runtime with durable jobs.",
@@ -34,6 +35,7 @@ def manifest(version: str) -> dict[str, Any]:
                 "env": {
                     "COMPUTERPILOT_BUNDLE_STATE_DIR": "${user_config.state_dir}",
                     "COMPUTERPILOT_BUNDLE_PROFILE": "${user_config.profile}",
+                    "COMPUTERPILOT_BUNDLE_INTERACTION_PREVIEW": "${user_config.interaction_preview}",
                 },
             },
         },
@@ -45,6 +47,9 @@ def manifest(version: str) -> dict[str, Any]:
             "profile": {"type": "string", "title": "Tool profile",
                         "description": "observer (read-only metadata/files) or full (trusted OS-account access).",
                         "default": "observer", "required": True},
+            "interaction_preview": {"type": "boolean", "title": "Experimental interaction catalog",
+                                    "description": "Catalog only in stdio; authenticated HTTP owner required for calls. Full profile only.",
+                                    "default": False, "required": False},
         },
     }
 
@@ -82,7 +87,7 @@ def build(root: Path, ref: str, version: str, output: Path) -> None:
             entries[member.name] = stream.read()
     if not REQUIRED <= entries.keys():
         raise ValueError("Bundle source is incomplete.")
-    if not re.search(rb'^version\s*=\s*"' + re.escape(version.encode()) + rb'"\s*$', entries["pyproject.toml"], re.M):
+    if not re.search(rb'^version\s*=\s*"' + re.escape(python_version(version).encode()) + rb'"\s*$', entries["pyproject.toml"], re.M):
         raise ValueError("Project version differs from requested bundle version.")
     entries["manifest.json"] = (json.dumps(desc, indent=2, sort_keys=True) + "\n").encode()
     entries["SOURCE-COMMIT.txt"] = (commit + "\n").encode()

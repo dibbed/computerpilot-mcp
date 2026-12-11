@@ -64,8 +64,11 @@ def test_direct_terminal_can_run_alongside_independent_job(
             else:
                 args["script" if tool == "run_powershell" else "command_text"] = "echo independent"
             result = await client.call_tool(tool, args)
-            assert result.structured_content and result.structured_content["ok"], result.structured_content
-            assert "independent" in result.structured_content["stdout"]["text"]
+            payload = result.structured_content
+            fields = ("ok", "capture_complete", "timed_out", "exit_code", "duration_ms", "error", "process_ownership")
+            diagnostic = {key: payload.get(key) for key in fields} if payload else None
+            assert payload and payload["ok"], diagnostic
+            assert "independent" in payload["stdout"]["text"]
             args.update(cwd=str(a), timeout_sec=0.2)
             result = await client.call_tool(tool, args)
             assert result.structured_content and result.structured_content["error"] == "resource_admission_timeout"

@@ -65,7 +65,7 @@ Each archive includes `RELEASE-MANIFEST.json` with the project, version, target,
 
 Update both `pyproject.toml` and `core/config.py`, the active guides/changelog, versioned release notes and validation record. Preserve historical reports and state the tested SHA/configuration for reused measurements. Packaging validates both versions against the explicit Git ref, never dirty working files. Confirm migration/rollback notes before upgrading a live installation.
 
-Use a PR titled exactly `release: vX.Y.Z` and squash-merge with that exact subject only after all applicable head checks pass; a conventional merge subject does not trigger publication. Record release-main SHA and all applicable same-SHA checks, then verify the publication workflow, immutable tag target, four assets (three archives plus checksum manifest), independently recomputed archive checksums and manifest source/version/targets. Post-publication evidence may land in a separate docs PR without moving the tag.
+Use a PR titled exactly `release: vX.Y.Z` (stable) or `release: vX.Y.Z-rc.N` (explicit release candidate) and squash-merge with that exact subject only after all applicable head checks pass; a conventional merge subject does not trigger publication. Record release-main SHA and all applicable same-SHA checks, then verify the publication workflow, immutable tag target, four assets (three archives plus checksum manifest), independently recomputed archive checksums and manifest source/version/targets. Post-publication evidence may land in a separate docs PR without moving the tag.
 
 ## Release trigger
 
@@ -75,7 +75,9 @@ The publication workflow recognizes a main-branch commit whose subject is exactl
 release: vX.Y.Z
 ```
 
-Before publication it requires a successful same-repository main-push Platform Release Validation event, and waits for the same SHA to have successful CI, Release Packaging Smoke, and Native Backend Acceptance. All waits share a bounded 40-minute budget. A failed, missing, mismatched, or timed-out gate prevents publication.
+For an explicitly authorized release candidate, the runtime/archive/MCPB version uses SemVer `X.Y.Z-rc.N`, while Python distribution metadata and the root lock entry use canonical PEP 440 `X.Y.ZrcN`. RCs are GitHub prereleases, never latest, and must not generate registry advertisements. Stable publication requires separate authorization. The RC workflow checks existing tags and package versions before publication and never silently replaces them.
+
+Before publication it requires a successful same-repository main-push Platform Release Validation event, and waits for the same SHA to have successful CI, Release Packaging Smoke, PyPI clean installation, MCPB clean installation, and Native Backend Acceptance. All waits share a bounded 40-minute budget. A failed, missing, mismatched, or timed-out gate prevents publication.
 
 The release is built again from that exact SHA, checksums are re-verified, and a versioned release-notes file must exist. Native packaging requires all three supported artifacts from one completed successful same-SHA main-push acceptance run and its exact current attempt; partial re-runs cannot assemble a mixed-attempt matrix. The packager authenticates the API metadata, verifies artifact/wheel digests, independent build equality, parity and test reports, and tracked license notices before creating a target archive. A missing or incompatible artifact fails packaging rather than publishing a partial native release. Source-only packages remain available through the explicit manual packaging command without `--native-run-id`, but the guarded publisher always supplies it. On extracted releases, bootstrap stages a compatible wheel offline and leaves incompatible interpreters on Python. The manifest is integrity metadata, not a signature; authenticate the enclosing release archive independently.
 

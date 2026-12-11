@@ -30,8 +30,28 @@ from tools.desktop.interaction_physical import pointer_coordinates, require_edit
     ("physical_hotkey", "Ctrl+Z", ""),
     ("physical_click", "", "clicked"),
 ], ids=("type", "paste", "backspace", "undo", "click"))
-def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expected: str, repeat: int) -> None:
+def test_real_owned_physical_edit(
+    tmp_path: Path, verb: Verb, value: str, expected: str, repeat: int, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import win32clipboard
+
+    if verb == "physical_paste":
+        from typing import Any
+
+        from tools.desktop import interaction_worker
+
+        original_call = interaction_worker.call_worker
+
+        def observed(call: interaction_worker.WorkerCall, **kwargs: Any) -> Any:
+            try:
+                return original_call(call, **kwargs)
+            except ToolError as exc:
+                if isinstance(call, interaction_worker.DispatchCall):
+                    # Only the worker's existing sanitized code, never values.
+                    print("Physical paste worker error code: " + exc.code, flush=True)
+                raise
+
+        monkeypatch.setattr(interaction_worker, "call_worker", observed)
 
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     source = Path(__file__).parent / "fixtures/interaction_winforms.cs"
@@ -85,7 +105,7 @@ def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expect
                 except OSError:
                     pytest.skip("Clipboard is not available")
                 try:
-                    if win32clipboard.CountClipboardFormats():
+                    if win32clipboard.EnumClipboardFormats(0):
                         pytest.skip("Existing clipboard content is not touched")
                 finally:
                     win32clipboard.CloseClipboard()

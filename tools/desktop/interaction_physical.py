@@ -6,6 +6,7 @@ and an exact owned native child HWND (keyboard focus for edits). It is not a ten
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import time
 from collections.abc import Callable, Iterator
@@ -100,7 +101,7 @@ def last_input_tick() -> int:
     return int(info.dwTime)
 
 
-def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool) -> None:
+def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settling_drag: bool = False) -> bool:
     import win32gui
     import win32process
 
@@ -110,15 +111,25 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool) -> No
     if not target.pid or not target.window_handle or not target.element_handle or not target.process_created:
         raise NotDispatched("interaction_input_scope", "An exact native target HWND is required.")
     try:
-        if (
-            psutil.Process(target.pid).create_time() != target.process_created
-            or windows_session_id(target.pid) != windows_session_id(os.getpid())
-            or foreground_identity() != (target.window_handle, target.pid)
-            or not win32gui.IsWindow(target.element_handle) or not win32gui.IsWindowEnabled(target.element_handle)
-            or not win32gui.IsWindowVisible(target.element_handle)
-            or win32gui.GetAncestor(target.element_handle, 2) != target.window_handle
-            or win32process.GetWindowThreadProcessId(target.element_handle)[1] != target.pid
-        ):
+        reason = None
+        if psutil.Process(target.pid).create_time() != target.process_created:
+            reason = "process_created"
+        elif windows_session_id(target.pid) != windows_session_id(os.getpid()):
+            reason = "session"
+        elif foreground_identity() != (target.window_handle, target.pid):
+            reason = "foreground"
+        elif not win32gui.IsWindow(target.element_handle):
+            reason = "window"
+        elif not win32gui.IsWindowEnabled(target.element_handle):
+            reason = "enabled"
+        elif not win32gui.IsWindowVisible(target.element_handle):
+            reason = "visible"
+        elif win32gui.GetAncestor(target.element_handle, 2) != target.window_handle:
+            reason = "root"
+        elif win32process.GetWindowThreadProcessId(target.element_handle)[1] != target.pid:
+            reason = "owner"
+        if reason is not None:
+            logging.getLogger(__name__).warning("Native foreground predicate rejected: %s", reason)
             raise NotDispatched("interaction_foreground_changed", "Exact owned foreground target identity required.")
         user = _user32()
         thread_id = win32process.GetWindowThreadProcessId(target.window_handle)[0]
@@ -126,13 +137,43 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool) -> No
         info.cbSize = ctypes.sizeof(info)
         user.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GUIThreadInfo)]
         user.GetGUIThreadInfo.restype = wintypes.BOOL
-        if (
-            not user.GetGUIThreadInfo(thread_id, ctypes.byref(info)) or info.active != target.window_handle
-            or (keyboard and info.focus != target.element_handle) or info.capture or info.menu or info.move or info.flags & 0x1e
-        ):
+        if not user.GetGUIThreadInfo(thread_id, ctypes.byref(info)):
+            reason = "thread_info"
+        elif info.active != target.window_handle:
+            reason = "active"
+        elif keyboard and info.focus != target.element_handle:
+            reason = "keyboard_focus"
+        elif info.menu or info.move or info.flags & 0x1e:
+            reason = "menu_or_move"
+        elif info.capture:
+            if not settling_drag:
+                reason = "source_capture" if info.capture == target.element_handle else "other_capture"
+            elif not win32gui.IsWindow(info.capture):
+                reason = "settlement_capture_invalid_handle"
+            elif win32gui.GetAncestor(info.capture, 2) != target.window_handle:
+                reason = "settlement_capture_other_root"
+            elif tuple(win32process.GetWindowThreadProcessId(info.capture)) != (thread_id, target.pid):
+                reason = "settlement_capture_other_thread_or_pid"
+        if reason is not None:
+            logging.getLogger(__name__).warning("Native foreground predicate rejected: %s", reason)
             raise NotDispatched("interaction_foreground_changed", "Native keyboard focus or window interaction state changed.")
+        return not info.capture
     except (OSError, psutil.Error):
+        logging.getLogger(__name__).warning("Native foreground predicate rejected: os_query")
         raise NotDispatched("interaction_foreground_changed", "Native focus could not be established.") from None
+
+
+class DragCapturePending(RuntimeError):
+    """Owned capture has not settled; only the read-only verification loop may wait."""
+
+
+def drag_capture_released(source: NativeUIATarget) -> bool:
+    """Observe the bound root's transient capture after the complete input batch.
+
+    Never inject input or tolerate a foreign root, process, thread or foreground change.
+    The caller must still revalidate both endpoints once capture is released.
+    """
+    return _require_foreground_target(source, keyboard=False, settling_drag=True)
 
 
 def require_focus(target: NativeUIATarget) -> None:
@@ -211,10 +252,14 @@ def pointer_coordinates() -> Iterator[None]:
             raise ToolError("process_cleanup_incomplete", "Pointer DPI context could not be restored.")
 
 
-def require_pointer_target(target: NativeUIATarget) -> tuple[int, int]:
+def require_pointer_target(target: NativeUIATarget, *, settling_drag: bool = False) -> tuple[int, int]:
     import win32gui
 
-    _require_foreground_target(target, keyboard=False)
+    if settling_drag:
+        if not drag_capture_released(target):
+            raise DragCapturePending("Owned drag capture is still active")
+    else:
+        _require_foreground_target(target, keyboard=False)
     assert target.pid is not None and target.window_handle is not None and target.element_handle is not None
     if target.window_handle == target.element_handle or integrity(os.getpid()) != 8192 or integrity(target.pid) != 8192:
         raise NotDispatched("interaction_input_scope", "Pointer pilot requires an exact native child and medium integrity.")
@@ -270,7 +315,9 @@ def _virtual_bounds() -> tuple[int, int, int, int]:
     return int(metrics(76)), int(metrics(77)), int(metrics(78)), int(metrics(79))
 
 
-def require_drag_targets(source: NativeUIATarget, destination: NativeUIATarget) -> tuple[tuple[int, int], tuple[int, int]]:
+def require_drag_targets(
+    source: NativeUIATarget, destination: NativeUIATarget, *, settling_drag: bool = False,
+) -> tuple[tuple[int, int], tuple[int, int]]:
     import win32gui
 
     if (
@@ -278,7 +325,8 @@ def require_drag_targets(source: NativeUIATarget, destination: NativeUIATarget) 
         or source.window_handle != destination.window_handle or source.element_handle == destination.element_handle
     ):
         raise NotDispatched("interaction_drag_scope", "Drag endpoints must be distinct native children of the same root.")
-    start, end = require_pointer_target(source), require_pointer_target(destination)
+    start = require_pointer_target(source, settling_drag=settling_drag)
+    end = require_pointer_target(destination, settling_drag=settling_drag)
     if start == end:
         raise NotDispatched("interaction_drag_scope", "Drag endpoints overlap.")
     # Sample the bounded segment, rejecting crossing another root or overlay.
@@ -346,48 +394,108 @@ def type_guarded(target: NativeUIATarget, text: str, deadline: float) -> None:
 
 
 @contextmanager
+def _clipboard_owner_window(target: int) -> Iterator[int]:
+    """Use a fresh invisible window owned by this worker, not the target app."""
+    import win32gui
+
+    if not win32gui.IsWindow(target):
+        raise NotDispatched("interaction_foreground_changed", "Clipboard target window is unavailable.")
+    # HWND_MESSAGE: a private message-only window, never shown or focused.
+    owner = win32gui.CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, -3, 0, 0, None)
+    if not owner:
+        raise NotDispatched("interaction_clipboard_unavailable", "Clipboard owner window could not be created.")
+    try:
+        yield owner
+    finally:
+        try:
+            win32gui.DestroyWindow(owner)
+        except Exception as exc:
+            raise ToolError("process_cleanup_incomplete", "Clipboard owner window cleanup failed.") from exc
+
+
+@contextmanager
 def empty_clipboard_lease(hwnd: int, text: str) -> Iterator[Callable[[], None]]:
     """Only use an already-empty clipboard. Never read or overwrite user data."""
-    import win32clipboard
+    import win32clipboard as clip
 
-    if not win32clipboard.GetClipboardSequenceNumber():
-        raise NotDispatched("interaction_clipboard_unavailable", "Clipboard sequence is unavailable.")
-    sequence = None
-    try:
-        win32clipboard.OpenClipboard(hwnd)
+    with _clipboard_owner_window(hwnd) as owner:
+        sequence = None
+        published = False
+
+        def require_owned() -> None:
+            if clip.GetClipboardOwner() != owner:
+                raise ToolError("process_cleanup_incomplete", "Clipboard changed; foreign content was preserved.")
+
         try:
-            if win32clipboard.CountClipboardFormats() != 0:
-                raise NotDispatched("interaction_clipboard_busy", "Existing clipboard content will not be overwritten.")
-            win32clipboard.EmptyClipboard()
+            clip.OpenClipboard(owner)
             try:
-                win32clipboard.SetClipboardText(text, 13)  # CF_UNICODETEXT
-            finally:
-                sequence = win32clipboard.GetClipboardSequenceNumber()
-                if not sequence:
-                    raise ToolError("process_cleanup_incomplete", "Clipboard ownership could not be established.")
-        finally:
-            win32clipboard.CloseClipboard()
-
-        def verify() -> None:
-            if not sequence or win32clipboard.GetClipboardSequenceNumber() != sequence:
-                raise RuntimeError("Clipboard ownership changed.")
-
-        verify()
-        yield verify
-    finally:
-        if sequence:
-            try:
-                win32clipboard.OpenClipboard(hwnd)
+                # The pywin32 count wrapper raises on a valid zero.
+                if clip.EnumClipboardFormats(0) != 0:
+                    raise NotDispatched("interaction_clipboard_busy", "Existing clipboard content will not be overwritten.")
+                clip.EmptyClipboard()
+                if not clip.GetClipboardSequenceNumber() or clip.GetClipboardOwner() != owner:
+                    raise NotDispatched("interaction_clipboard_unavailable", "Clipboard sequence is unavailable.")
                 try:
-                    if win32clipboard.GetClipboardSequenceNumber() != sequence:
-                        raise ToolError("process_cleanup_incomplete", "Clipboard changed; foreign content was preserved.")
-                    win32clipboard.EmptyClipboard()
-                    if win32clipboard.CountClipboardFormats() != 0:
-                        raise ToolError("process_cleanup_incomplete", "Clipboard cleanup was not confirmed.")
-                finally:
-                    win32clipboard.CloseClipboard()
-            except Exception as exc:
-                raise ToolError("process_cleanup_incomplete", "Clipboard cleanup could not be proven.") from exc
+                    clip.SetClipboardText(text, 13)  # CF_UNICODETEXT
+                    published = True
+                except BaseException:
+                    # Still holding the original lock: only clear our own data.
+                    try:
+                        require_owned()
+                        clip.EmptyClipboard()
+                        if clip.EnumClipboardFormats(0) != 0:
+                            raise ToolError("process_cleanup_incomplete", "Clipboard cleanup was not confirmed.")
+                    except Exception as cleanup:
+                        raise ToolError("process_cleanup_incomplete", "Clipboard publication cleanup failed.") from cleanup
+                    raise
+            finally:
+                clip.CloseClipboard()
+
+            # CloseClipboard can synthesize CF_TEXT, CF_OEMTEXT and CF_LOCALE
+            # and advance the sequence. Reacquire the lock and authenticate the
+            # fresh worker-owned window and bounded format metadata BEFORE
+            # accepting the post-publication sequence. Never read payloads.
+            clip.OpenClipboard(owner)
+            try:
+                require_owned()
+                formats: set[int] = set()
+                previous = 0
+                for _ in range(5):
+                    current = clip.EnumClipboardFormats(previous)
+                    if current == 0:
+                        break
+                    if current not in {1, 7, 13, 16} or current in formats:
+                        raise ToolError("process_cleanup_incomplete", "Unexpected clipboard formats; content was preserved.")
+                    formats.add(current)
+                    previous = current
+                if 13 not in formats or not (sequence := clip.GetClipboardSequenceNumber()):
+                    raise ToolError("process_cleanup_incomplete", "Clipboard ownership could not be established.")
+            finally:
+                clip.CloseClipboard()
+
+            def verify() -> None:
+                if clip.GetClipboardOwner() != owner or not sequence or clip.GetClipboardSequenceNumber() != sequence:
+                    raise RuntimeError("Clipboard ownership changed.")
+
+            verify()
+            yield verify
+        finally:
+            if published:
+                if not sequence:
+                    raise ToolError("process_cleanup_incomplete", "Clipboard publication could not be authenticated; content preserved.")
+                try:
+                    clip.OpenClipboard(owner)
+                    try:
+                        require_owned()
+                        if clip.GetClipboardSequenceNumber() != sequence:
+                            raise ToolError("process_cleanup_incomplete", "Clipboard changed; foreign content was preserved.")
+                        clip.EmptyClipboard()
+                        if clip.EnumClipboardFormats(0) != 0:
+                            raise ToolError("process_cleanup_incomplete", "Clipboard cleanup was not confirmed.")
+                    finally:
+                        clip.CloseClipboard()
+                except Exception as exc:
+                    raise ToolError("process_cleanup_incomplete", "Clipboard cleanup could not be proven.") from exc
 
 
 @contextmanager

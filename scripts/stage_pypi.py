@@ -12,6 +12,8 @@ import subprocess
 import tarfile
 from pathlib import Path, PurePosixPath
 
+from scripts.release_version import python_version
+
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = {"main.py", "pypi_entrypoint.py", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
 RUNTIME_SCRIPTS = {"__init__.py", "job_worker.py", "workflow_worker.py", "verification_worker.py", "validation_watch.py"}
@@ -29,12 +31,11 @@ def runtime_file(name: str) -> bool:
 
 
 def metadata(raw: str, version: str) -> str:
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("Expected stable release version.")
+    expected_python = python_version(version)
     project = raw.split("[tool.", 1)[0].rstrip()
     if not re.search(r'^name = "computerpilot-mcp"$', project, re.M):
         raise ValueError("Unexpected project name.")
-    if not re.search(r'^version = "' + re.escape(version) + r'"$', project, re.M):
+    if not re.search(r'^version = "' + re.escape(expected_python) + r'"$', project, re.M):
         raise ValueError("Release version does not match project metadata.")
     if 'requires-python = ">=3.11"' not in project or '    "Pillow>=13,<14",' not in project:
         raise ValueError("Review staged package dependency policy.")

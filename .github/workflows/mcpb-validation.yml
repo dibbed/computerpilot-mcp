@@ -34,14 +34,21 @@ jobs:
           import sys
           sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
           from core.config import SETTINGS
+          from scripts.release_version import python_version
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print(f"version={SETTINGS.version}", file=out)
+              print(f"prerelease={str(python_version(SETTINGS.version) != SETTINGS.version).lower()}", file=out)
       - name: Build bundle from committed source
         run: python -m scripts.build_mcpb --version ${{ steps.version.outputs.version }} --output dist/computerpilot.mcpb
       - name: Verify clean extracted MCP runtime
         run: python -m scripts.verify_mcpb --bundle dist/computerpilot.mcpb --output dist/bundle-verification.json
-      - name: Generate registry metadata
+      - name: Generate stable registry metadata
+        if: steps.version.outputs.prerelease == 'false'
         run: python -m scripts.registry_candidate --bundle dist/computerpilot.mcpb --version ${{ steps.version.outputs.version }} --output dist/server.json
+      - name: Verify prerelease is not registry-advertised
+        if: steps.version.outputs.prerelease == 'true'
+        shell: bash
+        run: test ! -e dist/server.json
       - name: Retain verification evidence
         uses: actions/upload-artifact@v7
         with:

@@ -7,6 +7,13 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+## [0.12.0-rc.1] - 2026-12-11
+
+Release candidate only. Stable v0.11.0 remains the default distribution. Interaction is opt-in; external qualification and independent human review remain open.
+
+- Support guarded SemVer release candidates with canonical PEP 440 package versions; exclude prereleases from registry advertisement.
+- Add explicit installed CLI and MCPB interaction-preview opt-in and clean-install catalog verification.
+
 ### Fixed
 - Preserve missing-executable errors on POSIX without an unowned retry.
 - Canonicalize isolated pytest paths before subprocess imports, including Windows short-path aliases.

@@ -20,6 +20,7 @@ from typing import Any, BinaryIO, cast
 from scripts.native_wheel_artifact import RELEASE_TARGETS as SUPPORTED_TARGETS
 from scripts.native_wheel_artifact import WORKFLOW_PATH, VerifiedReleaseWheel, validate_wheel_payload, verify_wheel_licenses
 from scripts.native_wheel_fetch import GitHubArtifactAPI, collect_release_wheels
+from scripts.release_version import python_version
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _FORBIDDEN_UPSTREAM_ROOT_FILES = frozenset({
@@ -149,10 +150,9 @@ def _project_versions(root: Path, ref: str) -> tuple[str, str]:
 
 
 def validate_version(root: Path, ref: str, version: str) -> None:
-    if not _VERSION_RE.fullmatch(version):
-        raise ValueError(f"Invalid release version: {version!r}")
+    expected_python = python_version(version)
     config_version, project_version = _project_versions(root, ref)
-    if config_version != version or project_version != version:
+    if config_version != version or project_version != expected_python:
         raise RuntimeError(
             "Release version mismatch: "
             f"requested={version}, core/config.py={config_version}, pyproject.toml={project_version}"
