@@ -93,6 +93,9 @@ _NATIVE_UIA_OPERATIONS = frozenset({
     "interaction_visual_click", "interaction_physical_edit", "interaction_physical_click",
     "interaction_window_switch", "interaction_physical_drag",
 })
+# Direct terminal calls may outlive another process configuring the shared
+# journal. Generation changes are not evidence that their owner exited.
+_TERMINAL_OWNER_OPERATIONS = frozenset({"run_process", "run_powershell", "run_cmd", "run_shell"})
 _NATIVE_UIA_DISPATCH_PROTOCOL_VERSION = 1
 _NATIVE_UIA_DISPATCH_RULE = "may_dispatch_checkpoint_before_effect"
 _ALLOWED_EXTERNAL_OUTCOMES = frozenset({
@@ -1002,7 +1005,7 @@ class OperationRecoveryJournal:
     def _recoverable_owner(self, begin: dict[str, Any], runtime_id: str) -> bool:
         # Correlated actions may use multiple journal instances. A new runtime
         # identifier alone is not proof that the actual dispatch owner exited.
-        if begin.get("interaction_request") is True:
+        if begin.get("interaction_request") is True or begin.get("operation_type") in _TERMINAL_OWNER_OPERATIONS:
             return self._native_uia_owner_provably_exited(begin)
         return begin.get("runtime_id") != runtime_id or (
             begin.get("operation_type") in _NATIVE_UIA_OPERATIONS and self._native_uia_owner_provably_exited(begin)
@@ -1800,10 +1803,10 @@ class OperationRecoveryJournal:
                 "started_at": handle.started_at,
                 "pid": os.getpid(),
             }
-            if native_uia_protocol or interaction_id is not None:
-                # Persist the process identity before any native UIA dispatch.
-                # A recycled PID is otherwise indistinguishable from a live
-                # owner after stdio restarts reuse the supervisor generation.
+            if native_uia_protocol or interaction_id is not None or operation_type in _TERMINAL_OWNER_OPERATIONS:
+                # Persist the process identity before dispatch. A recycled PID
+                # is otherwise indistinguishable from a live owner after stdio
+                # restarts or another process configures the shared journal.
                 try:
                     record["pid_created"] = psutil.Process(os.getpid()).create_time()
                 except (psutil.Error, OSError):

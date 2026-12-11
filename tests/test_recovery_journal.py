@@ -759,6 +759,89 @@ def test_legacy_native_uia_begin_without_dispatch_protocol_remains_uncertain(tmp
     assert recovered.summary()["uncertain_count"] == 1
 
 
+@pytest.mark.parametrize("operation", ["run_process", "run_powershell", "run_cmd", "run_shell"])
+def test_terminal_recovery_preserves_live_owner_across_generations(tmp_path: Path, operation: str) -> None:
+    journal_path = tmp_path / "terminal-recovery.jsonl"
+    operation_id_path = tmp_path / "id.txt"
+    release_path = tmp_path / "release"
+    script = """
+import sys
+import time
+from pathlib import Path
+from core.recovery import OperationRecoveryJournal
+
+journal = OperationRecoveryJournal()
+journal.configure(Path(sys.argv[1]), "old")
+handle = journal.begin(sys.argv[4], "cwd=synthetic")
+assert handle is not None
+operation_id_path = Path(sys.argv[2])
+pending_path = operation_id_path.with_suffix(".tmp")
+pending_path.write_text(handle.operation_id, encoding="ascii")
+pending_path.replace(operation_id_path)
+deadline = time.monotonic() + 15
+while not Path(sys.argv[3]).exists():
+    if time.monotonic() >= deadline:
+        raise SystemExit(4)
+    time.sleep(0.02)
+journal.finish(handle, known_result="ok")
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(journal_path), str(operation_id_path), str(release_path), operation],
+        cwd=Path(__file__).resolve().parents[1],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not operation_id_path.exists() and time.monotonic() < deadline:
+            assert process.poll() is None
+            time.sleep(0.02)
+        assert operation_id_path.exists()
+        operation_id = operation_id_path.read_text(encoding="ascii")
+        recovered = OperationRecoveryJournal()
+        recovered.configure(journal_path, "new")
+        assert recovered.inspect(operation_id)["state"] == "running"
+        assert recovered.summary()["pending_count"] == 1
+        assert recovered.summary()["uncertain_count"] == 0
+        assert "pid_created" in _records(journal_path)[0]
+    finally:
+        release_path.write_text("done", encoding="ascii")
+        _, stderr = process.communicate(timeout=20)
+        assert process.returncode == 0, stderr
+    recovered.configure(journal_path, "new")
+    assert recovered.inspect(operation_id)["state"] == "succeeded"
+    assert recovered.summary()["pending_count"] == 0
+    assert recovered.summary()["uncertain_count"] == 0
+
+
+@pytest.mark.parametrize("generation", ["same", "new"])
+def test_terminal_recovery_marks_dead_owner_uncertain_without_replay(tmp_path: Path, generation: str) -> None:
+    journal_path = tmp_path / "terminal-crash.jsonl"
+    script = """
+import os
+import sys
+from pathlib import Path
+from core.recovery import OperationRecoveryJournal
+
+journal = OperationRecoveryJournal()
+journal.configure(Path(sys.argv[1]), "same")
+handle = journal.begin("run_process", "cwd=synthetic")
+assert handle is not None
+os._exit(17)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(journal_path)],
+        cwd=Path(__file__).resolve().parents[1],
+        timeout=15,
+    )
+    assert result.returncode == 17
+    recovered = OperationRecoveryJournal()
+    recovered.configure(journal_path, generation)
+    assert recovered.summary()["pending_count"] == 0
+    assert recovered.summary()["uncertain_count"] == 1
+    assert [record["type"] for record in _records(journal_path)] == ["begin", "uncertain"]
+
+
 def test_previous_runtime_pending_operation_becomes_uncertain(tmp_path: Path) -> None:
     path = tmp_path / "operations.jsonl"
     journal = OperationRecoveryJournal()
@@ -1177,10 +1260,24 @@ def test_server_health_surfaces_recovered_uncertain_operation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     journal_path = tmp_path / "operation-recovery.jsonl"
-    previous = OperationRecoveryJournal()
-    previous.configure(journal_path, "runtime-old")
-    handle = previous.begin("run_cmd", "cwd=C:/work")
-    assert handle is not None
+    # A new generation is not proof of death for a live terminal owner.
+    # Exercise an actual exited process instead of changing IDs in pytest.
+    script = """
+import os
+import sys
+from pathlib import Path
+from core.recovery import OperationRecoveryJournal
+journal = OperationRecoveryJournal()
+journal.configure(Path(sys.argv[1]), "runtime-old")
+assert journal.begin("run_cmd", "cwd=synthetic") is not None
+os._exit(17)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(journal_path)],
+        cwd=Path(__file__).resolve().parents[1], timeout=15,
+    )
+    assert result.returncode == 17
+    operation_id = _records(journal_path)[0]["operation_id"]
 
     monkeypatch.setenv("MCP_RUNTIME_GENERATION_ID", "runtime-new")
     monkeypatch.setenv("MCP_LIFECYCLE_CONTROL_FILE", str(tmp_path / "control.json"))
@@ -1194,7 +1291,7 @@ def test_server_health_surfaces_recovered_uncertain_operation(
             summary = health.structured_content["operation_recovery"]
             assert summary["enabled"] is True
             assert summary["uncertain_count"] == 1
-            assert summary["uncertain"][0]["operation_id"] == handle.operation_id
+            assert summary["uncertain"][0]["operation_id"] == operation_id
             assert health.structured_content["health_status"] == "degraded"
             assert "operation_recovery_uncertain" in health.structured_content["degraded_reasons"]
 
