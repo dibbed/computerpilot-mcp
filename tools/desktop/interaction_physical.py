@@ -356,7 +356,10 @@ def empty_clipboard_lease(hwnd: int, text: str) -> Iterator[Callable[[], None]]:
     try:
         win32clipboard.OpenClipboard(hwnd)
         try:
-            if win32clipboard.CountClipboardFormats() != 0:
+            # CountClipboardFormats in pywin32 raises even on a valid zero.
+            # EnumClipboardFormats distinguishes no formats from OS errors.
+            # Query metadata only, while holding the clipboard open.
+            if win32clipboard.EnumClipboardFormats(0) != 0:
                 raise NotDispatched("interaction_clipboard_busy", "Existing clipboard content will not be overwritten.")
             win32clipboard.EmptyClipboard()
             try:
@@ -382,7 +385,7 @@ def empty_clipboard_lease(hwnd: int, text: str) -> Iterator[Callable[[], None]]:
                     if win32clipboard.GetClipboardSequenceNumber() != sequence:
                         raise ToolError("process_cleanup_incomplete", "Clipboard changed; foreign content was preserved.")
                     win32clipboard.EmptyClipboard()
-                    if win32clipboard.CountClipboardFormats() != 0:
+                    if win32clipboard.EnumClipboardFormats(0) != 0:
                         raise ToolError("process_cleanup_incomplete", "Clipboard cleanup was not confirmed.")
                 finally:
                     win32clipboard.CloseClipboard()

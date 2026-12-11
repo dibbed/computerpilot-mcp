@@ -30,7 +30,15 @@ class Clipboard:
 
     def CountClipboardFormats(self) -> int:
         assert self.open
+        # The real pywin32 wrapper raises on a zero count even when Win32
+        # reports ERROR_SUCCESS. Reproduce the hosted paste-r1 failure.
+        if self.count == 0:
+            raise OSError(0, "CountClipboardFormats")
         return self.count
+
+    def EnumClipboardFormats(self, previous: int = 0) -> int:
+        assert self.open and previous == 0
+        return 13 if self.count else 0
 
     def GetClipboardSequenceNumber(self) -> int:
         return self.sequence
@@ -69,6 +77,21 @@ def test_clipboard_lease_never_overwrites_foreign_data(monkeypatch: pytest.Monke
             assert fake.count == 1
         assert fake.cleared == 2 and fake.count == 0
     assert not fake.open
+
+
+def test_clipboard_enumeration_error_never_authorizes_paste(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Clipboard()
+
+    def denied(previous: int = 0) -> int:
+        assert fake.open and previous == 0
+        raise OSError(5, "EnumClipboardFormats")
+
+    monkeypatch.setattr(fake, "EnumClipboardFormats", denied)
+    monkeypatch.setitem(sys.modules, "win32clipboard", fake)
+    with pytest.raises(OSError, match="EnumClipboardFormats"):
+        with physical.empty_clipboard_lease(10, "fixture"):
+            pytest.fail("Unknown clipboard state admitted")
+    assert fake.cleared == 0 and not fake.open
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows native input structure")

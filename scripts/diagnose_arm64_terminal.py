@@ -95,6 +95,46 @@ class Probe:
             yield
 
 
+def measure_startup(cache: Path, *, executable: str, script: str) -> dict[str, Any]:
+    """Measure a synthetic launcher independently, not a release gate.
+
+    Use a private cache and preserve the original 3s classification without
+    killing the first optimization early. The 15s ceiling is diagnostic only.
+    """
+    before = cache.is_file()
+    env = dict(os.environ)
+    env["PSModuleAnalysisCachePath"] = str(cache)
+    start = time.monotonic()
+    try:
+        result = subprocess.run(
+            [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False,
+        )
+        code, effect, timeout = result.returncode, result.stdout.strip() == b"independent", False
+    except subprocess.TimeoutExpired:
+        code, effect, timeout = None, False, True
+    elapsed = time.monotonic() - start
+    return {"cache_existed_before": before, "cache_exists_after": cache.is_file(),
+            "exit_code": code, "effect_verified": effect, "measurement_timed_out": timeout,
+            "met_original_3s_budget": code == 0 and effect and not timeout and elapsed < 3,
+            "elapsed_ms": round(elapsed * 1000, 3)}
+
+
+def compare_startup(output: Path, executable: str) -> dict[str, Any]:
+    # The runner has already exercised the original exact-source tests.
+    # This compares cold/warm module caches, not a cold OS or .NET process.
+    directory = output / "startup-controls"
+    directory.mkdir(exist_ok=False)
+    results = {}
+    for kind, script in (("cmdlet", "echo independent"), ("direct_console", "[Console]::WriteLine('independent')")):
+        cache = directory / f"{kind}.cache"
+        results[kind] = {
+            "first": measure_startup(cache, executable=executable, script=script),
+            "second": measure_startup(cache, executable=executable, script=script),
+        }
+    return results
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkout", type=Path, required=True)
@@ -135,11 +175,12 @@ def main() -> int:
         raw_result = {"exit_code": raw.returncode, "timed_out": False, "effect_verified": raw.stdout.strip() == b"independent"}
     except subprocess.TimeoutExpired:
         raw_result = {"exit_code": None, "timed_out": True, "effect_verified": False}
+    startup_controls = compare_startup(output, "pwsh")
     unchanged = git("rev-parse", "HEAD") == args.sha and not git("status", "--porcelain")
     report = {"source": args.sha, "tree": git("rev-parse", "HEAD^{tree}"), "machine": platform.machine(),
               "python": platform.python_version(), "pytest_exit": int(code), "source_unchanged": unchanged,
               "records": probe.records, "warm_raw_powershell": {**raw_result, "elapsed_ms": round((time.monotonic()-start)*1000, 3)},
-              "release_acceptance": False}
+              "private_cache_startup_controls": startup_controls, "release_acceptance": False}
     (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report), flush=True)
     return int(code) if unchanged else 1

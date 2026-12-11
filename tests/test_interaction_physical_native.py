@@ -85,7 +85,7 @@ def test_real_owned_physical_edit(tmp_path: Path, verb: Verb, value: str, expect
                 except OSError:
                     pytest.skip("Clipboard is not available")
                 try:
-                    if win32clipboard.CountClipboardFormats():
+                    if win32clipboard.EnumClipboardFormats(0):
                         pytest.skip("Existing clipboard content is not touched")
                 finally:
                     win32clipboard.CloseClipboard()
