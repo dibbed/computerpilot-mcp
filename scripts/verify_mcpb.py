@@ -56,9 +56,16 @@ async def run():
             health = await client.call_tool('server_health', {})
             assert not health.is_error and health.structured_content['ok']
             versions.add(health.structured_content['version'])
+            if preview:
+                assert health.structured_content['active_browser_sessions']==0
+                denial=await client.call_tool('interaction_open',{'request':{'url':'http://127.0.0.1:9/'}})
+                assert denial.structured_content and denial.structured_content['ok'] is False
+                assert denial.structured_content['error']=='interaction_owner_required'
+                after=await client.call_tool('server_health', {})
+                assert not after.is_error and after.structured_content['active_browser_sessions']==0
     assert len(versions)==1 and counts['full-preview']==counts['full']+8
     print(json.dumps({'ok':True,'tool_count':counts['observer'],'counts':counts,'python':sys.version.split()[0],
-                      'version':versions.pop()}))
+                      'version':versions.pop(),'unauthenticated_stdio_interaction_denied':True}))
 asyncio.run(run())
 """
 

@@ -150,4 +150,4 @@ The v0.12.0-rc.1 candidate is opt-in and not production/stable-ready. Use the ex
 
 ## PyPI distribution candidate
 
-A separately staged Python wheel and source distribution (Python 3.11+) are in release validation. The installed stdio CLI has explicit state-directory configuration and defaults to the observer profile. PyPI Trusted Publishing is configured; the first upload is not yet published. See [distribution scope and installation instructions](docs/PYPI.md).
+A separately staged Python wheel and source distribution (Python 3.11+) are in release validation. The installed stdio CLI has explicit state-directory configuration and defaults to the observer profile. PyPI Trusted Publishing is configured; stable v0.11.0 is published and new versions remain subject to release validation. See [distribution scope and installation instructions](docs/PYPI.md).

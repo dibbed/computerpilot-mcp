@@ -14,7 +14,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="ComputerPilot MCP installed runtime (stdio)")
     parser.add_argument("--state-dir", type=Path, required=True, help="Dedicated absolute state directory outside the installation")
     parser.add_argument("--profile", choices=("observer", "full"), default="observer")
-    parser.add_argument("--interaction-preview", action="store_true", help="Enable experimental interaction tools (full profile only)")
+    parser.add_argument(
+        "--interaction-preview", action="store_true",
+        help="Expose experimental interaction catalog (full profile only; stdio interaction calls are denied)",
+    )
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     if sys.platform not in {"win32", "linux"}:

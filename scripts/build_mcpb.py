@@ -47,8 +47,8 @@ def manifest(version: str) -> dict[str, Any]:
             "profile": {"type": "string", "title": "Tool profile",
                         "description": "observer (read-only metadata/files) or full (trusted OS-account access).",
                         "default": "observer", "required": True},
-            "interaction_preview": {"type": "boolean", "title": "Experimental interaction preview",
-                                    "description": "Explicit opt-in, full profile only; no trusted desktop host admission.",
+            "interaction_preview": {"type": "boolean", "title": "Experimental interaction catalog",
+                                    "description": "Catalog only in stdio; authenticated HTTP owner required for calls. Full profile only.",
                                     "default": False, "required": False},
         },
     }

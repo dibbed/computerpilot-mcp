@@ -1,8 +1,8 @@
-# PyPI distribution (release candidate)
+# PyPI distribution
 
-Project: computerpilot-mcp. The first upload is not yet published. The existing source and GitHub release launchers have not been replaced by the installed distribution.
+Project: computerpilot-mcp. Stable v0.11.0 is published; v0.12.0-rc.1 is an explicitly selected candidate pending its publication gates. The existing source and GitHub release launchers have not been replaced by the installed distribution.
 
-## Installation after publication
+## Installation
 
     python -m pip install computerpilot-mcp
 
@@ -13,7 +13,7 @@ The installed CLI requires an explicit dedicated absolute state directory. Use a
     computerpilot-mcp --state-dir /absolute/path/to/new-computerpilot-state --check
     computerpilot-mcp --state-dir /absolute/path/to/new-computerpilot-state
 
-The default observer profile is intentionally restricted but is not a filesystem sandbox. To enable the full trusted OS-account tool catalogue, explicitly add --profile full. Only use it with trusted clients. The package uses split state and stdio, does not inherit managed runtime environment variables, and disables external extensions. It is not a multi-tenant isolation boundary.
+The default observer profile is intentionally restricted but is not a filesystem sandbox. To enable the full trusted OS-account tool catalogue, explicitly add --profile full. Only use it with trusted clients. The package uses split state and stdio, does not inherit managed runtime environment variables, and disables external extensions. It is not a multi-tenant isolation boundary. In v0.12.0-rc.1, the explicit full-profile `--interaction-preview` option exposes the catalog for inspection only; stdio interaction calls fail closed without an authenticated HTTP owner. Actual interaction evaluation requires the separate authenticated loopback source/archive runtime described in the [RC release notes](V0.12.0-rc.1-RELEASE-NOTES.md).
 
 ## Build and verification
 
@@ -28,9 +28,9 @@ Use the version in the exact source commit, not a hardcoded example, for release
 
 ## Trusted Publishing
 
-The registered pending publisher is dibbed/computerpilot-mcp, release.yml, environment pypi. The GitHub environment is restricted to the main branch. The release workflow checks the release commit and same-SHA validation workflows, builds and validates artifacts without OIDC permission, then the separate publish-pypi job downloads the artifacts and uses the official PyPA action with id-token: write. No PyPI API token is needed. A pending publisher becomes a project only after the first successful upload. Do not mark the package as published until the PyPI API confirms the release and artifact hashes.
+The configured trusted publisher is dibbed/computerpilot-mcp, release.yml, environment pypi. The GitHub environment is restricted to the main branch. The release workflow checks the release commit and same-SHA validation workflows, builds and validates artifacts without OIDC permission, then the separate publish-pypi job downloads the artifacts and uses the official PyPA action with id-token: write. No PyPI API token is needed. A pending publisher becomes a project only after the first successful upload. Do not mark the package as published until the PyPI API confirms the release and artifact hashes.
 
-The first upload remains subject to final release gates. Build success is not a claim of independent security review, hosted-tunnel isolation, or 24/72-hour soak acceptance.
+Each new version remains subject to its release gates. Build success is not a claim of independent security review, hosted-tunnel isolation, or 24/72-hour soak acceptance.
 
 ## Verified candidate evidence
 

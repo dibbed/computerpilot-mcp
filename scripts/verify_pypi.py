@@ -59,6 +59,11 @@ async def run():
             assert 'submit_job' in names and 'job_output' in names
             if preview:
                 assert counts[profile]==counts['full']+8
+                assert health['active_browser_sessions']==0
+                denial=await client.call_tool('interaction_open',{'request':{'url':'http://127.0.0.1:9/'}})
+                assert denial.structured_content and denial.structured_content['ok'] is False
+                assert denial.structured_content['error']=='interaction_owner_required'
+                assert (await call(client,'server_health',{}))['active_browser_sessions']==0
                 continue
             effect=root/'job-effect.txt'
             args={'executable':sys.executable,'cwd':str(root),'timeout_sec':20,
@@ -79,6 +84,7 @@ async def run():
             assert 'WHEEL_JOB_OK' in output['stdout']['text']
     assert len(runtime_versions)==1
     print(json.dumps({'ok':True,'counts':counts,'durable_job':True,'idempotency':True,'runtime_version':runtime_versions.pop(),
+        'unauthenticated_stdio_interaction_denied':True,
         'python':sys.version.split()[0],'version':version('computerpilot-mcp'),'pillow':version('Pillow'),'mcp':version('mcp')}))
 asyncio.run(run())
 """
