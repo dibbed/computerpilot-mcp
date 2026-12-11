@@ -82,6 +82,25 @@ jobs:
         run: python -c "import os, platform; assert platform.machine().lower() == os.environ['EXPECTED_MACHINE'].lower(), platform.machine()"
       - name: Install build and test dependencies
         run: python -m pip install -r requirements-dev.txt "maturin==1.16.0"
+      - name: Establish ARM64 PowerShell dependency readiness
+        if: matrix.target == 'linux-arm64'
+        shell: python
+        run: |
+          import json
+          import os
+          import pathlib
+          import sys
+
+          sys.path.insert(0, os.getcwd())
+          from scripts.diagnose_arm64_terminal import measure_startup
+
+          # Provision the independent shell dependency before heavy native
+          # compilation. Keep the existing 15s ceiling and all test deadlines.
+          report = measure_startup(None, executable="pwsh", script="echo independent")
+          report.update(scope="runner_dependency_setup", setup_timeout_s=15)
+          pathlib.Path("native-arm64-shell-readiness.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps(report), flush=True)
+          assert report["exit_code"] == 0 and report["effect_verified"] and not report["measurement_timed_out"], report
       - name: Prepare pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - name: Rust gates and dependency inventory
@@ -175,35 +194,6 @@ jobs:
           python -m native.verify --output native-parity-312.json
       - name: Compare production paths with isolated Python baseline
         run: python -m native.acceptance --output native-acceptance.json --runs 30
-      - name: Establish ARM64 PowerShell dependency readiness
-        if: matrix.target == 'linux-arm64'
-        shell: python
-        run: |
-          import json
-          import pathlib
-          import subprocess
-          import time
-
-          # Independent cold-launch evidence: 48837891271 observed 8.931s
-          # outside MCP, then both original tests passed unchanged.
-          # Provision once, retain timing, never retry or relax test budgets.
-          started = time.monotonic()
-          report = {"scope": "runner_dependency_setup", "setup_timeout_s": 15}
-          try:
-              result = subprocess.run(
-                  ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "echo independent"],
-                  stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False,
-              )
-              report.update(exit_code=result.returncode, effect_verified=result.stdout.strip() == b"independent",
-                            timed_out=False)
-          except subprocess.TimeoutExpired:
-              report.update(exit_code=None, effect_verified=False, timed_out=True)
-          finally:
-              report["elapsed_ms"] = round((time.monotonic() - started) * 1000, 3)
-              report["met_original_3s_budget"] = report["elapsed_ms"] < 3000 and report.get("effect_verified") is True
-              pathlib.Path("native-arm64-shell-readiness.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-              print(json.dumps(report), flush=True)
-          assert report["exit_code"] == 0 and report["effect_verified"] and not report["timed_out"], report
       - name: Full Python 3.12 suite with explicit Rust backend
         env:
           CP_TEST_NATIVE_BACKEND: rust

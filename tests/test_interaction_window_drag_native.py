@@ -154,7 +154,10 @@ def test_owned_native_drag_exact_independent_effect(
                 print("Independent drag effect present:", output.is_file(), flush=True)
                 if worker_log.is_file() and worker_log.stat().st_size <= 65536:
                     for line in worker_log.read_text(encoding="utf-8", errors="replace").splitlines():
-                        if "Physical drag stopped:" in line:
+                        if any(marker in line for marker in (
+                            "Physical drag stopped:", "Native foreground predicate rejected:",
+                            "Physical drag waiting for exact source capture release",
+                        )):
                             print(line, flush=True)
             assert result.outcome == "verified", result
             assert output.read_text(encoding="utf-8-sig").splitlines() == ["drag-verified"]

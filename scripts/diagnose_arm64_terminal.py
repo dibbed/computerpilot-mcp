@@ -11,6 +11,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -95,6 +96,31 @@ class Probe:
             yield
 
 
+def startup_timeout_state(pid: int) -> dict[str, Any]:
+    """Only numeric usage and kernel wait categories from our synthetic child."""
+    import psutil
+
+    result: dict[str, Any] = {}
+    try:
+        process = psutil.Process(pid)
+        cpu = process.cpu_times()
+        result.update(status=process.status(), cpu_seconds=round(cpu.user + cpu.system, 3),
+                      threads=process.num_threads(), rss_bytes=process.memory_info().rss)
+    except psutil.Error:
+        return result
+    if sys.platform == "linux":
+        waits: dict[str, int] = {}
+        for task in sorted(Path(f"/proc/{pid}/task").glob("[0-9]*"))[:64]:
+            try:
+                name = (task / "wchan").read_text(encoding="ascii").strip()
+            except (OSError, UnicodeError):
+                continue
+            if re.fullmatch(r"[a-zA-Z0-9_]{1,80}", name):
+                waits[name] = waits.get(name, 0) + 1
+        result["kernel_wait_counts"] = waits
+    return result
+
+
 def measure_startup(cache: Path | None, *, executable: str, script: str, cwd: Path | None = None) -> dict[str, Any]:
     """Measure a synthetic launcher independently, not a release gate.
 
@@ -106,20 +132,43 @@ def measure_startup(cache: Path | None, *, executable: str, script: str, cwd: Pa
     if cache is not None:
         env["PSModuleAnalysisCachePath"] = str(cache)
     start = time.monotonic()
+    proc = subprocess.Popen(
+        [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+        cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=os.name != "nt",
+    )
+    state: dict[str, Any] = {}
+    output_seen = False
     try:
-        result = subprocess.run(
-            [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-            cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False,
-            start_new_session=os.name != "nt",
-        )
-        code, effect, timeout = result.returncode, result.stdout.strip() == b"independent", False
-    except subprocess.TimeoutExpired:
-        code, effect, timeout = None, False, True
+        try:
+            stdout, _ = proc.communicate(timeout=15)
+            code, effect, timeout = proc.returncode, stdout.strip() == b"independent", False
+            output_seen = effect
+        except subprocess.TimeoutExpired as exc:
+            code, effect, timeout = None, False, True
+            output_seen = (exc.stdout or b"").strip() == b"independent"
+            state = startup_timeout_state(proc.pid)
+    finally:
+        if proc.poll() is None:
+            # This exact probe owns a fresh process/session. Never kill by
+            # executable name or affect the runner's other processes.
+            if sys.platform == "linux":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                proc.kill()
+            # Windows' timeout exception may omit output still in its
+            # pipe-reader thread. Drain only the terminated owned process.
+            stdout, _ = proc.communicate(timeout=3)
+            output_seen = output_seen or stdout.strip() == b"independent"
     elapsed = time.monotonic() - start
     return {"cache_existed_before": before, "cache_exists_after": cache.is_file() if cache is not None else None,
             "exit_code": code, "effect_verified": effect, "measurement_timed_out": timeout,
             "met_original_3s_budget": code == 0 and effect and not timeout and elapsed < 3,
-            "elapsed_ms": round(elapsed * 1000, 3)}
+            "elapsed_ms": round(elapsed * 1000, 3), "expected_output_seen": output_seen,
+            "timeout_state": state}
 
 
 def compare_startup(output: Path, executable: str) -> dict[str, Any]:

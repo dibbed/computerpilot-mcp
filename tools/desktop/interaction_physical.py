@@ -6,6 +6,7 @@ and an exact owned native child HWND (keyboard focus for edits). It is not a ten
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import time
 from collections.abc import Callable, Iterator
@@ -110,15 +111,25 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settl
     if not target.pid or not target.window_handle or not target.element_handle or not target.process_created:
         raise NotDispatched("interaction_input_scope", "An exact native target HWND is required.")
     try:
-        if (
-            psutil.Process(target.pid).create_time() != target.process_created
-            or windows_session_id(target.pid) != windows_session_id(os.getpid())
-            or foreground_identity() != (target.window_handle, target.pid)
-            or not win32gui.IsWindow(target.element_handle) or not win32gui.IsWindowEnabled(target.element_handle)
-            or not win32gui.IsWindowVisible(target.element_handle)
-            or win32gui.GetAncestor(target.element_handle, 2) != target.window_handle
-            or win32process.GetWindowThreadProcessId(target.element_handle)[1] != target.pid
-        ):
+        reason = None
+        if psutil.Process(target.pid).create_time() != target.process_created:
+            reason = "process_created"
+        elif windows_session_id(target.pid) != windows_session_id(os.getpid()):
+            reason = "session"
+        elif foreground_identity() != (target.window_handle, target.pid):
+            reason = "foreground"
+        elif not win32gui.IsWindow(target.element_handle):
+            reason = "window"
+        elif not win32gui.IsWindowEnabled(target.element_handle):
+            reason = "enabled"
+        elif not win32gui.IsWindowVisible(target.element_handle):
+            reason = "visible"
+        elif win32gui.GetAncestor(target.element_handle, 2) != target.window_handle:
+            reason = "root"
+        elif win32process.GetWindowThreadProcessId(target.element_handle)[1] != target.pid:
+            reason = "owner"
+        if reason is not None:
+            logging.getLogger(__name__).warning("Native foreground predicate rejected: %s", reason)
             raise NotDispatched("interaction_foreground_changed", "Exact owned foreground target identity required.")
         user = _user32()
         thread_id = win32process.GetWindowThreadProcessId(target.window_handle)[0]
@@ -126,15 +137,22 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settl
         info.cbSize = ctypes.sizeof(info)
         user.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GUIThreadInfo)]
         user.GetGUIThreadInfo.restype = wintypes.BOOL
-        if (
-            not user.GetGUIThreadInfo(thread_id, ctypes.byref(info)) or info.active != target.window_handle
-            or (keyboard and info.focus != target.element_handle)
-            or (info.capture and not (settling_drag and info.capture == target.element_handle))
-            or info.menu or info.move or info.flags & 0x1e
-        ):
+        if not user.GetGUIThreadInfo(thread_id, ctypes.byref(info)):
+            reason = "thread_info"
+        elif info.active != target.window_handle:
+            reason = "active"
+        elif keyboard and info.focus != target.element_handle:
+            reason = "keyboard_focus"
+        elif info.capture and not (settling_drag and info.capture == target.element_handle):
+            reason = "source_capture" if info.capture == target.element_handle else "other_capture"
+        elif info.menu or info.move or info.flags & 0x1e:
+            reason = "menu_or_move"
+        if reason is not None:
+            logging.getLogger(__name__).warning("Native foreground predicate rejected: %s", reason)
             raise NotDispatched("interaction_foreground_changed", "Native keyboard focus or window interaction state changed.")
         return not info.capture
     except (OSError, psutil.Error):
+        logging.getLogger(__name__).warning("Native foreground predicate rejected: os_query")
         raise NotDispatched("interaction_foreground_changed", "Native focus could not be established.") from None
 
 
