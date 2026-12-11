@@ -1,7 +1,8 @@
 """Run the foreground qualification with an ordinary interactive token.
 
-Only the hosted CI entrypoint may register a temporary, least-privilege
-Task Scheduler job. No UAC, policy, account or input guard is modified.
+Only the hosted CI entrypoint may launch the fixed qualification worker
+under a verified reduced primary token. No UAC, policy, account or input
+guard is modified.
 """
 from __future__ import annotations
 
@@ -13,11 +14,13 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIUM = 8192
+HIGH = 12288
 LIMIT_SECONDS = 2100
 
 
@@ -71,8 +74,7 @@ def worker(directory: Path, nonce: str) -> int:
         identity = fingerprint()
         if not identity["clean"] or identity["head"] != source:
             raise RuntimeError("Qualification source mismatch")
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("MCP_", "COMPUTERPILOT_", "CP_TEST_", "CP_RUN_"))}
-        env.update(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted", RUNNER_TEMP=str(temp))
+        env = _worker_environment(source, temp)
         stage = "fixture_launch"
         with (directory / "worker.log").open("wb") as stream:
             status = subprocess.run(
@@ -93,72 +95,162 @@ def worker(directory: Path, nonce: str) -> int:
     return status
 
 
-def scheduled_worker(directory: Path, nonce: str) -> int:
-    import pythoncom
-    import win32api
-    from win32com.client import Dispatch
+def _token_rid(token: Any) -> int:
+    import win32security as security
 
-    pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+    sid, _ = security.GetTokenInformation(token, security.TokenIntegrityLevel)
+    return int(sid.GetSubAuthority(sid.GetSubAuthorityCount() - 1))
+
+
+def _privileged_alias(sid: str) -> bool:
+    # Disable all local built-in aliases other than ordinary Users.
+    return sid.startswith("S-1-5-32-") and sid != "S-1-5-32-545"
+
+
+def verify_filtered_token(token: Any, source: Any) -> None:
+    """Check actual OS token facts, not requested privileges or a launch flag."""
+    import win32security as security
+
+    info = security.GetTokenInformation
+    if (_token_rid(token) != MEDIUM or info(token, security.TokenType) != security.TokenPrimary
+            or info(token, security.TokenSessionId) != info(source, security.TokenSessionId)
+            or info(token, security.TokenUser)[0] != info(source, security.TokenUser)[0]
+            or info(token, security.TokenElevation) or info(token, security.TokenUIAccess)
+            or not info(token, security.TokenHasRestrictions)):
+        raise QualificationGuardError("filtered_token_identity_mismatch")
+    for sid, attrs in info(token, security.TokenGroups):
+        if _privileged_alias(security.ConvertSidToStringSid(sid)):
+            if attrs & security.SE_GROUP_ENABLED or not attrs & security.SE_GROUP_USE_FOR_DENY_ONLY:
+                raise QualificationGuardError("filtered_token_privileged_group")
+    if any(security.LookupPrivilegeName(None, luid) != "SeChangeNotifyPrivilege"
+           for luid, _ in info(token, security.TokenPrivileges)):
+        raise QualificationGuardError("filtered_token_privileges_remain")
+
+
+def filter_runner_token(source: Any) -> Any:
+    """Derive a reduced token from our own primary token; never borrow another identity."""
+    import win32security as security
+
+    if _token_rid(source) not in (MEDIUM, HIGH):
+        raise QualificationGuardError("unsupported_runner_integrity")
+    disabled = tuple(
+        (sid, 0) for sid, _ in security.GetTokenInformation(source, security.TokenGroups)
+        if _privileged_alias(security.ConvertSidToStringSid(sid))
+    )
+    token = security.CreateRestrictedToken(source, security.DISABLE_MAX_PRIVILEGE, disabled, (), ())
     try:
-        service = Dispatch("Schedule.Service")
-        service.Connect()
-        folder = service.GetFolder("\\")
-        definition = service.NewTask(0)
-        user = win32api.GetUserNameEx(2)  # NameSamCompatible: current runner identity only.
-        principal = definition.Principal
-        principal.UserId = user
-        principal.LogonType = 3  # TASK_LOGON_INTERACTIVE_TOKEN
-        principal.RunLevel = 0  # TASK_RUNLEVEL_LUA (least privilege)
-        definition.Settings.Enabled = True
-        definition.Settings.AllowDemandStart = True
-        definition.Settings.ExecutionTimeLimit = "PT35M"
-        definition.Settings.DisallowStartIfOnBatteries = False
-        definition.Settings.StopIfGoingOnBatteries = False
-        action = definition.Actions.Create(0)
-        action.Path = sys.executable
-        action.WorkingDirectory = str(ROOT)
-        action.Arguments = subprocess.list2cmdline(
-            ["-B", "-m", "scripts.interaction_hosted_foreground", "--worker", str(directory), "--nonce", nonce]
+        # MIC is decreased (or unchanged), never increased. Do not change UAC,
+        # accounts, desktop ACLs, AppLocker, or the system's security policy.
+        security.SetTokenInformation(token, security.TokenIntegrityLevel,
+                                     (security.ConvertStringSidToSid("S-1-16-8192"), security.SE_GROUP_INTEGRITY))
+        verify_filtered_token(token, source)
+        return token
+    except BaseException:
+        token.Close()
+        raise
+
+
+def _worker_environment(source: str, temp: Path) -> dict[str, str]:
+    # Only the OS/interpreter environment needed by the fixed fixture. In
+    # particular never inherit runner credentials, plugin keys or MCP authority.
+    allowed = {
+        "ALLUSERSPROFILE", "APPDATA", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432",
+        "COMPUTERNAME", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "NUMBER_OF_PROCESSORS", "OS",
+        "PATH", "PATHEXT", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION",
+        "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PUBLIC", "SYSTEMDRIVE", "SYSTEMROOT",
+        "TEMP", "TMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "WINDIR",
+    }
+    env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+    env.update(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted", RUNNER_TEMP=str(temp), CP_SOAK_SHA=source)
+    return env
+
+
+def _worker_result(directory: Path, nonce: str, process_code: int) -> int:
+    data = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+    handoff = json.loads((directory / "handoff.json").read_text(encoding="utf-8"))
+    if (data.get("nonce") != nonce or data.get("source") != handoff["source"]
+            or type(data.get("exit_code")) is not int):
+        raise RuntimeError("Qualification result identity mismatch")
+    print(f"Foreground worker result: {data['exit_code']} ({data.get('reason')})", flush=True)
+    return int(data["exit_code"] != 0 or process_code != 0)
+
+
+def restricted_worker(directory: Path, nonce: str) -> int:
+    """Launch only the fixed hosted fixture in a verified reduced primary token."""
+    import win32api
+    import win32con
+    import win32event
+    import win32process
+    import win32security
+
+    from core.windows_job import WindowsJob
+
+    require_hosted_runner()
+    temp, source, _, session = validate_handoff(
+        json.loads((directory / "handoff.json").read_text(encoding="utf-8")), nonce, directory,
+    )
+    with ExitStack() as stack:
+        original = win32security.OpenProcessToken(
+            win32api.GetCurrentProcess(),
+            win32con.TOKEN_QUERY | win32con.TOKEN_DUPLICATE | win32con.TOKEN_ADJUST_DEFAULT | win32con.TOKEN_ASSIGN_PRIMARY,
         )
-        name = f"ComputerPilotQualification-{nonce}"
-        # TASK_CREATE only, never replace an existing scheduled task.
-        task = folder.RegisterTaskDefinition(name, definition, 2, user, None, 3)
+        stack.callback(original.Close)
+        if _token_rid(original) != HIGH or win32security.GetTokenInformation(original, win32security.TokenSessionId) != session:
+            raise QualificationGuardError("restricted_launcher_identity_mismatch")
+        token = filter_runner_token(original)
+        stack.callback(token.Close)
+        job = WindowsJob.create()
+        stack.callback(job.close)
+        startup = win32process.STARTUPINFO()
+        startup.lpDesktop = "winsta0\\Default"
+        command = subprocess.list2cmdline(
+            [sys.executable, "-B", "-m", "scripts.interaction_hosted_foreground", "--worker", str(directory), "--nonce", nonce]
+        )
+        process, thread, _, _ = win32process.CreateProcessAsUser(
+            token, sys.executable, command, None, None, False,
+            win32con.CREATE_SUSPENDED | win32con.CREATE_UNICODE_ENVIRONMENT,
+            _worker_environment(source, temp), str(ROOT), startup,
+        )
+        stack.callback(process.Close)
+        stack.callback(thread.Close)
+        assigned = False
         try:
-            task.Run("")
-            deadline = time.monotonic() + LIMIT_SECONDS
-            result = directory / "result.json"
-            idle_since: float | None = None
-            while time.monotonic() < deadline:
-                active = task.State in (2, 4)
-                if result.is_file() and not active:
-                    data = json.loads(result.read_text(encoding="utf-8"))
-                    handoff = json.loads((directory / "handoff.json").read_text(encoding="utf-8"))
-                    if (data.get("nonce") != nonce or data.get("source") != handoff["source"]
-                            or type(data.get("exit_code")) is not int):
-                        raise RuntimeError("Qualification result identity mismatch")
-                    print(f"Foreground worker result: {data['exit_code']} ({data.get('reason')})", flush=True)
-                    return int(data["exit_code"] != 0 or task.LastTaskResult != 0)
-                if active:
-                    idle_since = None
-                elif idle_since is None:
-                    idle_since = time.monotonic()
-                elif time.monotonic() - idle_since > 15:
-                    raise RuntimeError("Scheduled qualification ended without a worker receipt")
-                time.sleep(.5)
-            raise RuntimeError("Least-privilege interactive qualification did not settle")
-        finally:
+            job.assign_process_handle(int(process))
+            assigned = True
+            actual = win32security.OpenProcessToken(process, win32con.TOKEN_QUERY)
             try:
-                if task.State in (2, 4):
-                    task.Stop(0)
-                    until = time.monotonic() + 10
-                    while task.State in (2, 4) and time.monotonic() < until:
-                        time.sleep(.25)
-                    if task.State in (2, 4):
-                        raise RuntimeError("Scheduled qualification cleanup is unresolved")
+                verify_filtered_token(actual, original)
             finally:
-                folder.DeleteTask(name, 0)
-    finally:
-        pythoncom.CoUninitialize()
+                actual.Close()
+            print("Verified reduced worker token: medium integrity, same user/session, no elevation or UIAccess.", flush=True)
+            if win32process.ResumeThread(thread) != 1:
+                raise RuntimeError("Restricted qualification worker did not resume exactly once")
+            if win32event.WaitForSingleObject(process, LIMIT_SECONDS * 1000) != win32event.WAIT_OBJECT_0:
+                raise RuntimeError("Restricted qualification did not settle")
+            if job.active_process_count():
+                raise RuntimeError("Restricted qualification left owned descendants")
+            return _worker_result(directory, nonce, win32process.GetExitCodeProcess(process))
+        finally:
+            # Assignment and token validation happen while suspended. On any
+            # failure terminate the exact owned tree, or the not-yet-run child.
+            if assigned:
+                if job.active_process_count() and not job.terminate():
+                    raise RuntimeError("Restricted qualification termination failed")
+                until = time.monotonic() + 10
+                while job.active_process_count() and time.monotonic() < until:
+                    time.sleep(.05)
+                if job.active_process_count():
+                    raise RuntimeError("Restricted qualification cleanup is unresolved")
+            else:
+                win32process.TerminateProcess(process, 1)
+            if win32event.WaitForSingleObject(process, 10000) != win32event.WAIT_OBJECT_0:
+                raise RuntimeError("Restricted qualification worker cleanup is unresolved")
+
+
+def require_hosted_runner() -> None:
+    if (sys.platform != "win32" or not __debug__ or os.getenv("GITHUB_ACTIONS") != "true"
+            or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
+        raise RuntimeError("Only a disposable hosted CI runner may launch a qualification worker")
 
 
 def main() -> int:
@@ -167,15 +259,13 @@ def main() -> int:
     parser.add_argument("--nonce")
     parser.add_argument("--backend", choices=("python", "rust"))
     args = parser.parse_args()
-    if sys.platform != "win32" or not __debug__:
-        raise RuntimeError("Windows qualification only")
+    require_hosted_runner()
     if args.worker is not None:
         if args.nonce is None or args.backend is not None:
             raise ValueError("Invalid worker arguments")
         return worker(args.worker.resolve(), args.nonce)
-    if (args.backend is None or args.nonce is not None or os.getenv("GITHUB_ACTIONS") != "true"
-            or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
-        raise RuntimeError("Only a disposable hosted CI runner may register a qualification task")
+    if args.backend is None or args.nonce is not None:
+        raise ValueError("Invalid launcher arguments")
     from scripts.interaction_acceptance import fingerprint
     from tools.desktop.interaction_adapter import windows_session_id
     from tools.desktop.interaction_physical import integrity, require_default_desktop
@@ -197,7 +287,11 @@ def main() -> int:
     level = integrity(os.getpid())
     print(f"Hosted runner integrity RID: {level}", flush=True)
     try:
-        return worker(directory, nonce) if level == MEDIUM else scheduled_worker(directory, nonce)
+        if level == MEDIUM:
+            return worker(directory, nonce)
+        if level == HIGH:
+            return restricted_worker(directory, nonce)
+        raise QualificationGuardError("unsupported_runner_integrity")
     finally:
         log = directory / "worker.log"
         if log.is_file():
