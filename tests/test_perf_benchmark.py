@@ -276,7 +276,14 @@ def test_production_benchmark_does_not_write_parent_timing_log(tmp_path: Path, m
 
     def simulated_run(*args: Any, **kwargs: Any) -> dict[str, Any]:
         timings.record_timing("benchmark-test", 1)
-        return {"exit_code": 0, "stdout": {"text": json.dumps({"workers_cleaned": True, "cases": {}})}}
+        variants = ["direct", "direct_parallel2", "direct_parallel4", "batch1", "batch2", "batch4"]
+        if perf_benchmark.shutil.which("pwsh") or perf_benchmark.shutil.which("powershell"):
+            variants.append("powershell")
+        cases = {f"{count}/{variant}": {"status": "ok", "comparable": True, "count": 1, "errors": 0, "samples": [{}]}
+                 for count in (1, 4, 8, 16) for variant in variants}
+        details = {"workers_cleaned": True, "cases": cases, "transport": "memory", "warmups": 5, "repeats": 1}
+        return {"exit_code": 0, "ok": True, "timed_out": False, "capture_complete": True,
+                "stdout": {"text": json.dumps(details)}}
 
     monkeypatch.setattr(perf_benchmark, "run_bounded", simulated_run)
     result = perf_benchmark._exec_cost_once(1, False, suite="native_batch_production")
@@ -395,6 +402,42 @@ def test_exec_cost_timeout_scales_with_warmups_and_cases(monkeypatch: pytest.Mon
     finally:
         assert retained.parent.resolve() == Path(perf_benchmark.tempfile.gettempdir()).resolve()
         shutil.rmtree(retained)
+
+
+@pytest.mark.parametrize(("timed_out", "complete", "expected"), [
+    (True, True, "isolated_benchmark_timeout"),
+    (False, False, "isolated_benchmark_capture_incomplete"),
+])
+def test_exec_cost_never_accepts_zero_exit_without_timely_complete_capture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, timed_out: bool, complete: bool, expected: str,
+) -> None:
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    result = {"exit_code": 0, "ok": False, "timed_out": timed_out, "capture_complete": complete,
+              "stdout": {"text": json.dumps({"workers_cleaned": True, "cases": {}})}, "stderr": {"text": ""}}
+    monkeypatch.setattr(perf_benchmark, "run_bounded", lambda *a, **k: result)
+    report = perf_benchmark._exec_cost_once(1, False)
+    assert report["status"] == "error" and report["comparable"] is False
+    assert report["error"] == expected
+    assert Path(report["retained_fixture"]).is_dir()
+
+
+@pytest.mark.parametrize("cases", [{}, {"read/native": {"status": "ok", "count": 1, "errors": 0}}])
+def test_exec_cost_does_not_accept_incomplete_case_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cases: dict[str, Any],
+) -> None:
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    details = {"workers_cleaned": True, "warmups": 5, "repeats": 1,
+               "job_cases_enabled": False, "powershell_available": False, "cases": cases}
+    result = {"exit_code": 0, "ok": True, "timed_out": False, "capture_complete": True,
+              "stdout": {"text": json.dumps(details)}, "stderr": {"text": ""}}
+    monkeypatch.setattr(perf_benchmark, "run_bounded", lambda *a, **k: result)
+    with pytest.raises(RuntimeError, match="cleanup or correctness is unverified"):
+        perf_benchmark._exec_cost_once(1, False)
+    assert len(list(tmp_path.glob("computerpilot-exec-cost-*/source"))) == 1
 
 
 @pytest.mark.parametrize("repeats", [0, 101])

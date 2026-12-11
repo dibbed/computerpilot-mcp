@@ -112,11 +112,19 @@ def verify_filtered_token(token: Any, source: Any) -> None:
     import win32security as security
 
     info = security.GetTokenInformation
-    if (_token_rid(token) != MEDIUM or info(token, security.TokenType) != security.TokenPrimary
-            or info(token, security.TokenSessionId) != info(source, security.TokenSessionId)
-            or info(token, security.TokenUser)[0] != info(source, security.TokenUser)[0]
-            or info(token, security.TokenElevation) or info(token, security.TokenUIAccess)
-            or not info(token, security.TokenHasRestrictions)):
+    facts = {
+        "integrity": _token_rid(token) == MEDIUM,
+        "primary": info(token, security.TokenType) == security.TokenPrimary,
+        "session": info(token, security.TokenSessionId) == info(source, security.TokenSessionId),
+        "user": info(token, security.TokenUser)[0] == info(source, security.TokenUser)[0],
+        "elevation": not bool(info(token, security.TokenElevation)),
+        "ui_access": not bool(info(token, security.TokenUIAccess)),
+        "restrictions": bool(info(token, security.TokenHasRestrictions)),
+    }
+    rejected = [name for name, valid in facts.items() if not valid]
+    if rejected:
+        # Fixed predicates only; never log SIDs, account names or token handles.
+        print("Rejected reduced token predicates: " + ",".join(rejected), flush=True)
         raise QualificationGuardError("filtered_token_identity_mismatch")
     for sid, attrs in info(token, security.TokenGroups):
         if _privileged_alias(security.ConvertSidToStringSid(sid)):
@@ -127,8 +135,11 @@ def verify_filtered_token(token: Any, source: Any) -> None:
         raise QualificationGuardError("filtered_token_privileges_remain")
 
 
-def filter_runner_token(source: Any) -> Any:
-    """Derive a reduced token from our own primary token; never borrow another identity."""
+# SDK LUA_TOKEN is not exported by all pywin32 builds.
+_LUA_TOKEN = 0x4
+
+
+def _create_reduced_token(source: Any, *, lua: bool) -> Any:
     import win32security as security
 
     if _token_rid(source) not in (MEDIUM, HIGH):
@@ -137,17 +148,70 @@ def filter_runner_token(source: Any) -> Any:
         (sid, 0) for sid, _ in security.GetTokenInformation(source, security.TokenGroups)
         if _privileged_alias(security.ConvertSidToStringSid(sid))
     )
-    token = security.CreateRestrictedToken(source, security.DISABLE_MAX_PRIVILEGE, disabled, (), ())
+    # Explicit Windows limited-user filtering, never SANDBOX_INERT.
+    flags = security.DISABLE_MAX_PRIVILEGE | (_LUA_TOKEN if lua else 0)
+    token = security.CreateRestrictedToken(source, flags, disabled, (), ())
     try:
         # MIC is decreased (or unchanged), never increased. Do not change UAC,
         # accounts, desktop ACLs, AppLocker, or the system's security policy.
         security.SetTokenInformation(token, security.TokenIntegrityLevel,
                                      (security.ConvertStringSidToSid("S-1-16-8192"), security.SE_GROUP_INTEGRITY))
+        return token
+    except BaseException:
+        token.Close()
+        raise
+
+
+def filter_runner_token(source: Any) -> Any:
+    """Derive and verify our own primary token; never borrow another identity."""
+    token = _create_reduced_token(source, lua=_token_rid(source) == HIGH)
+    try:
         verify_filtered_token(token, source)
         return token
     except BaseException:
         token.Close()
         raise
+
+
+def probe_hosted_token() -> int:
+    """Compare the historical and current token filters on the same hosted OS.
+
+    Only token handles are created; no child process or input can be launched.
+    The legacy filter is diagnostic evidence, never a fallback for execution.
+    """
+    import win32api
+    import win32con
+    import win32security
+
+    require_hosted_runner()
+    with ExitStack() as stack:
+        source = win32security.OpenProcessToken(
+            win32api.GetCurrentProcess(),
+            win32con.TOKEN_QUERY | win32con.TOKEN_DUPLICATE | win32con.TOKEN_ADJUST_DEFAULT | win32con.TOKEN_ASSIGN_PRIMARY,
+        )
+        stack.callback(source.Close)
+        level = _token_rid(source)
+        print(f"Token-only probe source RID: {level}", flush=True)
+        if level == HIGH:
+            try:
+                legacy = _create_reduced_token(source, lua=False)
+                try:
+                    verify_filtered_token(legacy, source)
+                finally:
+                    legacy.Close()
+            except Exception as exc:
+                # The probe only records controlled status, never raw exception
+                # text, SIDs, privileges, account names or handle contents.
+                reason = exc.reason if isinstance(exc, QualificationGuardError) else type(exc).__name__
+                print(f"Legacy non-LUA filter rejected: {reason}", flush=True)
+            else:
+                print("Legacy non-LUA filter passed token predicates", flush=True)
+        current = filter_runner_token(source)
+        try:
+            print("Current token filter passed all predicates", flush=True)
+        finally:
+            current.Close()
+    return 0
 
 
 def _worker_environment(source: str, temp: Path) -> dict[str, str]:
@@ -258,12 +322,22 @@ def main() -> int:
     parser.add_argument("--worker", type=Path)
     parser.add_argument("--nonce")
     parser.add_argument("--backend", choices=("python", "rust"))
+    parser.add_argument("--probe-token", action="store_true", help="Hosted CI token-only diagnostic; no input")
     args = parser.parse_args()
     require_hosted_runner()
     if args.worker is not None:
-        if args.nonce is None or args.backend is not None:
+        if args.nonce is None or args.backend is not None or args.probe_token:
             raise ValueError("Invalid worker arguments")
         return worker(args.worker.resolve(), args.nonce)
+    if args.probe_token:
+        if args.backend is not None or args.nonce is not None:
+            raise ValueError("Invalid token probe arguments")
+        from scripts.interaction_acceptance import fingerprint
+
+        identity = fingerprint()
+        if not identity["clean"] or identity["head"] != os.environ["CP_SOAK_SHA"]:
+            raise RuntimeError("Qualification source mismatch")
+        return probe_hosted_token()
     if args.backend is None or args.nonce is not None:
         raise ValueError("Invalid launcher arguments")
     from scripts.interaction_acceptance import fingerprint

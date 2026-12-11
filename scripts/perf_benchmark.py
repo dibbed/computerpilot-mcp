@@ -3013,6 +3013,41 @@ def _native_batch_worker(
             "production_batch_counters_final": batch_counters, "production_claims_final": claims, "cases": cases}
 
 
+def _benchmark_evidence_complete(
+    details: Any, *, suite: str, repeats: int, include_jobs: bool, transport: str,
+) -> bool:
+    """The owned worker must report every expected case and measured sample."""
+    if not isinstance(details, dict) or details.get("workers_cleaned") is not True:
+        return False
+    powershell = bool(shutil.which("pwsh") or shutil.which("powershell"))
+    if suite == "exec_cost":
+        if details.get("powershell_available") is not powershell or details.get("job_cases_enabled") is not include_jobs:
+            return False
+        variants = ("native", "python", "powershell") if powershell else ("native", "python")
+        expected = {f"{workload}/{variant}" for workload in ("read", "search") for variant in variants}
+        expected.update(("edit/sequential", "edit/patch"))
+        if include_jobs:
+            expected.update(f"{workload}/{variant}" for workload in ("short", "medium") for variant in ("direct", "job"))
+    else:
+        if details.get("transport") != transport:
+            return False
+        batch_variants = ["direct", "direct_parallel2", "direct_parallel4", "batch1", "batch2", "batch4"]
+        if transport == "memory" and powershell:
+            batch_variants.append("powershell")
+        expected = {f"{count}/{variant}" for count in (1, 4, 8, 16) for variant in batch_variants}
+    cases = details.get("cases")
+    return (
+        type(details.get("warmups")) is int and details["warmups"] == 5
+        and type(details.get("repeats")) is int and details["repeats"] == repeats
+        and isinstance(cases, dict) and set(cases) == expected
+        and all(isinstance(case, dict) and case.get("status") == "ok" and case.get("comparable") is True
+                and type(case.get("count")) is int and case["count"] == repeats
+                and type(case.get("errors")) is int and case["errors"] == 0
+                and isinstance(case.get("samples"), list) and len(case["samples"]) == repeats
+                for case in cases.values())
+    )
+
+
 def _exec_cost_once(
     repeats: int, include_jobs: bool, *, suite: Literal["exec_cost", "native_batch", "native_batch_production"] = "exec_cost",
     native_batch_transport: Literal["memory", "stdio", "http"] = "memory", native_batch_rtt_ms: int = 0,
@@ -3083,22 +3118,32 @@ def _exec_cost_once(
                 env=env,
                 delivery="inline",
             )
-        if result["exit_code"] != 0:
+        if (result.get("ok") is not True or result.get("timed_out") is not False
+                or result.get("capture_complete") is not True or result["exit_code"] != 0
+                or result.get("stdout", {}).get("truncated") is True):
+            if result.get("timed_out"):
+                error = "isolated_benchmark_timeout"
+            elif result["exit_code"] == 0 and (result.get("capture_complete") is not True
+                                               or result.get("stdout", {}).get("truncated") is True):
+                error = "isolated_benchmark_capture_incomplete"
+            else:
+                error = "isolated_benchmark_failed"
             return {
                 "name": suite, "status": "error", "comparable": False,
-                "error": "isolated_benchmark_timeout" if result.get("timed_out") else "isolated_benchmark_failed",
+                "error": error,
                 "timed_out": bool(result.get("timed_out")),
+                "capture_complete": result.get("capture_complete") is True,
                 "exit_code": result["exit_code"],
                 "timeout_sec": timeout_sec,
                 "retained_fixture": str(temporary),
             }
         details = json.loads(result["stdout"]["text"])
-        cleanup_verified = details.get("workers_cleaned") is True and all(
-            case.get("status") == "ok" for case in details["cases"].values()
+        cleanup_verified = _benchmark_evidence_complete(
+            details, suite=suite, repeats=repeats, include_jobs=include_jobs, transport=native_batch_transport,
         )
         if not cleanup_verified:
             raise RuntimeError("Isolated benchmark cleanup or correctness is unverified; fixture retained.")
-        return {"name": suite, "status": "ok", "source_manifest_sha256": fingerprint, "source_files": len(manifest), **details}
+        return {**details, "name": suite, "status": "ok", "source_manifest_sha256": fingerprint, "source_files": len(manifest)}
 
     finally:
         if cleanup_verified:

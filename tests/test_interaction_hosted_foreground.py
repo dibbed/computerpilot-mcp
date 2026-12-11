@@ -150,6 +150,81 @@ def test_real_filtered_token_is_medium_non_elevated_without_gui() -> None:
         token.Close()
 
 
+def test_high_runner_filter_requests_lua_and_removes_privileges(monkeypatch: pytest.MonkeyPatch) -> None:
+    flags_seen: list[int] = []
+
+    class Token:
+        def Close(self) -> None:
+            pass
+
+    original, reduced = Token(), Token()
+
+    def create(source: Token, flags: int, disabled: tuple[Any, ...], delete: Any, restrict: Any) -> Token:
+        assert source is original
+        assert disabled == (("S-1-5-32-544", 0),)
+        assert not delete and not restrict
+        flags_seen.append(flags)
+        return reduced
+
+    def verify(token: Token, source: Token) -> None:
+        assert token is reduced and source is original
+        # The high-integrity runner needs the OS's explicit LUA filtering,
+        # not just manual privilege deletion and a lower integrity label.
+        if flags_seen != [5]:
+            raise hosted.QualificationGuardError("filtered_token_elevation")
+
+    security = SimpleNamespace(
+        TokenGroups=2, TokenIntegrityLevel=25, SE_GROUP_INTEGRITY=32, DISABLE_MAX_PRIVILEGE=1,
+        GetTokenInformation=lambda *_: [("S-1-5-32-544", 4), ("S-1-5-32-545", 4)],
+        ConvertSidToStringSid=lambda sid: sid, ConvertStringSidToSid=lambda sid: sid,
+        SetTokenInformation=lambda *_: None, CreateRestrictedToken=create,
+    )
+    monkeypatch.setitem(sys.modules, "win32security", security)
+    monkeypatch.setattr(hosted, "_token_rid", lambda _: 12288)
+    monkeypatch.setattr(hosted, "verify_filtered_token", verify)
+    assert hosted.filter_runner_token(original) is reduced
+
+
+@pytest.mark.parametrize("current_passes", [True, False])
+def test_hosted_token_probe_compares_without_launching(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], current_passes: bool,
+) -> None:
+    closed: list[str] = []
+
+    class Token:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def Close(self) -> None:
+            closed.append(self.name)
+
+    original, legacy, current = (Token(name) for name in ("source", "legacy", "current"))
+    monkeypatch.setattr(hosted, "require_hosted_runner", lambda: None)
+    monkeypatch.setattr(hosted, "_token_rid", lambda _: 12288)
+    monkeypatch.setattr(hosted, "_create_reduced_token", lambda source, *, lua: current if lua else legacy)
+
+    def verify(token: Token, source: Token) -> None:
+        assert source is original
+        if token is legacy or not current_passes:
+            raise hosted.QualificationGuardError("filtered_token_identity_mismatch")
+
+    monkeypatch.setattr(hosted, "verify_filtered_token", verify)
+    monkeypatch.setattr(hosted.subprocess, "run", lambda *a, **k: pytest.fail("A probe must never launch a process"))
+    monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(GetCurrentProcess=lambda: 1))
+    monkeypatch.setitem(sys.modules, "win32con", SimpleNamespace(
+        TOKEN_QUERY=8, TOKEN_DUPLICATE=2, TOKEN_ADJUST_DEFAULT=128, TOKEN_ASSIGN_PRIMARY=1,
+    ))
+    monkeypatch.setitem(sys.modules, "win32security", SimpleNamespace(OpenProcessToken=lambda *_: original))
+    if current_passes:
+        assert hosted.probe_hosted_token() == 0
+        assert "Current token filter passed" in capsys.readouterr().out
+    else:
+        with pytest.raises(hosted.QualificationGuardError):
+            hosted.probe_hosted_token()
+        assert "Current token filter passed" not in capsys.readouterr().out
+    assert closed == ["legacy", "current", "source"]
+
+
 @pytest.mark.parametrize(("field", "value", "reason"), [
     ("TokenSessionId", 2, "filtered_token_identity_mismatch"),
     ("TokenUser", ("other", 0), "filtered_token_identity_mismatch"),
