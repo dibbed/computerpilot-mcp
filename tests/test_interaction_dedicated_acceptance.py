@@ -117,3 +117,13 @@ def test_foreground_runner_stops_after_skip_and_drains_owned_process(
         run_foreground(tmp_path, {})
     assert calls == ["spawn", "wait", "closed"]
     assert not (tmp_path / "junit.xml").exists()
+    evidence = tmp_path / "junit-parts" / "00.result.json"
+    assert evidence.is_file()
+    import json
+
+    result = json.loads(evidence.read_text(encoding="utf-8"))
+    assert result["nodeid"] == nodes[0]
+    assert result["exit_code"] == 0
+    assert result["cleanup_complete"] is True
+    assert result["verdict"] == "failed"
+    assert result["reason"] == "junit_validation"

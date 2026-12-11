@@ -168,6 +168,9 @@ jobs:
             ${{ runner.temp }}/cp-interaction-soak/events.jsonl
             ${{ runner.temp }}/cp-interaction-soak/validation.json
             ${{ runner.temp }}/cp-interaction-foreground/junit.xml
+            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.xml
+            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.result.json
+            ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.log
             ${{ runner.temp }}/cp-interaction-foreground/report.json
             ${{ runner.temp }}/cp-soak-wheel.json
             ${{ runner.temp }}/cp-foreground-launch-*/result.json

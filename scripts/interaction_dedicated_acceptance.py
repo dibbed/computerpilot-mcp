@@ -73,27 +73,44 @@ def run_foreground(output: Path, env: dict[str, str]) -> None:
     xmls = []
     for index, node in enumerate(nodes):
         xml = parts / f"{index:02d}.xml"
-        with (parts / f"{index:02d}.log").open("xb") as log:
-            proc = spawn_owned_process(
-                [*base, "--tb=short", node, f"--basetemp={fixtures / str(index)}", f"--junitxml={xml}"],
-                cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                creationflags=0, require_native=True,
-            )
-            try:
-                code = proc.wait(timeout=120)
-            finally:
-                proc.close_ownership()
-        if proc.poll() is None or code != 0:
-            raise RuntimeError("Foreground trial failed or owned cleanup is incomplete; stop without retry")
-        # A skip or uncertain fixture cannot be treated as success. Do not
-        # run another physical trial after an unresolved result.
-        check_junit(xml, 1)
-        case, = ET.parse(xml).getroot().findall(".//testcase")
-        file, name = node.split("::", 1)
-        if case.get("classname") != file[:-3].replace("/", ".") or case.get("name") != name:
-            raise ValueError("Foreground trial evidence identity mismatch")
-        xmls.append(xml)
-        print(f"Verified independent foreground trial {index + 1}/24", flush=True)
+        receipt: dict[str, Any] = {
+            "nodeid": node, "exit_code": None, "cleanup_complete": False,
+            "verdict": "failed", "reason": "launch",
+        }
+        try:
+            with (parts / f"{index:02d}.log").open("xb") as log:
+                proc = spawn_owned_process(
+                    [*base, "--tb=short", node, f"--basetemp={fixtures / str(index)}", f"--junitxml={xml}"],
+                    cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                    creationflags=0, require_native=True,
+                )
+                try:
+                    receipt["reason"] = "wait"
+                    code = proc.wait(timeout=120)
+                    receipt["exit_code"] = code
+                finally:
+                    proc.close_ownership()
+                    receipt["cleanup_complete"] = proc.poll() is not None
+            receipt["reason"] = "process_result"
+            if not receipt["cleanup_complete"] or code != 0:
+                raise RuntimeError("Foreground trial failed or owned cleanup is incomplete; stop without retry")
+            # A skip or uncertain fixture cannot be treated as success. Do not
+            # run another physical trial after an unresolved result.
+            receipt["reason"] = "junit_validation"
+            check_junit(xml, 1)
+            case, = ET.parse(xml).getroot().findall(".//testcase")
+            file, name = node.split("::", 1)
+            if case.get("classname") != file[:-3].replace("/", ".") or case.get("name") != name:
+                raise ValueError("Foreground trial evidence identity mismatch")
+            xmls.append(xml)
+            receipt.update(verdict="passed", reason="complete")
+            print(f"Verified independent foreground trial {index + 1}/24", flush=True)
+        finally:
+            # Preserve a bounded, machine-readable receipt even if a failed
+            # trial never emits JUnit. The raw fixture log/XML are separate.
+            (parts / f"{index:02d}.result.json").write_text(json.dumps(receipt), encoding="utf-8")
+            if receipt["verdict"] != "passed":
+                print(f"Foreground trial stopped: {json.dumps(receipt)}", flush=True)
     combine_junit(xmls, output / "junit.xml")
 
 
