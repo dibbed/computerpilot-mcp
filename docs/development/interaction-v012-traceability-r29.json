@@ -17,7 +17,8 @@
     "head": "53de49b",
     "pushed_ff_from": "3ab1495bb190900f3e3da0046b3c37e98eaf8910",
     "complexity_budget": "33 existing high-complexity functions, 0 regressions",
-    "status": "PUSHED_FOR_PR_CI"
+    "status": "CI_ALL_15_GREEN_READY_FOR_MERGE",
+    "ci_15_of_15": "success"
   },
   "verified_test_runs": {
     "static_gates": {
@@ -115,6 +116,20 @@
         "in_progress": 7,
         "failed": 0
       }
+    },
+    "pr132_hotfix_53de49bd1e": {
+      "total": 15,
+      "completed_success": 15,
+      "failed": 0
+    },
+    "pr130_ci_894e2e72fb_diagnosis": {
+      "total": 20,
+      "passed": 15,
+      "failed": 5,
+      "root_causes": [
+        "tests/test_interaction_holdout_corpus_native.py:170 called NativeUIABackend() unconditionally on Linux across 4 Linux CI jobs",
+        "tests/test_document_foundation.py:90/103 hit 3s Future.result TimeoutError under Windows Python 3.11 CI load while sharing session SQLite workflows.sqlite3"
+      ]
     }
   },
   "file_sha256": {
@@ -150,7 +165,10 @@
     "tests/test_interaction_desktop_admission.py": "a0e24e8fbb5c9475a765b526857e5945fe7f1e19d731c9c19d19d284b5c87f30",
     "docs/security/DEPENDENCY-AUDIT-2026-12-07.md": "5716e1cc3e2c2b43bdec6235369725a4a9697772ccdd856dcb799bd69cf20701",
     "docs/security/INTERACTION-V012-REVIEW-PACKAGE.md": "0cf2271e380c33406c248863387eec2d020570c768a0a22d05a47a433af31abd",
-    "docs/security/evidence/2026-12-11/osv-python311-r29.json": "a3fa8f87805db09d4c1ab5019105c12e2484d8c2d9dd77e94b0924e5f4e3278e"
+    "docs/security/evidence/2026-12-11/osv-python311-r29.json": "a3fa8f87805db09d4c1ab5019105c12e2484d8c2d9dd77e94b0924e5f4e3278e",
+    "tests/test_interaction_holdout_corpus_native.py": "377eb0f27565be15904450d70bc6e7f59972e9602c1e88e7535c4b775a7e733a",
+    "tests/test_document_foundation.py": "26ef490501e8243ea0805419b8232fafcd739081909c77d7c0100f82581388db",
+    "docs/troubleshooting.md": "17be8a83f31b072096918673b07aecc064caa8edc67357fdc16cb92b6664776a"
   },
   "requirements_count": 91,
   "formal_cases_count": 60,
@@ -2279,6 +2297,6 @@
     "formal_release_ready": false
   },
   "followup_source_count": 613,
-  "followup_source_sha256": "27def40bf53225371a9e57668e404a8d7b7c6bc5758088dc7dba100a2b55c8c5",
+  "followup_source_sha256": "2d29ad8fe824ed3671345f95823ed51ad840203da89de9127cf7f31e75c77674",
   "followup_production_code_unchanged_from": "f569933c694b41e6b6d3fc5798b1031e5f701740"
 }

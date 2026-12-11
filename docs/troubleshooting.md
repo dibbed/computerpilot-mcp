@@ -299,6 +299,12 @@ Most generated stores have age/count/byte/TTL limits. Do not delete `.agent_stat
 
 Version 0.9.0 migrates workflow schema 6 to 11 and job schema 3 to 4. Reusing that state with 0.8.0 is not supported. Drain all sharing processes, preserve journals/backups and use compatible binaries, or restore a consistent matching pre-upgrade state backup. Never delete claims, reset schema numbers or clear unresolved operations to force startup. See [upgrade and rollback](V0.9.0-RELEASE-NOTES.md#upgrade-and-rollback).
 
+## Interaction journal reports `interaction_receipt_limit`
+
+Each operation-recovery journal epoch enforces `MAX_INTERACTION_REQUESTS = 4096` durable interaction identities so replay detection cannot be silently evicted or recycled (`OperationRecoveryJournal._reserve_interaction`). When an epoch fills up, new dispatches fail closed with `interaction_receipt_limit`.
+
+Before retiring or rotating a saturated journal, stop active writers and inspect `OPERATION_RECOVERY.interaction_epoch_status()`. Rotate or archive the journal only after `unresolved_interactions == 0` (`safe_to_retire: true`); never truncate or delete a journal containing unresolved (`uncertain` or `may_have_dispatched`) entries.
+
 ## Before opening an issue
 
 Include:

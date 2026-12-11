@@ -167,7 +167,9 @@ def test_uia_cache_request_reduces_per_child_com_accessors() -> None:
                 object.__getattribute__(self, "_c")["props"] += 1
             return object.__getattribute__(self, name)
 
-    backend = NativeUIABackend()
+    # properties() and semantic_observation_properties() read MockElement
+    # attributes without COM; avoid Windows-only __init__ on Linux CI.
+    backend = NativeUIABackend() if os.name == "nt" else NativeUIABackend.__new__(NativeUIABackend)
     elem_full = MockElement(full_calls)
     elem_compact = MockElement(compact_calls)
     backend.properties(elem_full)

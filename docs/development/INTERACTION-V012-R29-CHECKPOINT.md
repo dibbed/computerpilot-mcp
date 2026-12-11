@@ -4,7 +4,7 @@
 **Branch:** `feat/unified-interaction-v012` (`.worktrees/interaction-v012`)
 **Base HEAD / Tree (pre-R29 commit):** `0546dc6f9253c3b0973ce1085d846a849266b53c` (`af123c4ec6690d6fd083830afbb961769cb1526c`)
 **R29 Formal-Run Code/Test Fingerprint:** `source_count = 613`, `source_sha256 = 414b61f8020d8a10e503445724f520ada2dece8838a2ae6d1853fb759ae802f7`
-**R29 Follow-Up Test/Docs Fingerprint (production runtime unchanged from `f569933`):** `source_count = 613`, `source_sha256 = 27def40bf53225371a9e57668e404a8d7b7c6bc5758088dc7dba100a2b55c8c5`
+**R29 Follow-Up Test/Docs Fingerprint (production runtime unchanged from `f569933`):** `source_count = 613`, `source_sha256 = 2d29ad8fe824ed3671345f95823ed51ad840203da89de9127cf7f31e75c77674`
 **Manifest SHA-256 (`docs/development/interaction-v012-acceptance.json`):** `859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb` (`60` cases × `3` repetitions, unmodified)
 **Complexity Budget SHA-256 (`docs/development/complexity-budget.json`):** `ee487ba96c1be2cdc67399d3dba3efd0808ea35a14809bc2911879e0d1c34417` (`34` entries, unmodified; `0` regressions)
 **Native Wheel (`computerpilot_native-0.1.0-cp311-abi3-win_amd64.whl`):** Wheel SHA-256 `ba6fb59b9908fb97da3fce39b69b4bedead51a00c27cd7811281ace9179233c6`; `.pyd` SHA-256 `3bcf3b953772dbc225db21c37763c868940689e4c5cd760dbe178b839ff6c044`
@@ -18,7 +18,7 @@
 - Reconciled commit `53de49b` cleanly on top of remote `3ab1495` (identical trees `371cbac8`, fast-forward push with no force-push):
   - Extracted `_watch_runtime()` from `Supervisor.run()` in `scripts/supervisor.py` (complexity budget verified at `33 existing high-complexity functions, 0 regressions`).
   - Added strict Windows venv launcher vs `sys._base_executable` verification in `_matches_managed_runtime` and Windows parent-PID reuse regression coverage (`test_orphan_parent_exited_handles_pid_reuse_and_self_or_init_pid`) in `tests/test_supervisor.py`.
-  - Verified with `git diff --check`, `ruff check .`, `mypy` (`3` files), `main.py --check` (`157` tools), `scripts.health_check --json`, `scripts.workflow_soak` (`30` workflows, `0` leaked leases), and supervisor/transport/recovery pytest (`225 passed, 1 skipped` [`test_stale_claim_recovery.py:566` POSIX SIGKILL], `0 failed`).
+  - Verified locally (`git diff --check`, `ruff check .`, `mypy`, `scripts.complexity_budget`, `main.py --check`, `health_check`, `workflow_soak`, `225 passed, 1 skipped`) and confirmed **15/15 GitHub Actions checks passed** on exact pushed SHA `53de49bd1e` (`Release Gate`, `Test & Validate` Linux/Windows Python 3.11/3.12, `package`, `verify-bundle` ×4, `verify-wheel` ×4).
   - **Main checkout (`main`, `d645328`):** Kept strictly read-only and unmodified throughout (`scripts/supervisor.py` and `tests/test_supervisor.py` pre-existing edits untouched).
 
 ### Feature Work (`feat/unified-interaction-v012` in `.worktrees/interaction-v012`)
@@ -41,7 +41,10 @@
    - Expanded `tests/test_interaction_launch_discovery.py` with PID-reuse (pre-verify & TOCTOU post-verify `process_created` drift), `session_id == 0` / cross-session mismatch, and `DesktopAttach` attach tests against `verify_window` (`2` tests total).
    - Expanded `tests/test_interaction_desktop_admission.py` with real SQLite `WorkflowStore` quarantine verification on `process_cleanup_incomplete` (`quarantined_resource_request_count == 1`) and subsequent `NotDispatched("resource_quarantined")` refusal (`5` tests total; `7 passed` in both `python` and `rust` modes).
    - Executed live `python -m scripts.audit_locked_dependencies --lock uv.lock` (`59` locked packages, `0` matched advisories at `2026-12-10T21:08:22+00:00`), archived at [`../security/evidence/2026-12-11/osv-python311-r29.json`](../security/evidence/2026-12-11/osv-python311-r29.json), and updated [`../security/DEPENDENCY-AUDIT-2026-12-07.md`](../security/DEPENDENCY-AUDIT-2026-12-07.md) and [`../security/INTERACTION-V012-REVIEW-PACKAGE.md`](../security/INTERACTION-V012-REVIEW-PACKAGE.md).
-   - Recorded GitHub Actions pre-followup CI snapshot: PR #132 (`53de49b`) `13/15` green (`2` Windows `Test & Validate` jobs running, `0` failed); PR #130 (`f569933`) `13/20` green including `Native kernels (ubuntu-latest/windows-latest)`, `Release Gate (Linux/Windows)`, `verify-wheel` ×4, `verify-bundle` ×4, `package` (`0` failed; `Native acceptance` ×3 and `Test & Validate` ×4 still running when followup committed).
+   - Recorded GitHub Actions verification & cross-platform fixes:
+     - **PR #132 (`53de49bd1e`):** **15/15 checks passed**.
+     - **PR #130 (`894e2e72fb`, `15/20` green, `5` failed):** Fixed (1) `tests/test_interaction_holdout_corpus_native.py:170` unconditional `NativeUIABackend()` instantiation failing on `Native acceptance (linux-amd64)`, `Native acceptance (linux-arm64)`, and `Test & Validate (Linux, 3.11/3.12)` via `NativeUIABackend() if os.name == "nt" else NativeUIABackend.__new__(NativeUIABackend)`; and (2) `tests/test_document_foundation.py` (`test_document_write_lock_serializes_same_target_and_allows_independent_targets`) `TimeoutError` under `Test & Validate (Windows, 3.11)` by isolating `config.SETTINGS` & `common.SETTINGS` (`state_dir=tmp_path`) and extending thread/barrier timeouts to `10s`/`15s`.
+     - Added the `MAX_INTERACTION_REQUESTS = 4096` epoch-rotation operational runbook (`interaction_receipt_limit` / `interaction_epoch_status()` / `safe_to_retire`) to [`../troubleshooting.md`](../troubleshooting.md).
 
 ---
 
@@ -61,6 +64,7 @@
 | Formal acceptance `--scope headless --allow-dirty --allow-partial --execute-native` | `--backend python` | **26/60 cases (`78/78` trials) passed, `34` blocked, `0` failed** | Archived in `docs/benchmarks/evidence/2026-12-10-r29-formal-headless/` |
 | Formal acceptance `--scope headless --allow-dirty --allow-partial --execute-native` | `--backend rust` | **26/60 cases (`78/78` trials) passed, `34` blocked, `0` failed** | Archived in `docs/benchmarks/evidence/2026-12-10-r29-formal-headless/` |
 | `tests/test_interaction_launch_discovery.py` + `tests/test_interaction_desktop_admission.py` (`P02.2`/`P02.5` followup) | `python` & `rust` | **7 passed, 0 failed** (both modes) | Covers `verify_window` PID-reuse/TOCTOU/session & real-store quarantine |
+| `tests/test_interaction_holdout_corpus_native.py` + `tests/test_document_foundation.py` (CI fixes) | `python` & `rust` (with & without Chromium) | **8 passed, 1 skipped** / **9 passed, 0 failed** (with `CP_RUN_NATIVE_INTERACTION=1`) | Fixes Linux `NativeUIABackend()` failure & Windows 3.11 `document_write_lock` DB/timeout flake |
 | `scripts.audit_locked_dependencies --lock uv.lock` (`P09.4`) | Online OSV `querybatch` | **59 packages, 0 advisories** | Archived in `docs/security/evidence/2026-12-11/osv-python311-r29.json` |
 | `tests/test_interaction_local_model_native.py` (`P07`) | Live Qwen2.5-0.5B GGUF | **1 skipped** (`Explicit pinned local model fixture required`) | External weights/binary absent (`BLOCKED`) |
 

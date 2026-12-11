@@ -6,12 +6,13 @@ import importlib.util
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
 
 import pytest
 
-from core import registry
+from core import config, registry
 from core.tool_profiles import ALL_DOMAINS, PROFILE_DOMAINS
 
 
@@ -64,8 +65,14 @@ def test_publish_document_is_atomic_recoverable_and_returns_artifact(tmp_path: P
 
 
 
-def test_document_write_lock_serializes_same_target_and_allows_independent_targets(tmp_path: Path) -> None:
+def test_document_write_lock_serializes_same_target_and_allows_independent_targets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     common = importlib.import_module("tools.documents.common")
+    isolated = replace(config.SETTINGS, state_dir=tmp_path)
+    monkeypatch.setattr(config, "SETTINGS", isolated)
+    monkeypatch.setattr(common, "SETTINGS", isolated)
     shared = tmp_path / "shared.xlsx"
     gate = threading.Event()
     state_lock = threading.Lock()
@@ -74,7 +81,7 @@ def test_document_write_lock_serializes_same_target_and_allows_independent_targe
 
     def same_target(_: int) -> None:
         nonlocal active, peak
-        gate.wait(timeout=2)
+        gate.wait(timeout=10)
         with common.document_write_lock(shared):
             with state_lock:
                 active += 1
@@ -87,7 +94,7 @@ def test_document_write_lock_serializes_same_target_and_allows_independent_targe
         futures = [pool.submit(same_target, index) for index in range(2)]
         gate.set()
         for future in futures:
-            future.result(timeout=3)
+            future.result(timeout=15)
 
     assert peak == 1
 
@@ -95,12 +102,12 @@ def test_document_write_lock_serializes_same_target_and_allows_independent_targe
 
     def independent(name: str) -> None:
         with common.document_write_lock(tmp_path / name):
-            barrier.wait(timeout=2)
+            barrier.wait(timeout=10)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(independent, name) for name in ("a.xlsx", "b.xlsx")]
         for future in futures:
-            future.result(timeout=3)
+            future.result(timeout=15)
 
 
 def test_publish_document_checkpoints_postcondition_before_atomic_replace(
