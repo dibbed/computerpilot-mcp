@@ -70,6 +70,25 @@ def run_foreground(output: Path, env: dict[str, str]) -> None:
     parts.mkdir()
     fixtures = output / "fixtures"
     fixtures.mkdir()
+    # Separate diagnostic, not one of the 24 accepted foreground identities.
+    # Run only on a disposable hosted VM and stop before any input on failure.
+    if env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted":
+        probe_xml = parts / "clipboard-probe.xml"
+        with (parts / "clipboard-probe.log").open("xb") as log:
+            probe = spawn_owned_process(
+                [*base, "-s", "--tb=short", "tests/test_interaction_clipboard_native.py",
+                 f"--basetemp={fixtures / 'clipboard-probe'}", f"--junitxml={probe_xml}"],
+                cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                creationflags=0, require_native=True,
+            )
+            try:
+                probe_code = probe.wait(timeout=120)
+            finally:
+                probe.close_ownership()
+        if probe.poll() is None or probe_code != 0:
+            raise RuntimeError("Independent clipboard lease diagnostic failed; no physical input dispatched")
+        check_junit(probe_xml, 1)
+        print("Independent clipboard lease diagnostic passed", flush=True)
     xmls = []
     for index, node in enumerate(nodes):
         xml = parts / f"{index:02d}.xml"

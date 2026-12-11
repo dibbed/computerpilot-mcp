@@ -37,6 +37,11 @@ on:
         type: string
         required: false
         default: ""
+      diagnostic_control:
+        description: "Independent diagnostic order; never release acceptance"
+        type: choice
+        options: [original, raw-first]
+        default: original
 
 # Cancel superseded first-attempt PR validation, not independent main pushes,
 # manual acceptance, or explicitly requested reruns of historical commits.
@@ -283,6 +288,7 @@ jobs:
     timeout-minutes: 20
     env:
       DIAGNOSTIC_BASE_SHA: ${{ inputs.diagnostic_base_sha }}
+      DIAGNOSTIC_CONTROL: ${{ inputs.diagnostic_control }}
       CP_TEST_NATIVE_BACKEND: rust
     steps:
       - name: Validate requested immutable source
@@ -321,7 +327,7 @@ jobs:
         run: |
           python -B ../probe/scripts/diagnose_arm64_terminal.py \
             --checkout "$PWD" --sha "$DIAGNOSTIC_BASE_SHA" \
-            --output "$RUNNER_TEMP/arm64-diagnostic"
+            --output "$RUNNER_TEMP/arm64-diagnostic" --control "$DIAGNOSTIC_CONTROL"
       - name: Retain diagnostic evidence even when a test fails
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

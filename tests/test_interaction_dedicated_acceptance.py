@@ -127,3 +127,37 @@ def test_foreground_runner_stops_after_skip_and_drains_owned_process(
     assert result["cleanup_complete"] is True
     assert result["verdict"] == "failed"
     assert result["reason"] == "junit_validation"
+
+
+def test_failed_hosted_clipboard_probe_stops_before_physical_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import process_ownership
+
+    calls: list[str] = []
+    nodes = sorted(foreground_nodeids())
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, stdout="\n".join(nodes)))
+
+    class FailedProbe:
+        def wait(self, timeout: float) -> int:
+            assert timeout == 120
+            calls.append("wait")
+            return 1
+
+        def poll(self) -> int:
+            return 1
+
+        def close_ownership(self) -> None:
+            calls.append("closed")
+
+    def spawn(command: list[str], **kwargs: Any) -> FailedProbe:
+        assert "tests/test_interaction_clipboard_native.py" in command
+        assert kwargs["require_native"] is True
+        calls.append("probe")
+        return FailedProbe()
+
+    monkeypatch.setattr(process_ownership, "spawn_owned_process", spawn)
+    with pytest.raises(RuntimeError, match="no physical input dispatched"):
+        run_foreground(tmp_path, {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"})
+    assert calls == ["probe", "wait", "closed"]
+    assert not (tmp_path / "junit.xml").exists()

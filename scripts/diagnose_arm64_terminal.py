@@ -95,26 +95,28 @@ class Probe:
             yield
 
 
-def measure_startup(cache: Path, *, executable: str, script: str) -> dict[str, Any]:
+def measure_startup(cache: Path | None, *, executable: str, script: str, cwd: Path | None = None) -> dict[str, Any]:
     """Measure a synthetic launcher independently, not a release gate.
 
     Use a private cache and preserve the original 3s classification without
     killing the first optimization early. The 15s ceiling is diagnostic only.
     """
-    before = cache.is_file()
+    before = cache.is_file() if cache is not None else None
     env = dict(os.environ)
-    env["PSModuleAnalysisCachePath"] = str(cache)
+    if cache is not None:
+        env["PSModuleAnalysisCachePath"] = str(cache)
     start = time.monotonic()
     try:
         result = subprocess.run(
             [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-            env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False,
+            cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False,
+            start_new_session=os.name != "nt",
         )
         code, effect, timeout = result.returncode, result.stdout.strip() == b"independent", False
     except subprocess.TimeoutExpired:
         code, effect, timeout = None, False, True
     elapsed = time.monotonic() - start
-    return {"cache_existed_before": before, "cache_exists_after": cache.is_file(),
+    return {"cache_existed_before": before, "cache_exists_after": cache.is_file() if cache is not None else None,
             "exit_code": code, "effect_verified": effect, "measurement_timed_out": timeout,
             "met_original_3s_budget": code == 0 and effect and not timeout and elapsed < 3,
             "elapsed_ms": round(elapsed * 1000, 3)}
@@ -140,6 +142,7 @@ def main() -> int:
     parser.add_argument("--checkout", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--control", choices=("original", "raw-first"), default="original")
     args = parser.parse_args()
     if (sys.platform != "linux" or platform.machine() != "aarch64"
             or os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
@@ -163,6 +166,14 @@ def main() -> int:
     if not shutil.which("pwsh"):
         raise RuntimeError("PowerShell unavailable on the diagnostic host")
     output.mkdir(exist_ok=False)
+    raw_first = None
+    if args.control == "raw-first":
+        # Observe the cold exact command outside MCP, then exercise the
+        # unchanged tests once. This lane is a control, never acceptance.
+        cwd = output / "raw-first-cwd"
+        cwd.mkdir()
+        raw_first = measure_startup(None, executable="pwsh", script="echo independent", cwd=cwd)
+        print(json.dumps({"raw_first": raw_first}), flush=True)
     probe = Probe()
     code = pytest.main(["-o", "addopts=", "-q", "--tb=short", f"--basetemp={output / 'fixtures'}",
                         f"--junitxml={output / 'junit.xml'}", *TESTS], plugins=[probe])
@@ -180,6 +191,7 @@ def main() -> int:
     report = {"source": args.sha, "tree": git("rev-parse", "HEAD^{tree}"), "machine": platform.machine(),
               "python": platform.python_version(), "pytest_exit": int(code), "source_unchanged": unchanged,
               "records": probe.records, "warm_raw_powershell": {**raw_result, "elapsed_ms": round((time.monotonic()-start)*1000, 3)},
+              "control": args.control, "raw_first": raw_first,
               "private_cache_startup_controls": startup_controls, "release_acceptance": False}
     (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report), flush=True)
