@@ -98,7 +98,7 @@ jobs:
           # compilation. Keep the existing 15s ceiling and all test deadlines.
           report = measure_startup(None, executable="pwsh", script="echo independent")
           report.update(scope="runner_dependency_setup", setup_timeout_s=15)
-          pathlib.Path("native-arm64-shell-readiness.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          pathlib.Path(os.environ["RUNNER_TEMP"], "native-arm64-shell-readiness.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
           print(json.dumps(report), flush=True)
           assert report["exit_code"] == 0 and report["effect_verified"] and not report["measurement_timed_out"], report
       - name: Prepare pinned Rust toolchain
@@ -295,7 +295,7 @@ jobs:
             native-parity-*.json
             native-acceptance.json
             native-pytest.xml
-            native-arm64-shell-readiness.json
+            ${{ runner.temp }}/native-arm64-shell-readiness.json
             interaction-*.xml
             interaction-profile-ci.json
             native-wheel-reproducibility.json

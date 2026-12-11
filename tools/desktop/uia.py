@@ -770,7 +770,7 @@ class UIAutomationService:
                         stage = "settle_scope"
                         if not drag_capture_released(current):
                             if not observed_capture:
-                                logging.getLogger(__name__).warning("Physical drag waiting for exact source capture release")
+                                logging.getLogger(__name__).warning("Physical drag waiting for owned root capture release")
                                 observed_capture = True
                             consecutive = 0
                             time.sleep(.05)

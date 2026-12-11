@@ -143,7 +143,11 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settl
             reason = "active"
         elif keyboard and info.focus != target.element_handle:
             reason = "keyboard_focus"
-        elif info.capture and not (settling_drag and info.capture == target.element_handle):
+        elif info.capture and not (
+            settling_drag and win32gui.IsWindow(info.capture)
+            and win32gui.GetAncestor(info.capture, 2) == target.window_handle
+            and win32process.GetWindowThreadProcessId(info.capture) == (thread_id, target.pid)
+        ):
             reason = "source_capture" if info.capture == target.element_handle else "other_capture"
         elif info.menu or info.move or info.flags & 0x1e:
             reason = "menu_or_move"
@@ -157,9 +161,9 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settl
 
 
 def drag_capture_released(source: NativeUIATarget) -> bool:
-    """Observe our source's transient capture after the complete input batch.
+    """Observe the bound root's transient capture after the complete input batch.
 
-    Never inject input or tolerate a foreign capture or foreground change.
+    Never inject input or tolerate a foreign root, process, thread or foreground change.
     The caller must still revalidate both endpoints once capture is released.
     """
     return _require_foreground_target(source, keyboard=False, settling_drag=True)

@@ -156,7 +156,7 @@ def test_owned_native_drag_exact_independent_effect(
                     for line in worker_log.read_text(encoding="utf-8", errors="replace").splitlines():
                         if any(marker in line for marker in (
                             "Physical drag stopped:", "Native foreground predicate rejected:",
-                            "Physical drag waiting for exact source capture release",
+                            "Physical drag waiting for owned root capture release",
                         )):
                             print(line, flush=True)
             assert result.outcome == "verified", result
