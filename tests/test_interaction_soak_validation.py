@@ -113,7 +113,9 @@ def test_failed_desktop_soak_keeps_receipt_and_does_not_repeat(tmp_path: Path, f
     with patch.object(interaction_worker, "call_worker",
                       side_effect=ToolError("interaction_uia_worker_timeout", "private text")):
         with pytest.raises(RuntimeError, match="Desktop effect was not verified; no retry"):
-            asyncio.run(desktop_cycle(engine, tmp_path / "fixture.exe", effect, "synthetic"))
+            # Launch is mocked: use the same Windows path syntax on every host.
+            # tmp_path is only for the real, platform-local evidence files.
+            asyncio.run(desktop_cycle(engine, Path("C:/cp-soak-fixture/fixture.exe"), effect, "synthetic"))
     assert seen == (["fill"] if failed_verb == "fill" else ["fill", "click"])
     engine.close.assert_awaited_once_with("benchmark", ref)
     rows = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
