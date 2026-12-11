@@ -31,3 +31,9 @@ uv pip install --python .venv/Scripts/python.exe "playwright>=1.55,<2"
 ```
 
 On Linux use .venv/bin/python instead of .venv/Scripts/python.exe. The capture script starts a disposable full-profile stdio process with isolated state and a loopback-only fixture, asserts the extracted result, closes the browser and assembles the actual captured frames. The release check here was performed on Windows only; this is not independent user adoption or a performance benchmark.
+
+## Registry listing and recorded browser workflow (2026-12-09)
+
+[Official MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.dibbed%2Fcomputerpilot-mcp): the active v0.11.0 record was verified against the downloaded release server.json, including the MCPB SHA-256 digest.
+
+[Download the browser workflow MP4](../media/browser-recording-v0.11.0.mp4). This 10-second recording assembles 41 actual screenshots captured through the released MCP server at measured intervals, as the synthetic loopback form is filled and submitted. The extracted text was asserted to contain `Verified: synthetic`. The output is silent, resized to 1000 × 562, and encoded at 25 fps; it is a sampled recording, not native 25 fps capture or a performance benchmark. The existing reproduction script above provides the same safe browser fixture and assertions.
