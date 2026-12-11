@@ -772,7 +772,7 @@ class UIAutomationService:
                             settled_points = require_drag_targets(current, other, settling_drag=True)
                         except DragCapturePending:
                             if not observed_capture:
-                                logging.getLogger(__name__).warning("Physical drag waiting for owned root capture release")
+                                logging.getLogger(__name__).warning("Physical drag waiting for capture state to settle")
                                 observed_capture = True
                             consecutive = 0
                             time.sleep(.05)

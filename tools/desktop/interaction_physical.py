@@ -143,15 +143,20 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settl
             reason = "active"
         elif keyboard and info.focus != target.element_handle:
             reason = "keyboard_focus"
-        elif info.capture and not (
-            settling_drag and win32gui.IsWindow(info.capture)
-            and win32gui.GetAncestor(info.capture, 2) == target.window_handle
-            and win32process.GetWindowThreadProcessId(info.capture) == (thread_id, target.pid)
-        ):
-            reason = ("unowned_settlement_capture" if settling_drag else
-                      "source_capture" if info.capture == target.element_handle else "other_capture")
         elif info.menu or info.move or info.flags & 0x1e:
             reason = "menu_or_move"
+        elif info.capture:
+            if not settling_drag:
+                reason = "source_capture" if info.capture == target.element_handle else "other_capture"
+            elif not win32gui.IsWindow(info.capture):
+                # GetGUIThreadInfo can return a stale HWND during a GUI
+                # transition. Defer read-only settlement, never treat it as
+                # idle or as authority to inject input.
+                logging.getLogger(__name__).warning("Native drag settlement: stale capture handle")
+            elif win32gui.GetAncestor(info.capture, 2) != target.window_handle:
+                reason = "settlement_capture_other_root"
+            elif win32process.GetWindowThreadProcessId(info.capture) != (thread_id, target.pid):
+                reason = "settlement_capture_other_thread_or_pid"
         if reason is not None:
             logging.getLogger(__name__).warning("Native foreground predicate rejected: %s", reason)
             raise NotDispatched("interaction_foreground_changed", "Native keyboard focus or window interaction state changed.")

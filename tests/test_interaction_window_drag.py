@@ -52,6 +52,7 @@ def test_drag_does_not_send_when_destination_changes(monkeypatch: pytest.MonkeyP
     (99, 98, 5, 10, False),
     (99, 20, 6, 10, False),
     (99, 20, 5, 11, False),
+    (99, -1, 5, 10, True),
 ])
 def test_drag_settlement_only_waits_for_owned_root_capture(
     monkeypatch: pytest.MonkeyPatch, capture: int, capture_root: int,
@@ -65,7 +66,8 @@ def test_drag_settlement_only_waits_for_owned_root_capture(
     monkeypatch.setattr(physical, "foreground_identity", lambda: (20, 10))
     monkeypatch.setattr(interaction_adapter, "windows_session_id", lambda _: 1)
     monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(
-        IsWindow=lambda _: True, IsWindowEnabled=lambda _: True, IsWindowVisible=lambda _: True,
+        IsWindow=lambda handle: not (handle == capture and capture_root == -1),
+        IsWindowEnabled=lambda _: True, IsWindowVisible=lambda _: True,
         GetAncestor=lambda handle, _: capture_root if handle == capture else 20,
     ))
     monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(
