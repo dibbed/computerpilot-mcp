@@ -162,11 +162,47 @@ def _create_reduced_token(source: Any, *, lua: bool) -> Any:
         raise
 
 
+def _verify_owned_object_defaults(token: Any) -> None:
+    import win32con
+    import win32security as security
+
+    user = security.GetTokenInformation(token, security.TokenUser)[0]
+    system = security.ConvertStringSidToSid("S-1-5-18")
+    acl = security.GetTokenInformation(token, security.TokenDefaultDacl)
+    if acl is None or acl.GetAceCount() != 2 or security.GetTokenInformation(token, security.TokenOwner) != user:
+        raise QualificationGuardError("filtered_token_object_defaults")
+    entries = [acl.GetAce(index) for index in range(acl.GetAceCount())]
+    if (any(header != (security.ACCESS_ALLOWED_ACE_TYPE, 0) or mask != win32con.GENERIC_ALL
+            for header, mask, _ in entries)
+            or not any(sid == user for _, _, sid in entries)
+            or not any(sid == system for _, _, sid in entries)):
+        raise QualificationGuardError("filtered_token_object_defaults")
+
+
+def _configure_owned_object_defaults(token: Any) -> None:
+    """Set defaults for new objects of our disposable reduced token only."""
+    import win32con
+    import win32security as security
+
+    # An inherited default DACL can refer to now deny-only administrative
+    # groups. CreatePipe then denies even the process's own new pipe.
+    # No existing object ACL, desktop, account or security policy is changed.
+    user = security.GetTokenInformation(token, security.TokenUser)[0]
+    if security.GetTokenInformation(token, security.TokenOwner) != user:
+        security.SetTokenInformation(token, security.TokenOwner, user)
+    acl = security.ACL()
+    for sid in (user, security.ConvertStringSidToSid("S-1-5-18")):
+        acl.AddAccessAllowedAce(security.ACL_REVISION, win32con.GENERIC_ALL, sid)
+    security.SetTokenInformation(token, security.TokenDefaultDacl, acl)
+    _verify_owned_object_defaults(token)
+
+
 def filter_runner_token(source: Any) -> Any:
     """Derive and verify our own primary token; never borrow another identity."""
     token = _create_reduced_token(source, lua=_token_rid(source) == HIGH)
     try:
         verify_filtered_token(token, source)
+        _configure_owned_object_defaults(token)
         return token
     except BaseException:
         token.Close()
@@ -284,6 +320,7 @@ def restricted_worker(directory: Path, nonce: str) -> int:
             actual = win32security.OpenProcessToken(process, win32con.TOKEN_QUERY)
             try:
                 verify_filtered_token(actual, original)
+                _verify_owned_object_defaults(actual)
             finally:
                 actual.Close()
             print("Verified reduced worker token: medium integrity, same user/session, no elevation or UIAccess.", flush=True)

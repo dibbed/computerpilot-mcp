@@ -150,6 +150,56 @@ def test_real_filtered_token_is_medium_non_elevated_without_gui() -> None:
         token.Close()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Real Windows pipe access contract")
+def test_reduced_token_can_create_its_own_pipe_when_inherited_dacl_lacks_user() -> None:
+    import _winapi
+
+    import win32api
+    import win32con
+    import win32security as security
+
+    def pipe_roundtrip(token: Any) -> None:
+        security.ImpersonateLoggedOnUser(token)
+        try:
+            read, write = _winapi.CreatePipe(None, 0)
+            try:
+                _winapi.WriteFile(write, b"probe")
+                data, error = _winapi.ReadFile(read, 5)
+                assert data == b"probe" and error == 0
+            finally:
+                _winapi.CloseHandle(read)
+                _winapi.CloseHandle(write)
+        finally:
+            security.RevertToSelf()
+
+    source = security.OpenProcessToken(
+        win32api.GetCurrentProcess(),
+        win32con.TOKEN_QUERY | win32con.TOKEN_DUPLICATE | win32con.TOKEN_ADJUST_DEFAULT | win32con.TOKEN_ASSIGN_PRIMARY,
+    )
+    try:
+        # Simulate the inherited object default on an owned disposable token,
+        # not on the process token or any existing object.
+        inherited = hosted._create_reduced_token(source, lua=hosted._token_rid(source) == hosted.HIGH)
+        try:
+            acl = security.ACL()
+            acl.AddAccessAllowedAce(security.ACL_REVISION, win32con.GENERIC_ALL,
+                                    security.ConvertStringSidToSid("S-1-5-18"))
+            security.SetTokenInformation(inherited, security.TokenDefaultDacl, acl)
+            with pytest.raises(PermissionError) as denied:
+                pipe_roundtrip(inherited)
+            assert denied.value.winerror == 5
+            reduced = hosted.filter_runner_token(inherited)
+            try:
+                hosted.verify_filtered_token(reduced, inherited)
+                pipe_roundtrip(reduced)
+            finally:
+                reduced.Close()
+        finally:
+            inherited.Close()
+    finally:
+        source.Close()
+
+
 def test_high_runner_filter_requests_lua_and_removes_privileges(monkeypatch: pytest.MonkeyPatch) -> None:
     flags_seen: list[int] = []
 
@@ -182,6 +232,7 @@ def test_high_runner_filter_requests_lua_and_removes_privileges(monkeypatch: pyt
     monkeypatch.setitem(sys.modules, "win32security", security)
     monkeypatch.setattr(hosted, "_token_rid", lambda _: 12288)
     monkeypatch.setattr(hosted, "verify_filtered_token", verify)
+    monkeypatch.setattr(hosted, "_configure_owned_object_defaults", lambda token: None)
     assert hosted.filter_runner_token(original) is reduced
 
 
@@ -209,6 +260,7 @@ def test_hosted_token_probe_compares_without_launching(
             raise hosted.QualificationGuardError("filtered_token_identity_mismatch")
 
     monkeypatch.setattr(hosted, "verify_filtered_token", verify)
+    monkeypatch.setattr(hosted, "_configure_owned_object_defaults", lambda token: None)
     monkeypatch.setattr(hosted.subprocess, "run", lambda *a, **k: pytest.fail("A probe must never launch a process"))
     monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(GetCurrentProcess=lambda: 1))
     monkeypatch.setitem(sys.modules, "win32con", SimpleNamespace(
@@ -257,7 +309,7 @@ def test_filtered_token_rejects_remaining_authority(
         hosted.verify_filtered_token(reduced, source)
     assert exc.value.reason == reason
 
-@pytest.mark.parametrize("failure", ["none", "child-token", "job-assignment"])
+@pytest.mark.parametrize("failure", ["none", "child-token", "child-defaults", "job-assignment"])
 def test_restricted_worker_checks_actual_child_before_resume_and_owns_cleanup(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str,
 ) -> None:
@@ -332,6 +384,13 @@ def test_restricted_worker_checks_actual_child_before_resume_and_owns_cleanup(
     monkeypatch.setattr(hosted, "_token_rid", lambda _: 12288)
     monkeypatch.setattr(hosted, "filter_runner_token", lambda _: reduced)
     monkeypatch.setattr(hosted, "verify_filtered_token", verify)
+    def verify_defaults(token: Handle) -> None:
+        assert token is actual
+        events.append("verify-defaults")
+        if failure == "child-defaults":
+            raise hosted.QualificationGuardError("filtered_token_object_defaults")
+
+    monkeypatch.setattr(hosted, "_verify_owned_object_defaults", verify_defaults)
     monkeypatch.setattr(windows_job.WindowsJob, "create", lambda: job)
     monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(GetCurrentProcess=lambda: "parent"))
     monkeypatch.setitem(sys.modules, "win32con", SimpleNamespace(
@@ -353,12 +412,12 @@ def test_restricted_worker_checks_actual_child_before_resume_and_owns_cleanup(
     ))
     if failure == "none":
         assert hosted.restricted_worker(directory, nonce) == 0
-        assert events[:4] == ["create-suspended", "assign", "verify-child", "close:actual"]
+        assert events[:5] == ["create-suspended", "assign", "verify-child", "verify-defaults", "close:actual"]
         assert "resume" in events
         assert not any(event.startswith("terminate-") for event in events)
     else:
         with pytest.raises((OSError, hosted.QualificationGuardError)):
             hosted.restricted_worker(directory, nonce)
         assert "resume" not in events
-        assert ("terminate-job" if failure == "child-token" else "terminate-suspended") in events
+        assert ("terminate-job" if failure in ("child-token", "child-defaults") else "terminate-suspended") in events
     assert all(f"close:{name}" in events for name in ("source", "reduced", "child", "thread", "job"))
