@@ -144,6 +144,10 @@ The [v0.11.0 source release notes](docs/V0.11.0-RELEASE-NOTES.md), [v0.10.1 rele
 
 Licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) and [binary provenance](BINARY_PROVENANCE.md).
 
+## Release candidate evaluation
+
+The v0.12.0-rc.1 candidate is opt-in and not production/stable-ready. Use the explicit prerelease version only after public availability is verified; the default stable channel remains v0.11.0. See [RC notes](docs/V0.12.0-rc.1-RELEASE-NOTES.md) for isolated evaluation and qualification limits.
+
 ## PyPI distribution candidate
 
 A separately staged Python wheel and source distribution (Python 3.11+) are in release validation. The installed stdio CLI has explicit state-directory configuration and defaults to the observer profile. PyPI Trusted Publishing is configured; the first upload is not yet published. See [distribution scope and installation instructions](docs/PYPI.md).

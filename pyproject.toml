@@ -1,6 +1,6 @@
 [project]
 name = "computerpilot-mcp"
-version = "0.11.0"
+version = "0.12.0rc1"
 description = "Local-first MCP runtime for computer use, development and automation: files, browser, Windows desktop, documents, durable jobs and recovery."
 readme = "README.md"
 requires-python = ">=3.11"
