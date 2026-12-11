@@ -79,6 +79,30 @@ def test_clipboard_lease_never_overwrites_foreign_data(monkeypatch: pytest.Monke
     assert not fake.open
 
 
+@pytest.mark.parametrize("scenario", ["fresh", "occupied", "unavailable"])
+def test_zero_initial_clipboard_sequence_requires_locked_empty_proof(
+    monkeypatch: pytest.MonkeyPatch, scenario: str,
+) -> None:
+    fake = Clipboard(occupied=scenario == "occupied")
+    fake.sequence = 0
+    monkeypatch.setitem(sys.modules, "win32clipboard", fake)
+    if scenario == "unavailable":
+        monkeypatch.setattr(fake, "GetClipboardSequenceNumber", lambda: 0)
+    if scenario == "fresh":
+        with physical.empty_clipboard_lease(10, "fixture") as verify:
+            verify()
+            assert fake.count == 1
+        assert fake.count == 0 and fake.cleared == 2
+    else:
+        expected = "Existing clipboard" if scenario == "occupied" else "Clipboard sequence is unavailable"
+        with pytest.raises(ToolError, match=expected):
+            with physical.empty_clipboard_lease(10, "fixture"):
+                pytest.fail("Unproven clipboard state admitted")
+        assert fake.count == int(scenario == "occupied")
+        assert fake.cleared == int(scenario == "unavailable")
+    assert not fake.open
+
+
 def test_clipboard_enumeration_error_never_authorizes_paste(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = Clipboard()
 

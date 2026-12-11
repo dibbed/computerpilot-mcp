@@ -350,8 +350,6 @@ def empty_clipboard_lease(hwnd: int, text: str) -> Iterator[Callable[[], None]]:
     """Only use an already-empty clipboard. Never read or overwrite user data."""
     import win32clipboard
 
-    if not win32clipboard.GetClipboardSequenceNumber():
-        raise NotDispatched("interaction_clipboard_unavailable", "Clipboard sequence is unavailable.")
     sequence = None
     try:
         win32clipboard.OpenClipboard(hwnd)
@@ -361,7 +359,12 @@ def empty_clipboard_lease(hwnd: int, text: str) -> Iterator[Callable[[], None]]:
             # Query metadata only, while holding the clipboard open.
             if win32clipboard.EnumClipboardFormats(0) != 0:
                 raise NotDispatched("interaction_clipboard_busy", "Existing clipboard content will not be overwritten.")
+            # A fresh station can report zero before its first clipboard
+            # change. Establish a sequence only after the locked empty-state
+            # proof; never write payload unless the sequence is available.
             win32clipboard.EmptyClipboard()
+            if not win32clipboard.GetClipboardSequenceNumber():
+                raise NotDispatched("interaction_clipboard_unavailable", "Clipboard sequence is unavailable.")
             try:
                 win32clipboard.SetClipboardText(text, 13)  # CF_UNICODETEXT
             finally:
