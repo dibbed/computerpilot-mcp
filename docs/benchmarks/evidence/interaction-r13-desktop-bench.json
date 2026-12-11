@@ -1,0 +1,304 @@
+{
+  "scope": "cold_desktop_clean_legacy_vs_dirty_candidate",
+  "legacy_sha": "d645328933d242de3f3b6a22bd07224273eb32ba",
+  "candidate": {
+    "head": "d645328933d242de3f3b6a22bd07224273eb32ba",
+    "clean": false,
+    "source_sha256": "29ea4315736c4e6b02bb4c44f1368a66943429a65119f8adfee04d7f3d87fc13",
+    "source_count": 516,
+    "manifest_sha256": "859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb"
+  },
+  "backend_requested": "python",
+  "repetitions": 3,
+  "samples": {
+    "legacy": [
+      {
+        "pair": 0,
+        "cold_process": true,
+        "process_total_ms": 2827.5292000034824,
+        "open_observe_ms": 524.3564999982482,
+        "act_verify_ms": 1223.70800000499,
+        "snapshot_bytes": 2091,
+        "nodes": 9,
+        "uia_backend_method_calls": {
+          "windows": 4,
+          "properties": 86,
+          "children": 30,
+          "runtime_id": 2
+        },
+        "effect_verified": true,
+        "owned_process_exited": true,
+        "effect_sha256": "c41298c75cbb1a9dcd5c748e2ec728097fc08fba34b70df57b0b4d8cb96f2b29",
+        "task_total_ms": 2548.2485000102315,
+        "peak_sampled_tree_rss_bytes": 147054592,
+        "sampled_tree_cpu_sec": 1.4375,
+        "resource_samples": 45
+      },
+      {
+        "pair": 1,
+        "cold_process": true,
+        "process_total_ms": 2718.0377999902703,
+        "open_observe_ms": 398.6845000035828,
+        "act_verify_ms": 1218.0449000006774,
+        "snapshot_bytes": 2090,
+        "nodes": 9,
+        "uia_backend_method_calls": {
+          "windows": 5,
+          "properties": 99,
+          "children": 30,
+          "runtime_id": 2
+        },
+        "effect_verified": true,
+        "owned_process_exited": true,
+        "effect_sha256": "43f5bfb5683539ebaaee6a06036aff44bffda6d572a8614614a7b1961cb746da",
+        "task_total_ms": 2432.7827999950387,
+        "peak_sampled_tree_rss_bytes": 147427328,
+        "sampled_tree_cpu_sec": 1.390625,
+        "resource_samples": 44
+      },
+      {
+        "pair": 2,
+        "cold_process": true,
+        "process_total_ms": 2581.983299998683,
+        "open_observe_ms": 244.07490000885446,
+        "act_verify_ms": 1231.7334999970626,
+        "snapshot_bytes": 2100,
+        "nodes": 9,
+        "uia_backend_method_calls": {
+          "windows": 4,
+          "properties": 86,
+          "children": 30,
+          "runtime_id": 2
+        },
+        "effect_verified": true,
+        "owned_process_exited": true,
+        "effect_sha256": "721fc03bf49583444e86de000429b2527b5d7aa3f4a5cfc3cfb3cbc7c10951ce",
+        "task_total_ms": 2264.3327999976464,
+        "peak_sampled_tree_rss_bytes": 147120128,
+        "sampled_tree_cpu_sec": 1.40625,
+        "resource_samples": 41
+      }
+    ],
+    "unified": [
+      {
+        "pair": 0,
+        "cold_process": true,
+        "process_total_ms": 11229.329399997368,
+        "open_observe_ms": 3199.181400006637,
+        "act_verify_ms": 7428.481799986912,
+        "snapshot_bytes": 5210,
+        "nodes": 20,
+        "worker_calls": [
+          {
+            "kind": "list",
+            "wall_ms": 911.7515999969328
+          },
+          {
+            "kind": "verify",
+            "wall_ms": 1659.668199994485
+          },
+          {
+            "kind": "observe",
+            "wall_ms": 584.7801999916555
+          },
+          {
+            "kind": "prepare",
+            "wall_ms": 599.1891000012401
+          },
+          {
+            "kind": "dispatch",
+            "wall_ms": 1858.6519999953452
+          },
+          {
+            "kind": "observe",
+            "wall_ms": 820.3036000049906
+          },
+          {
+            "kind": "prepare",
+            "wall_ms": 1656.8737999914447
+          },
+          {
+            "kind": "dispatch",
+            "wall_ms": 1856.961899989983
+          }
+        ],
+        "effect_verified": true,
+        "owned_process_exited": true,
+        "effect_sha256": "c41298c75cbb1a9dcd5c748e2ec728097fc08fba34b70df57b0b4d8cb96f2b29",
+        "task_total_ms": 10922.048599997652,
+        "peak_sampled_tree_rss_bytes": 245530624,
+        "sampled_tree_cpu_sec": 6.609375,
+        "resource_samples": 178
+      },
+      {
+        "pair": 1,
+        "cold_process": true,
+        "process_total_ms": 18052.21390000952,
+        "open_observe_ms": 11312.54070000432,
+        "act_verify_ms": 6165.59380000399,
+        "snapshot_bytes": 5210,
+        "nodes": 20,
+        "worker_calls": [
+          {
+            "kind": "list",
+            "wall_ms": 9081.381700001657
+          },
+          {
+            "kind": "verify",
+            "wall_ms": 585.6707000057213
+          },
+          {
+            "kind": "observe",
+            "wall_ms": 1603.1034000043292
+          },
+          {
+            "kind": "prepare",
+            "wall_ms": 581.6515999904368
+          },
+          {
+            "kind": "dispatch",
+            "wall_ms": 1867.4645999999484
+          },
+          {
+            "kind": "observe",
+            "wall_ms": 592.4821999942651
+          },
+          {
+            "kind": "prepare",
+            "wall_ms": 600.6166000006488
+          },
+          {
+            "kind": "dispatch",
+            "wall_ms": 1864.3554000009317
+          }
+        ],
+        "effect_verified": true,
+        "owned_process_exited": true,
+        "effect_sha256": "43f5bfb5683539ebaaee6a06036aff44bffda6d572a8614614a7b1961cb746da",
+        "task_total_ms": 17774.155800012522,
+        "peak_sampled_tree_rss_bytes": 246280192,
+        "sampled_tree_cpu_sec": 7.171875,
+        "resource_samples": 286
+      },
+      {
+        "pair": 2,
+        "cold_process": true,
+        "process_total_ms": 17281.58579999581,
+        "open_observe_ms": 9354.489200006356,
+        "act_verify_ms": 6265.508199998294,
+        "snapshot_bytes": 5210,
+        "nodes": 20,
+        "worker_calls": [
+          {
+            "kind": "list",
+            "wall_ms": 7103.568399994401
+          },
+          {
+            "kind": "verify",
+            "wall_ms": 613.0662000068696
+          },
+          {
+            "kind": "observe",
+            "wall_ms": 1595.9708000009414
+          },
+          {
+            "kind": "prepare",
+            "wall_ms": 584.795499991742
+          },
+          {
+            "kind": "dispatch",
+            "wall_ms": 1873.479200003203
+          },
+          {
+            "kind": "observe",
+            "wall_ms": 582.876500004204
+          },
+          {
+            "kind": "prepare",
+            "wall_ms": 658.2950000010896
+          },
+          {
+            "kind": "dispatch",
+            "wall_ms": 1912.194600008661
+          }
+        ],
+        "effect_verified": true,
+        "owned_process_exited": true,
+        "effect_sha256": "721fc03bf49583444e86de000429b2527b5d7aa3f4a5cfc3cfb3cbc7c10951ce",
+        "task_total_ms": 15915.75919999741,
+        "peak_sampled_tree_rss_bytes": 245374976,
+        "sampled_tree_cpu_sec": 7.484375,
+        "resource_samples": 273
+      }
+    ]
+  },
+  "summary": {
+    "legacy": {
+      "open_observe_ms": {
+        "p50": 398.6845000035828,
+        "p95": 524.3564999982482
+      },
+      "act_verify_ms": {
+        "p50": 1223.70800000499,
+        "p95": 1231.7334999970626
+      },
+      "task_total_ms": {
+        "p50": 2432.7827999950387,
+        "p95": 2548.2485000102315
+      },
+      "process_total_ms": {
+        "p50": 2718.0377999902703,
+        "p95": 2827.5292000034824
+      },
+      "snapshot_bytes": {
+        "p50": 2091,
+        "p95": 2100
+      },
+      "peak_sampled_tree_rss_bytes": {
+        "p50": 147120128,
+        "p95": 147427328
+      },
+      "sampled_tree_cpu_sec": {
+        "p50": 1.40625,
+        "p95": 1.4375
+      }
+    },
+    "unified": {
+      "open_observe_ms": {
+        "p50": 9354.489200006356,
+        "p95": 11312.54070000432
+      },
+      "act_verify_ms": {
+        "p50": 6265.508199998294,
+        "p95": 7428.481799986912
+      },
+      "task_total_ms": {
+        "p50": 15915.75919999741,
+        "p95": 17774.155800012522
+      },
+      "process_total_ms": {
+        "p50": 17281.58579999581,
+        "p95": 18052.21390000952
+      },
+      "snapshot_bytes": {
+        "p50": 5210,
+        "p95": 5210
+      },
+      "peak_sampled_tree_rss_bytes": {
+        "p50": 245530624,
+        "p95": 246280192
+      },
+      "sampled_tree_cpu_sec": {
+        "p50": 7.171875,
+        "p95": 7.484375
+      }
+    }
+  },
+  "limitations": [
+    "Small cold sample; not a full release benchmark.",
+    "Sampled process-tree CPU/RSS can miss short-lived processes.",
+    "Worker calls and legacy Python backend methods are not direct COM RPC counts.",
+    "Unified path adds durable exact identity, admission, repeated observations and verification.",
+    "No foreground input, warm soak, DPI matrix, model or FFI measurements."
+  ]
+}

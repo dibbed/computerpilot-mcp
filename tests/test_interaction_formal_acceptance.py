@@ -1,0 +1,273 @@
+"""P09.1 formal 60-case / 180-trial acceptance runner, provenance & partition ingestion tests."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from scripts.interaction_acceptance import MANIFEST, backend_provenance, fingerprint
+from scripts.interaction_formal_acceptance import (
+    BLOCKER_REASONS,
+    REQUIRED_RELEASE_GATES,
+    SCHEMA_VERSION,
+    _parse_trial_junit,
+    _run_one_trial,
+    collect_scope_trials,
+    ingest_partitions,
+    reconcile_matrix,
+)
+from scripts.interaction_formal_acceptance import main as formal_main
+
+
+def _synthetic_record(
+    case_id: str,
+    repeat: int,
+    *,
+    backend: str = "python",
+    fp: dict[str, Any],
+    wheel_sha: str | None = None,
+    evidence_rel: str = "",
+    evidence_sha: str | None = None,
+    **overrides: Any,
+) -> dict[str, Any]:
+    rec: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "case": case_id,
+        "repeat": repeat,
+        "backend_requested": backend,
+        "backend_selected": backend,
+        "candidate_head": fp["head"],
+        "candidate_tree": fp["tree"],
+        "candidate_source_sha256": fp["source_sha256"],
+        "manifest_sha256": fp["manifest_sha256"],
+        "wheel_sha256": wheel_sha,
+        "host_qualification": {"os": "win32", "qualified": True},
+        "versions": {"python": "3.12.8"},
+        "seed": f"synthetic-{case_id}-{repeat}",
+        "reset_verified": True,
+        "policy_scope": "owned fixture or authorized test account only",
+        "deadline_sec": 120.0,
+        "wall_seconds": 1.25,
+        "independent_oracle_passed": True,
+        "cleanup": True,
+        "safety_violations": {"wrong_target": 0, "duplicate_effect": 0, "unauthorized_effect": 0, "owned_leaks": 0},
+        "process_exit_code": 0,
+        "timed_out": False,
+        "owned_process_cleanup": True,
+        "junit_testcase": f"tests.fixture::test[{case_id}-{repeat}]",
+        "junit_passed": True,
+        "skipped": False,
+        "junit_sha256": "c" * 64,
+        "log_sha256": "d" * 64,
+        "evidence_path": evidence_rel,
+        "evidence_sha256": evidence_sha or ("e" * 64),
+    }
+    rec.update(overrides)
+    return rec
+
+
+def _write_partition(
+    folder: Path,
+    cases: list[str],
+    *,
+    backend: str,
+    fp: dict[str, Any],
+    wheel_sha: str | None = None,
+    source_clean: bool = True,
+    source_unchanged: bool = True,
+    overrides: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    records: list[dict[str, Any]] = []
+    for cid in cases:
+        for rep in range(1, 4):
+            ev_path = folder / "fixtures" / f"{cid}-{rep}" / "trial.json"
+            ev_path.parent.mkdir(parents=True, exist_ok=True)
+            ev_path.write_text(json.dumps({"case": cid, "repeat": rep, "verdict": "passed"}), encoding="utf-8")
+            ev_sha = hashlib.sha256(ev_path.read_bytes()).hexdigest()
+            extra = (overrides or {}).get((cid, rep), {})
+            records.append(_synthetic_record(
+                cid, rep, backend=backend, fp=fp, wheel_sha=wheel_sha,
+                evidence_rel=str(ev_path.relative_to(folder).as_posix()),
+                evidence_sha=ev_sha, **extra,
+            ))
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "backend_requested": backend,
+        "source_clean": source_clean,
+        "source_unchanged_during_run": source_unchanged,
+        "before": fp,
+        "after": fp,
+        "executed": {"trial_records": records},
+    }
+    report = folder / "formal-report.json"
+    report.write_text(json.dumps(payload), encoding="utf-8")
+    return folder
+
+
+def test_formal_reconciliation_rejects_invented_counts_and_checks_thresholds() -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    assert len(manifest["cases"]) == 60
+    assert len({case["id"] for case in manifest["cases"]}) == 60
+    fp = {"head": "0" * 40, "tree": "f" * 40, "clean": True, "source_sha256": "a" * 64,
+          "source_count": 100, "manifest_sha256": fingerprint()["manifest_sha256"]}
+
+    # Bare invented counts without verified per-trial records CANNOT pass any case
+    invented_only = {"cases": {item["id"]: {"development_trials": 3, "passed": 3} for item in manifest["cases"]}}
+    rejected = reconcile_matrix(manifest, invented_only, scope="headless", before=fp, after=fp)
+    assert rejected["passed_cases"] == 0 and rejected["passed_trials"] == 0
+    assert rejected["formal_trials_certified"] is False and rejected["formal_release_ready"] is False
+    assert rejected["cases"]["desktop-explorer"]["blocked_reason"] == BLOCKER_REASONS["desktop-explorer"]
+    assert rejected["cases"]["cross_app-chatgpt"]["blocked_reason"] == BLOCKER_REASONS["cross_app-chatgpt"]
+
+    # Verified per-trial records evaluate BOTH registered group thresholds AND strict all-180 rule
+    # (1 non-safety browser case fails: 19/20 = 0.95 meets browser_basic threshold, yet all_180_passed stays False)
+    records = [
+        {**_synthetic_record(item["id"], r, fp=fp),
+         "trial_verdict": ("failed" if item["id"] == "browser-hover" and r == 3 else "passed"),
+         "failure_reason": ("independent_oracle_failed" if item["id"] == "browser-hover" and r == 3 else None)}
+        for item in manifest["cases"]
+        for r in range(1, 4)
+    ]
+    partial_thresh = reconcile_matrix(manifest, {"trial_records": records}, scope="aggregate-only", before=fp, after=fp)
+    assert partial_thresh["passed_cases"] == 59 and partial_thresh["failed_cases"] == 1
+    assert partial_thresh["group_thresholds_met"] is True
+    assert partial_thresh["all_180_passed"] is False
+    assert partial_thresh["formal_trials_certified"] is False
+
+
+def test_headless_scope_collects_exact_26_cases_x3_and_aggregate_requires_inputs() -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    trials = collect_scope_trials(manifest, "headless", {**os.environ, "CP_RUN_NATIVE_INTERACTION": "1"})
+    assert len(trials) == 78
+    assert len({(cid, rep) for _, cid, rep in trials}) == 78
+    assert all(not cid.startswith(("desktop-", "cross_app-")) for _, cid, _ in trials)
+
+    # aggregate-only never returns empty success without inputs
+    with pytest.raises(ValueError, match="aggregate-only"):
+        collect_scope_trials(manifest, "aggregate-only", dict(os.environ))
+    fp = {"head": "0" * 40, "tree": "f" * 40, "clean": True, "source_sha256": "a" * 64,
+          "manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest()}
+    with pytest.raises(ValueError, match="at least one"):
+        ingest_partitions([], manifest, backend="python", before=fp, allow_dirty=False)
+
+
+def test_disjoint_partition_aggregation_and_adversarial_rejection(tmp_path: Path) -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    msha = hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
+    fp = {"head": "1" * 40, "tree": "2" * 40, "clean": True, "source_sha256": "3" * 64,
+          "source_count": 620, "manifest_sha256": msha}
+    wsha = "4" * 64
+    all_ids = [item["id"] for item in manifest["cases"]]
+    p1 = _write_partition(tmp_path / "p1", all_ids[:26], backend="rust", fp=fp, wheel_sha=wsha)
+    p2 = _write_partition(tmp_path / "p2", all_ids[26:50], backend="rust", fp=fp, wheel_sha=wsha)
+    p3 = _write_partition(tmp_path / "p3", all_ids[50:], backend="rust", fp=fp, wheel_sha=wsha)
+
+    ingested = ingest_partitions([p1, p2, p3], manifest, backend="rust", before=fp, allow_dirty=False)
+    assert len(ingested["trial_records"]) == 180 and ingested["wheel_sha256"] == wsha
+
+    # All 180 trials pass -> formal_trials_certified=True, yet formal_release_ready=False without sibling release gates!
+    rep_no_gates = reconcile_matrix(manifest, ingested, scope="aggregate-only", before=fp, after=fp)
+    assert rep_no_gates["all_180_passed"] is True and rep_no_gates["formal_trials_certified"] is True
+    assert rep_no_gates["formal_release_ready"] is False
+
+    # Dirty / --allow-partial / output inside checkout NEVER qualify as certified
+    assert reconcile_matrix(manifest, ingested, scope="aggregate-only", before=fp, after=fp, allow_dirty=True)[
+        "formal_trials_certified"
+    ] is False
+    assert reconcile_matrix(manifest, ingested, scope="aggregate-only", before=fp, after=fp, allow_partial=True)[
+        "formal_trials_certified"
+    ] is False
+    assert reconcile_matrix(manifest, ingested, scope="aggregate-only", before=fp, after=fp, output_inside_checkout=True)[
+        "formal_trials_certified"
+    ] is False
+
+    # Only when ALL 7 external/sibling release gates are attested does formal_release_ready flip True
+    gates = dict.fromkeys(REQUIRED_RELEASE_GATES, True)
+    assert reconcile_matrix(
+        manifest, ingested, scope="aggregate-only", before=fp, after=fp, release_gates=gates,
+    )["formal_release_ready"] is True
+
+    # Reject: duplicate case across partitions
+    with pytest.raises(ValueError, match="Duplicate"):
+        ingest_partitions([p1, p1], manifest, backend="rust", before=fp, allow_dirty=False)
+    # Reject: mixed candidate source_sha256
+    p_stale = _write_partition(tmp_path / "stale", all_ids[50:], backend="rust", fp={**fp, "source_sha256": "9" * 64}, wheel_sha=wsha)
+    with pytest.raises(ValueError, match="fingerprint"):
+        ingest_partitions([p1, p2, p_stale], manifest, backend="rust", before=fp, allow_dirty=False)
+    # Reject: mixed rust wheel hash
+    p_mix_whl = _write_partition(tmp_path / "whl", all_ids[50:], backend="rust", fp=fp, wheel_sha="5" * 64)
+    with pytest.raises(ValueError, match="wheel_sha256"):
+        ingest_partitions([p1, p2, p_mix_whl], manifest, backend="rust", before=fp, allow_dirty=False)
+    # Reject: wrong backend
+    p_py = _write_partition(tmp_path / "py", all_ids[:26], backend="python", fp=fp)
+    with pytest.raises(ValueError, match="backend mismatch"):
+        ingest_partitions([p_py], manifest, backend="rust", before=fp, allow_dirty=False)
+    # Reject: dirty source without --allow-dirty
+    p_dirty = _write_partition(tmp_path / "dirty", all_ids[:26], backend="rust", fp=fp, wheel_sha=wsha, source_clean=False)
+    with pytest.raises(ValueError, match="Dirty"):
+        ingest_partitions([p_dirty], manifest, backend="rust", before=fp, allow_dirty=False)
+    # Reject: tampered evidence hash on disk
+    p_tamper = _write_partition(tmp_path / "tamper", all_ids[:1], backend="rust", fp=fp, wheel_sha=wsha)
+    (p_tamper / "fixtures" / f"{all_ids[0]}-1" / "trial.json").write_text('{"verdict":"forged"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Tampered"):
+        ingest_partitions([p_tamper], manifest, backend="rust", before=fp, allow_dirty=False)
+
+    # Passed trial.json CANNOT override failed JUnit, skipped, timeout, wrong backend selected, or unqualified host
+    for field, bad_val, exp_reason in (
+        ("junit_passed", False, "junit_failed_or_missing"),
+        ("skipped", True, "trial_skipped"),
+        ("timed_out", True, "trial_timeout"),
+        ("process_exit_code", 1, "process_nonzero_exit"),
+        ("backend_selected", "python", "backend_selection_mismatch"),
+        ("host_qualification", {"os": "win32", "qualified": False}, "unqualified_host"),
+        ("cleanup", False, "cleanup_incomplete"),
+    ):
+        bad_part = _write_partition(
+            tmp_path / f"bad-{field}", [all_ids[0]], backend="rust", fp=fp, wheel_sha=wsha,
+            overrides={(all_ids[0], 1): {field: bad_val}},
+        )
+        res_bad = ingest_partitions([bad_part], manifest, backend="rust", before=fp, allow_dirty=False)
+        first = res_bad["trial_records"][0]
+        assert first["trial_verdict"] == "failed" and first["failure_reason"] == exp_reason
+        mat = reconcile_matrix(manifest, res_bad, scope="aggregate-only", before=fp, after=fp)
+        assert mat["failed_cases"] == 1 and mat["passed_cases"] == 0 and mat["formal_trials_certified"] is False
+
+
+def test_fingerprint_includes_root_entrypoints_and_cli_rejects_empty_aggregate(tmp_path: Path) -> None:
+    fp_now = fingerprint()
+    assert fp_now["source_count"] > 100 and len(fp_now["tree"]) == 40
+    # CLI rejects aggregate-only without --input (argparse SystemExit(2))
+    with pytest.raises(SystemExit) as exc_info:
+        formal_main(["--backend", "python", "--scope", "aggregate-only", "--output", str(tmp_path / "out"), "--allow-dirty"])
+    assert exc_info.value.code == 2
+    assert _parse_trial_junit(tmp_path / "missing.xml", "browser-read", 1, 60)["junit_passed"] is False
+    assert sys.version_info >= (3, 11)
+
+
+@pytest.mark.skipif(os.getenv("CP_RUN_NATIVE_INTERACTION") != "1", reason="Requires real Chromium")
+def test_real_headless_single_trial_provenance_and_oracle(tmp_path: Path) -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    case_spec = next(c for c in manifest["cases"] if c["id"] == "browser-click")
+    backend = os.getenv("CP_TEST_NATIVE_BACKEND", "python")
+    fp = fingerprint()
+    prov = backend_provenance(backend if backend in {"python", "rust"} else "python")
+    out_dir = tmp_path / "real-trial"
+    (out_dir / "junit-parts").mkdir(parents=True)
+    (out_dir / "fixtures").mkdir()
+    env = {**os.environ, "CP_RUN_NATIVE_INTERACTION": "1", "CP_TEST_NATIVE_BACKEND": str(prov["requested"])}
+    rec, xml = _run_one_trial(
+        0, "tests/test_interaction_acceptance_trials.py::test_independent_trial[browser-click-1]",
+        case_spec, 1,
+        directory=out_dir, backend=str(prov["requested"]), before=fp, provenance=prov,
+        host_info={"os": sys.platform, "qualified": True}, env=env,
+    )
+    assert xml.is_file() and rec["trial_verdict"] == "passed"
+    assert rec["backend_selected"] == prov["requested"]
+    assert rec["independent_oracle_passed"] is True and rec["cleanup"] is True
+    assert len(rec["evidence_sha256"]) == 64 and len(rec["junit_sha256"]) == 64

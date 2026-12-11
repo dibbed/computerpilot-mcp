@@ -44,7 +44,8 @@ def test_concurrent_memory_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     with ThreadPoolExecutor(12) as pool:
         results = list(pool.map(update, range(50)))
-    assert all(result["ok"] for result in results), results
+    failures = [result for result in results if not result["ok"]]
+    assert not failures, failures
     records = registry._load("same")["previous_fixes"]
     assert {record["text"] for record in records} == {f"fix {i}" for i in range(50)}
     assert len({record["id"] for record in records}) == 50

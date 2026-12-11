@@ -1,0 +1,178 @@
+{
+  "date": "2026-12-09",
+  "checkpoint": "R4",
+  "branch": "feat/unified-interaction-v012",
+  "base_sha": "d645328933d242de3f3b6a22bd07224273eb32ba",
+  "dirty": true,
+  "source_sha256": {
+    "core/config.py": "84c6ce80f14d6bbacae611eca20b8557ac4b47dea45ac079e52409d213b764c8",
+    "core/extensions/bridge.py": "01817cf98ba25f40dc6cea01b54312e4713dfe9185f3e634da6fc8f57dbe8756",
+    "core/heartbeat.py": "2519604440ca706fc6e4689ce3a3de7bed1874c87624bea27e207f8002186d0b",
+    "core/interaction/__init__.py": "3234f00933a42c7b5c7bed6d3df4fc9b31e9ae27f560284eb0918927e4d71651",
+    "core/interaction/actions.py": "163d61ef82675cf44bf9908e00984dd05ef9b721155b508d01fe30f82c88195c",
+    "core/interaction/cli.py": "76bd20bac733ff903df7dd5b9d13063cf9f6f3df75a7ff3ec084fdded294d794",
+    "core/interaction/concurrency.py": "f896d0911acb23d2ca81a3d6b23f95322f7fd94fdf691ec9021d29c18f120536",
+    "core/interaction/engine.py": "91f50da852701dd273dfa33ee2ea110bbf24cf0772aefa4788cb71a932377d52",
+    "core/interaction/matching.py": "625594998eb72210b9822d0cf757c79ff9414eee13778a77bcf604a6626091b0",
+    "core/interaction/models.py": "cb64d0c31cf505df1fe2cf5a738dee9224008d4a746d0427bb5da2cd7d2ea4bf",
+    "core/interaction/native.py": "b7182df31f9057bde4bc38df632410dd58f6ee7874f268c2b2c7a8143acc473c",
+    "core/interaction/plan.py": "bdfadaab1d27734b51bd833decbceb7214c4c463977a15cbbb1bdbf4d871b221",
+    "core/recovery.py": "99b86cb36ff5561eb8ccd9ebbcb264380589cfaea762333766d689395b78fab9",
+    "core/registry.py": "41ea7bca5e473f9d0a0362fea7c72609e7b77d46a498194ba0406ecf29533dd5",
+    "scripts/interaction_baseline.py": "598628a054462c0e7862107970a58d0aad0aebe70f02b67133676c11da75e361",
+    "scripts/interaction_profile.py": "18b6a6365e7559b67f5c700415d1429f941a4aa7b22b6611496d52ed34f4dbe8",
+    "tests/fixtures/interaction_winforms.cs": "be04080ee0b207a446aa20af5739d80691c21ccc2a9548c5889cd15830def129",
+    "tests/test_interaction_actions.py": "86a1149e3aa47c9d96d2fd8a46f85cd8c7a39914f9aa51c425a7bef25b8efcb5",
+    "tests/test_interaction_browser_actions_native.py": "5c76b10e93ac72f6db323219f5d31db19719c44bc10319ca61cb9fb4a7ffa59b",
+    "tests/test_interaction_cli_native.py": "025df1e5d75732d794b820a469cddfe1fdec33a42c4542740a7fa770735c95f9",
+    "tests/test_interaction_cli.py": "7f91c18dfeae879d76e69aaa9c52690c3a552a121648940a981ddab83144be44",
+    "tests/test_interaction_desktop_drain.py": "b0759c45126decc4e9ea77134268a2aa91d0d545c82434d5ea28ab998c48ca1d",
+    "tests/test_interaction_durable_identity.py": "132fbaf5c7dba552b7709050bfd3444c90c4b699ba8885f856cd20afa146865e",
+    "tests/test_interaction_engine.py": "4d07606ee4e1475d45de164810f42b5abec6835296ba8a49161619773d667aab",
+    "tests/test_interaction_lifecycle.py": "17ffe0020098b721bda3aaa6151192af409d069015d0289fc3afda38653e54d6",
+    "tests/test_interaction_matching.py": "d160f878d445f3457156d5b0560fc0194f3ebf4bda0d69bc4dca7ce548790a28",
+    "tests/test_interaction_mcp_preview.py": "4844aaa89042c41f78904335e3d4a47d031cb84346418896f4d9dc7283659f64",
+    "tests/test_interaction_native.py": "2a83e8090780b08f282e48c379550ddf6b0378a1c2a72033e02633e36deaf188",
+    "tests/test_interaction_observation_native.py": "df2314e3d937e8b107b9ceedb74c5a003f92cd173d24d91e7f8251760ad3bedc",
+    "tests/test_interaction_plan.py": "a0b4340c56d707b4426afcbcb5f35fb1def51edcd19bc666945c3daaa5839d5f",
+    "tests/test_interaction_replay_native.py": "b0ceabb609e2d827ac2c2d818e0c21a1f196bc7be17940d4423c350e50cba199",
+    "tests/test_interaction_tabs_native.py": "eecac163e3a760367585c5e1a7066cbd1bfad92fa9309f6095f68cb78d8bbbb7",
+    "tests/test_interaction_tabs.py": "1a465572d04faf4273e9a8678f63130a7246ea79ca23e75d810be09b00733c8d",
+    "tests/test_interaction_uncertain.py": "e4aba2dda8dbc757ee50d485bb880de399c2f986f18d4cd9d92822150b4f1d56",
+    "tools/browser/__init__.py": "38a6289c5dd59d196ec970f558ecb6a87cc48067e28f6eecc31f1290d19a3171",
+    "tools/browser/interaction_adapter.py": "0d968f2ce71c0421e67c0682c23d97145749cf13f781cfae443ef9e3b619aa6a",
+    "tools/browser/manager.py": "21cb18131d8bd2fa90435bcd45f289ecefb3601ac7b51e847632e72e819ec769",
+    "tools/browser/semantics.py": "73a515c9fb33b15af7ef66f9ca65b7d24266f227b752b16245c9715bfb354e23",
+    "tools/desktop/__init__.py": "f7e006f96120e8fe4a06ada99f09438ed6deefffbbf04fe76e0f882568221d5c",
+    "tools/desktop/interaction_adapter.py": "ed3e64fa1a3b8022114620a31d476c7f34fd37b960e56e82d484b7de92fce308",
+    "tools/desktop/uia.py": "9c82b9e4ea3a23b9c9d82a9e2116adbcc446422c73defffaaf7e95afa966b791",
+    "tools/interaction/registry.py": "e9efb2b0f218dab20a1bf17612106dd7d35b92e2b58183c2648ad419e27149de"
+  },
+  "full_suite": {
+    "seconds": 817.228,
+    "skip_reasons": [
+      {
+        "count": 7,
+        "reason": "Directory links are unavailable"
+      },
+      {
+        "count": 3,
+        "reason": "Directory symlinks are unavailable in this test environment"
+      },
+      {
+        "count": 1,
+        "reason": "Directory symlinks are unavailable on this host"
+      },
+      {
+        "count": 1,
+        "reason": "Directory symlinks are unavailable on this platform"
+      },
+      {
+        "count": 1,
+        "reason": "Filesystem does not permit creating test symlinks"
+      },
+      {
+        "count": 1,
+        "reason": "host cannot create file symlinks"
+      },
+      {
+        "count": 2,
+        "reason": "Optional local pinned HTML/CSS provider is not installed"
+      },
+      {
+        "count": 1,
+        "reason": "POSIX mode bits"
+      },
+      {
+        "count": 1,
+        "reason": "POSIX process-group cancellation probe"
+      },
+      {
+        "count": 4,
+        "reason": "POSIX process-group integration requires POSIX"
+      },
+      {
+        "count": 1,
+        "reason": "POSIX process-group ownership only"
+      },
+      {
+        "count": 1,
+        "reason": "POSIX process-group ownership probe"
+      },
+      {
+        "count": 4,
+        "reason": "POSIX sh/sleep fixtures"
+      },
+      {
+        "count": 1,
+        "reason": "POSIX shell test requires POSIX"
+      },
+      {
+        "count": 1,
+        "reason": "POSIX SIGKILL of the owning runtime"
+      },
+      {
+        "count": 1,
+        "reason": "POSIX virtualenv interpreter symlinks; Windows uses copied python.exe"
+      },
+      {
+        "count": 2,
+        "reason": "requires POSIX filenames and ripgrep"
+      },
+      {
+        "count": 1,
+        "reason": "Symlink creation is not available in this environment."
+      },
+      {
+        "count": 1,
+        "reason": "symlink creation is not permitted on this machine"
+      },
+      {
+        "count": 6,
+        "reason": "Symlink creation is unavailable in this test environment"
+      },
+      {
+        "count": 2,
+        "reason": "Symlink creation unavailable"
+      },
+      {
+        "count": 1,
+        "reason": "symlinks are unavailable on this platform"
+      }
+    ],
+    "job_id": "ad2f1f4827e64aadadaca753dc58381e",
+    "passed": 3421,
+    "junit_path": ".agent_state/r4-full.xml",
+    "skipped": 44,
+    "tests": 3465,
+    "exit_code": 0,
+    "backend_mode": "default/test-controlled",
+    "junit_sha256": "38621656f1ceb82684f66c1c4e6bb4046ff81c3c658e11fe1992e45bdbe3a5f1",
+    "native_interaction_opt_in": true,
+    "errors": 0,
+    "failures": 0
+  },
+  "static_checks": {
+    "diff_check": "pass",
+    "ruff": "pass",
+    "complexity_regressions": 0,
+    "mypy_files": 417
+  },
+  "native": {
+    "scope": "existing baseline kernels",
+    "span_cases": 1108,
+    "cargo_tests_passed": 3,
+    "maturin": "1.16.0",
+    "benchmark_isolated": false,
+    "verify_sha256": "1783db242f724191df4acfcd3981ff05c68f99e64c2ead895b98ab3c5da3babe",
+    "wheel_sha256": "5431a397e841811ec4d65bbc463a2fa830d25357f6c50e28604ede98973ceef5",
+    "rust": "1.100.1",
+    "depth_cases": 23405
+  },
+  "acceptance": {
+    "cases": 60,
+    "required_trials": 180,
+    "not_run": 60
+  },
+  "release_ready": false
+}

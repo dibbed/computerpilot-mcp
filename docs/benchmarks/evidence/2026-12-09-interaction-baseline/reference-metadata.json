@@ -1,0 +1,100 @@
+[
+  {
+    "repo": "microsoft/UFO",
+    "default_branch": "main",
+    "full_name": "microsoft/UFO",
+    "license": "MIT",
+    "sha": "eae3c0a8d168c47cb10df0652e293e092eda1078"
+  },
+  {
+    "repo": "CursorTouch/Windows-MCP",
+    "default_branch": "main",
+    "full_name": "CursorTouch/Windows-MCP",
+    "license": "MIT",
+    "sha": "2c1c2acaf9ffd5e0199944ba957bcab659aedffa"
+  },
+  {
+    "repo": "pywinauto/pywinauto",
+    "default_branch": "master",
+    "full_name": "pywinauto/pywinauto",
+    "license": "BSD-3-Clause",
+    "sha": "46b1b0ae8b6cc1a5cb066ada7f88e44677231a47"
+  },
+  {
+    "repo": "microsoft/playwright-mcp",
+    "default_branch": "main",
+    "full_name": "microsoft/playwright-mcp",
+    "license": "Apache-2.0",
+    "sha": "24f972d84083d56f87e95e41cf7dfa617b76f8a0"
+  },
+  {
+    "repo": "microsoft/playwright-python",
+    "default_branch": "main",
+    "full_name": "microsoft/playwright-python",
+    "license": "Apache-2.0",
+    "sha": "e3d4ecf9c3ebee05acc902f9fef56f98c197ae0e"
+  },
+  {
+    "repo": "browser-use/browser-use",
+    "default_branch": "main",
+    "full_name": "browser-use/browser-use",
+    "license": "MIT",
+    "sha": "51b3cf3062e88fb3aec5223ef8ec6e47bf58dac9"
+  },
+  {
+    "repo": "browserbase/stagehand",
+    "default_branch": "main",
+    "full_name": "browserbase/stagehand",
+    "license": "MIT",
+    "sha": "738e7928774e72b200201480a7b42e1cc989d27f"
+  },
+  {
+    "repo": "bytedance/UI-TARS-desktop",
+    "default_branch": "main",
+    "full_name": "bytedance/UI-TARS-desktop",
+    "license": "Apache-2.0",
+    "sha": "3ac2cb8d946d78d5ff92ad17b318eaafa18c178c"
+  },
+  {
+    "repo": "microsoft/OmniParser",
+    "default_branch": "master",
+    "full_name": "microsoft/OmniParser",
+    "license": "CC-BY-4.0",
+    "sha": "a25511420c0785b4d1b92c0809aabf29cbb01285"
+  },
+  {
+    "repo": "simular-ai/Agent-S",
+    "default_branch": "main",
+    "full_name": "simular-ai/Agent-S",
+    "license": "Apache-2.0",
+    "sha": "f4170551ec42e707ef22e09f64fad49dbbf5beeb"
+  },
+  {
+    "repo": "OpenAdaptAI/OpenAdapt",
+    "default_branch": "main",
+    "full_name": "OpenAdaptAI/OpenAdapt",
+    "license": "MIT",
+    "sha": "210d95bbbc42a46a42234d6c9a91d7aa1c8c0c76"
+  },
+  {
+    "repo": "trycua/cua",
+    "default_branch": "main",
+    "full_name": "trycua/cua",
+    "license": "MIT",
+    "sha": "f9e1dce6f5a9fba27f1e2971b9509b1871b45d9c"
+  },
+  {
+    "repo": "xlang-ai/OSWorld",
+    "default_branch": "main",
+    "full_name": "xlang-ai/OSWorld",
+    "license": "Apache-2.0",
+    "sha": "98c0c7082d428ab7c713446b7e740b9c502374d9"
+  },
+  {
+    "repo": "microsoft/WindowsAgentArena",
+    "default_branch": "main",
+    "full_name": "microsoft/WindowsAgentArena",
+    "license": "MIT",
+    "sha": "eb220c4dcf64babefc1bfc287edda91ab04132ed"
+  }
+]

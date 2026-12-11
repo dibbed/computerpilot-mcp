@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "scope": "local development checkpoint, not release acceptance",
+  "base_sha": "d645328933d242de3f3b6a22bd07224273eb32ba",
+  "dirty": true,
+  "checks": {
+    "ruff": {
+      "exit": 0,
+      "scope": "."
+    },
+    "mypy": {
+      "exit": 0,
+      "scope": "core tools",
+      "files": 148
+    },
+    "pytest": {
+      "exit": 0,
+      "files": 19,
+      "passed": 335,
+      "seconds": 18.36,
+      "native_interaction": true,
+      "native_backend": "python"
+    }
+  },
+  "sha256": {
+    "core/interaction/__init__.py": "3234f00933a42c7b5c7bed6d3df4fc9b31e9ae27f560284eb0918927e4d71651",
+    "core/interaction/actions.py": "bf500262e0f850e90496e9cee4812eda2793a8eeb5a7bd796cd9600f535495db",
+    "core/interaction/concurrency.py": "f896d0911acb23d2ca81a3d6b23f95322f7fd94fdf691ec9021d29c18f120536",
+    "core/interaction/engine.py": "bb73cd5fcdcc3c7af55a551865188322da3b3ab6da64acbc5508af0260bb21c3",
+    "core/interaction/matching.py": "625594998eb72210b9822d0cf757c79ff9414eee13778a77bcf604a6626091b0",
+    "core/interaction/models.py": "ebcf6e55b930b175cd5b9c699a4aa3e8b945016845b0af1c4f688efcb00a9489",
+    "core/interaction/native.py": "b7182df31f9057bde4bc38df632410dd58f6ee7874f268c2b2c7a8143acc473c",
+    "core/interaction/plan.py": "dc8d5f001769e737a20862111a996dfa2d351075684894edcc3681591c7baf69",
+    "scripts/interaction_profile.py": "18b6a6365e7559b67f5c700415d1429f941a4aa7b22b6611496d52ed34f4dbe8",
+    "tests/test_interaction_actions.py": "86a1149e3aa47c9d96d2fd8a46f85cd8c7a39914f9aa51c425a7bef25b8efcb5",
+    "tests/test_interaction_engine.py": "0da06c632de9e55a02847b8385d557f5ca41ef4dff022adf98b3ae1b8f339ca4",
+    "tests/test_interaction_lifecycle.py": "17ffe0020098b721bda3aaa6151192af409d069015d0289fc3afda38653e54d6",
+    "tests/test_interaction_matching.py": "d160f878d445f3457156d5b0560fc0194f3ebf4bda0d69bc4dca7ce548790a28",
+    "tests/test_interaction_native.py": "dea2e831ec72817d8750ba849d18a8807b804a3c9b889888f174e5600e0b1f77",
+    "tests/test_interaction_plan.py": "a0b4340c56d707b4426afcbcb5f35fb1def51edcd19bc666945c3daaa5839d5f",
+    "tests/test_interaction_uncertain.py": "e4aba2dda8dbc757ee50d485bb880de399c2f986f18d4cd9d92822150b4f1d56",
+    "tools/browser/interaction_adapter.py": "a6a88923735cdf7196ee941ec0d52639a634a0b6a099a8873127398b6a905bc6",
+    "tools/browser/manager.py": "8d2772efa50999ef236a396801b563eff28062ae35f9d4b7afd0a9c54e97c4d3",
+    "tools/browser/semantics.py": "6072d60087fd83bb17efe4019d187d974f61ba84e6392ea7aa59886a1c1c3516",
+    "tools/desktop/interaction_adapter.py": "c34aa04cad209faf3cf043329c7e6527cb979db84a1b502aa9e5376d6958f2b5",
+    "tools/desktop/uia.py": "45e6129ad1b54339e20815247534532eb9fe9aa3fe3b90053eda00928e04f813"
+  }
+}

@@ -14,6 +14,13 @@ on:
       - 'tests/test_native_wheel*.py'
       - 'tests/test_managed_native_loading.py'
       - 'core/native_acceleration.py'
+      - 'core/interaction/**'
+      - 'tools/interaction/**'
+      - 'tests/test_interaction*.py'
+      - 'scripts/interaction_profile.py'
+      - 'scripts/interaction_native_*profile.py'
+      - 'tools/desktop/uia.py'
+      - 'tools/desktop/interaction_*.py'
       - 'core/extensions/transport.py'
       - 'core/extensions/manager.py'
       - 'tests/test_native_acceleration.py'
@@ -86,7 +93,8 @@ jobs:
               "maturin": subprocess.check_output([sys.executable, "-m", "maturin", "--version"], text=True),
               "pip_freeze": subprocess.check_output([sys.executable, "-m", "pip", "freeze"], text=True),
           }
-          pathlib.Path("native-dependencies.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          pathlib.Path("native/dist").mkdir(parents=True, exist_ok=True)
+          pathlib.Path("native/dist/native-dependencies.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
       - name: Build wheel and install on Python 3.12
         shell: python
         run: |
@@ -102,6 +110,43 @@ jobs:
           assert len(wheels) == 1
           subprocess.run([sys.executable, "-m", "pip", "--isolated", "install", "--no-index", "--no-deps",
                           "--disable-pip-version-check", str(wheels[0])], check=True)
+      - name: Retain built wheel before downstream tests
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-wheel-${{ matrix.target }}-attempt-${{ github.run_attempt }}
+          path: native/dist/first/*.whl
+          if-no-files-found: error
+      - name: Profile new interaction candidates without production activation
+        run: python -m scripts.interaction_native_candidate_profile --output native/dist/interaction-candidate-profile.json --repetitions 30
+      - name: Explicit Python and Rust interaction contract tests (3.12)
+        shell: python
+        run: |
+          import os
+          import subprocess
+          import sys
+
+          tests = ["tests/test_interaction_backend_selection.py", "tests/test_interaction_matching.py",
+                   "tests/test_interaction_delta.py", "tests/test_interaction_query.py",
+                   "tests/test_interaction_profile.py", "tests/test_interaction_engine.py",
+                   "tests/test_interaction_fault_authority.py", "tests/test_interaction_goal.py",
+                   "tests/test_interaction_goal_program.py", "tests/test_interaction_model_provider.py",
+                   "tests/test_interaction_windows_dll.py",
+                   "tests/test_interaction_native_candidates.py",
+                   "tests/test_interaction_native_geometry.py",
+                   "tests/test_interaction_native_bridge.py",
+                   "tests/test_interaction_native_uia_cache.py"]
+          failed = []
+          for mode in ("python", "rust"):
+              env = dict(os.environ, CP_TEST_NATIVE_BACKEND=mode)
+              result = subprocess.run([sys.executable, "-m", "pytest", "-o", "addopts=", "-q",
+                                       "--basetemp=.pytest-interaction-312-" + mode,
+                                       "--junitxml=interaction-312-" + mode + ".xml", *tests,
+                                       "-k", "not real"], env=env)
+              if result.returncode:
+                  failed.append(mode)
+          assert not failed, failed
+      - name: Profile observation and installed native wheel
+        run: python -m scripts.interaction_profile --output interaction-profile-ci.json --repetitions 30
       - name: Validate real wheel redistribution and managed staging
         shell: python
         run: |
@@ -118,7 +163,9 @@ jobs:
           python -m native.verify --output native-parity-312.json
       - name: Compare production paths with isolated Python baseline
         run: python -m native.acceptance --output native-acceptance.json --runs 30
-      - name: Full Python 3.12 suite with default Rust-preferred backend
+      - name: Full Python 3.12 suite with explicit Rust backend
+        env:
+          CP_TEST_NATIVE_BACKEND: rust
         run: python -m pytest -o addopts= -q --basetemp=.pytest-native --junitxml=native-pytest.xml
       - name: Independently rebuild and compare wheel bytes
         shell: python
@@ -173,9 +220,37 @@ jobs:
       - name: Validate ABI and guarded runtime on Python 3.11
         env:
           MCP_NATIVE_BACKEND: rust
+          CP_TEST_NATIVE_BACKEND: rust
         run: |
           python -m native.verify --output native-parity-311.json
           python -m pytest -o addopts= -q --basetemp=.pytest-native-311 tests/test_native_acceleration.py tests/test_extension_transport.py tests/test_filesystem_registry.py tests/test_mcp_integration.py
+      - name: Explicit Python and Rust interaction contract tests (3.11)
+        shell: python
+        run: |
+          import os
+          import subprocess
+          import sys
+
+          tests = ["tests/test_interaction_backend_selection.py", "tests/test_interaction_matching.py",
+                   "tests/test_interaction_delta.py", "tests/test_interaction_query.py",
+                   "tests/test_interaction_profile.py", "tests/test_interaction_engine.py",
+                   "tests/test_interaction_fault_authority.py", "tests/test_interaction_goal.py",
+                   "tests/test_interaction_goal_program.py", "tests/test_interaction_model_provider.py",
+                   "tests/test_interaction_windows_dll.py",
+                   "tests/test_interaction_native_candidates.py",
+                   "tests/test_interaction_native_geometry.py",
+                   "tests/test_interaction_native_bridge.py",
+                   "tests/test_interaction_native_uia_cache.py"]
+          failed = []
+          for mode in ("python", "rust"):
+              env = dict(os.environ, CP_TEST_NATIVE_BACKEND=mode)
+              result = subprocess.run([sys.executable, "-m", "pytest", "-o", "addopts=", "-q",
+                                       "--basetemp=.pytest-interaction-311-" + mode,
+                                       "--junitxml=interaction-311-" + mode + ".xml", *tests,
+                                       "-k", "not real"], env=env)
+              if result.returncode:
+                  failed.append(mode)
+          assert not failed, failed
       - name: Retain actual acceptance evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -184,9 +259,12 @@ jobs:
           path: |
             native/dist/first/*.whl
             native/dist/second/*.whl
-            native-dependencies.json
+            native/dist/native-dependencies.json
+            native/dist/interaction-candidate-profile.json
             native-parity-*.json
             native-acceptance.json
             native-pytest.xml
+            interaction-*.xml
+            interaction-profile-ci.json
             native-wheel-reproducibility.json
             native/Cargo.lock

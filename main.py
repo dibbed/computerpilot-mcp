@@ -39,12 +39,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--client-auth-file", type=Path, help="Require locally provisioned bearer identities for direct loopback HTTP.",
     )
+    parser.add_argument("--reviewed-interaction-host-file", type=Path,
+                        help="Explicit local reviewed catalog and console approval for authenticated interaction preview.")
     parser.add_argument("--check", action="store_true", help="Run startup checks and exit.")
     return parser
 
 
-async def _check() -> dict[str, object]:
-    tools = await mcp.list_tools()
+async def _check(server: ExtensionMCPServer | None = None) -> dict[str, object]:
+    tools = await (server if server is not None else mcp).list_tools()
     return {
         "ok": True,
         "server": SETTINGS.server_name,
@@ -78,33 +80,49 @@ def main(argv: Sequence[str] | None = None) -> int:
             policy = ClientAuthPolicy.load(args.client_auth_file)
         except ValueError as exc:
             parser.error(str(exc))
+    server = mcp
+    if args.reviewed_interaction_host_file is not None:
+        if policy is None or args.transport != "streamable-http" or not SETTINGS.interaction_preview_enabled:
+            parser.error("Reviewed interaction host requires authenticated loopback HTTP and explicit interaction preview.")
+        if not args.check and (not sys.stdin.isatty() or not sys.stderr.isatty()):
+            parser.error("Reviewed interaction host requires a separate local operator console.")
+        from tools.interaction.reviewed_host import ConsoleReview, ReviewedHost, ReviewedHostCatalog
+
+        try:
+            catalog = ReviewedHostCatalog.load(args.reviewed_interaction_host_file)
+        except ValueError as exc:
+            parser.error(str(exc))
+        # Callbacks resolve only the server that is actually run below.
+        host = ReviewedHost(catalog, ConsoleReview(), lambda: getattr(server, "interaction_engine", None))
+        server = create_server(interaction_host_approve=host.approve, interaction_host_desktop=host.desktop,
+                               interaction_host_goal=host.goal)
     ensure_runtime_dirs()
     if args.check:
-        print(json.dumps(asyncio.run(_check()), separators=(",", ":")))
+        print(json.dumps(asyncio.run(_check(server if isinstance(server, ExtensionMCPServer) else None)), separators=(",", ":")))
         return 0
     if args.transport == "stdio":
-        mcp.run(transport="stdio")
+        server.run(transport="stdio")
     else:
         readiness_path = os.environ.get("MCP_LOCAL_HTTP_READY_PATH")
         generation = os.environ.get("MCP_RUNTIME_GENERATION_ID")
         if args.host == "127.0.0.1" and readiness_path and generation:
-            @mcp.custom_route(readiness_path, methods=["HEAD"], include_in_schema=False)
+            @server.custom_route(readiness_path, methods=["HEAD"], include_in_schema=False)
             async def local_readiness(_request: Request) -> Response:
                 return Response(status_code=204, headers={"X-ComputerPilot-Generation": generation})
 
         if policy is not None:
             import uvicorn
 
-            if not isinstance(mcp, ExtensionMCPServer):
+            if not isinstance(server, ExtensionMCPServer):
                 raise RuntimeError("Client authorization requires the ComputerPilot MCP server.")
-            mcp.client_auth_required = True
-            app = mcp.streamable_http_app(
+            server.client_auth_required = True
+            app = server.streamable_http_app(
                 host=args.host, streamable_http_path=args.path,
                 json_response=True, stateless_http=True, max_request_body_size=2 * 1024 * 1024,
             )
             uvicorn.run(ClientAuthMiddleware(app, policy), host=args.host, port=args.port, log_level="warning")
             return 0
-        mcp.run(
+        server.run(
             transport="streamable-http",
             host=args.host,
             port=args.port,

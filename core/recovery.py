@@ -12,7 +12,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -24,6 +24,7 @@ import psutil
 
 from core.errors import ToolError
 from core.file_lock import exclusive_file_lock
+from core.interaction_identity import action_digest, journal_key, key_id
 from core.recovery_models import (
     Evidence,
     ExternalOperationMetadata,
@@ -37,6 +38,7 @@ JOURNAL_SCHEMA_VERSION = 1
 EXTERNAL_METADATA_VERSION = 1
 COMPACT_AFTER_RECORDS = 4_096
 MAX_UNRESOLVED_EXTERNAL_OPERATIONS = 128
+MAX_INTERACTION_REQUESTS = 4096
 MAX_UNRESOLVED_WORKSPACE_EDITS = 64
 MAX_EXTERNAL_TERMINAL_HISTORY = 1_000
 MAX_EXTERNAL_TERMINAL_DAYS = 30
@@ -85,7 +87,12 @@ _ALLOWED_MUTATION_CLASSES = frozenset({
     "destructive_remote_mutation",
 })
 _ALLOWED_DISPATCH_STAGES = frozenset({"prepared", "may_dispatch"})
-_NATIVE_UIA_OPERATIONS = frozenset({"ui_invoke", "ui_set_value", "ui_select"})
+_NATIVE_UIA_OPERATIONS = frozenset({
+    "ui_invoke", "ui_set_value", "ui_select", "interaction_ui_toggle", "interaction_ui_expand", "interaction_ui_collapse",
+    "interaction_ui_focus", "interaction_ui_scroll", "interaction_notepad_save", "interaction_window_state",
+    "interaction_visual_click", "interaction_physical_edit", "interaction_physical_click",
+    "interaction_window_switch", "interaction_physical_drag",
+})
 _NATIVE_UIA_DISPATCH_PROTOCOL_VERSION = 1
 _NATIVE_UIA_DISPATCH_RULE = "may_dispatch_checkpoint_before_effect"
 _ALLOWED_EXTERNAL_OUTCOMES = frozenset({
@@ -312,6 +319,7 @@ class OperationHandle:
     operation_type: str
     target: str | None
     started_at: str
+    interaction_protocol: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -601,6 +609,7 @@ class OperationRecoveryJournal:
         self._path: Path | None = None
         self._runtime_id: str | None = None
         self._enabled = False
+        self._interaction_worker = False
         self._record_count = 0
         self._next_compact_at = COMPACT_AFTER_RECORDS
         self._hmac_key: bytes = os.urandom(32)
@@ -612,10 +621,11 @@ class OperationRecoveryJournal:
         self._cached_stat_key: tuple[int, int] | None = None
         self._cached_unresolved_external_count: int = 0
 
-    def configure(self, path: Path | None, runtime_id: str | None) -> None:
+    def configure(self, path: Path | None, runtime_id: str | None, *, recover_previous: bool = True) -> None:
         with self._lock:
             self._path = path
             self._runtime_id = runtime_id
+            self._interaction_worker = not recover_previous
             self._enabled = path is not None and bool(runtime_id)
             self._record_count = 0
             self._next_compact_at = COMPACT_AFTER_RECORDS
@@ -631,8 +641,23 @@ class OperationRecoveryJournal:
                         records = list(self._iter_records_locked(strict=True))
                         self._validate_workspace_records(records)
                     self._record_count = len(records)
-                    self._recover_previous_unlocked(records)
+                    if recover_previous:
+                        self._recover_previous_unlocked(records)
                 self._maybe_compact_locked()
+
+    def interaction_worker_binding(self) -> tuple[str, str]:
+        """Private runtime coordinates, only for a trusted owned child."""
+        with self._lock:
+            if not self._enabled or self._path is None or self._runtime_id is None:
+                raise ToolError("interaction_recovery_required", "Enable the recovery journal before dispatch.")
+            return str(self._path.resolve()), self._runtime_id
+
+    def attach_interaction_worker(self, path: Path, runtime_id: str) -> None:
+        # Attach to the parent's exact ledger and generation without declaring
+        # unrelated operations interrupted as a side effect of worker startup.
+        if not path.is_absolute() or not runtime_id:
+            raise ToolError("interaction_recovery_required", "Invalid private recovery worker binding.")
+        self.configure(path, runtime_id, recover_previous=False)
 
     def correlate_external_request(
         self,
@@ -758,13 +783,21 @@ class OperationRecoveryJournal:
             self._lock.release()
 
     def ensure_workspace_edit_capacity(self) -> None:
-        if not self._enabled:
-            return
-        if not self.has_workspace_edit_capacity():
-            raise ToolError(
-                "workspace_edit_limit",
-                f"Unresolved workspace-edit limit ({self._max_unresolved_workspace}) reached; reconcile before retrying.",
-            )
+        # The nonblocking health probe is intentionally pessimistic during
+        # lock contention. Mutation admission must distinguish a busy journal
+        # from a genuinely full unresolved-operation ledger.
+        if not self._lock.acquire(timeout=_JOURNAL_LOCK_WAIT_SEC):
+            raise ToolError("operation_journal_unavailable", "Recovery journal is busy; no workspace edit was admitted.")
+        try:
+            if not self._enabled:
+                return
+            if self._path is None or self.unresolved_workspace_count() >= self._max_unresolved_workspace:
+                raise ToolError(
+                    "workspace_edit_limit",
+                    f"Unresolved workspace-edit limit ({self._max_unresolved_workspace}) reached; reconcile before retrying.",
+                )
+        finally:
+            self._lock.release()
 
     def _append_unlocked_file(self, record: dict[str, Any]) -> None:
         path = self._path
@@ -805,7 +838,7 @@ class OperationRecoveryJournal:
 
     @contextmanager
     def _journal_transaction(
-        self, *, operation_id: str | None = None, external_admission: bool = False,
+        self, *, operation_id: str | None = None, external_admission: bool = False, strict: bool = False,
     ) -> Iterator[list[dict[str, Any]]]:
         path = self._path
         if not self._enabled or path is None:
@@ -817,6 +850,8 @@ class OperationRecoveryJournal:
                     if (deadline := _EXTERNAL_DISPATCH_DEADLINE.get()) is not None and time.monotonic() >= deadline:
                         raise TimeoutError("External dispatch journal deadline expired.")
                     yield [record for item in state.values() for record in item.values()]
+                elif strict:
+                    yield list(self._iter_records_locked(strict=True)) if path.exists() else []
                 else:
                     yield self._load_locked()
         except ToolError:
@@ -964,6 +999,33 @@ class OperationRecoveryJournal:
         except (psutil.Error, OSError):
             return False
 
+    def _recoverable_owner(self, begin: dict[str, Any], runtime_id: str) -> bool:
+        # Correlated actions may use multiple journal instances. A new runtime
+        # identifier alone is not proof that the actual dispatch owner exited.
+        if begin.get("interaction_request") is True:
+            return self._native_uia_owner_provably_exited(begin)
+        return begin.get("runtime_id") != runtime_id or (
+            begin.get("operation_type") in _NATIVE_UIA_OPERATIONS and self._native_uia_owner_provably_exited(begin)
+        )
+
+    def _recover_pre_dispatch_interaction(self, operation_id: str, item: dict[str, Any], runtime_id: str) -> bool:
+        begin = item["begin"]
+        if begin.get("interaction_protocol") != 2 or begin.get("operation_type") not in {
+            "interaction_browser_action", "interaction_rejected",
+        }:
+            return False
+        # A v2 browser operation can only dispatch after its checkpoint was
+        # fsync'd. A malformed checkpoint is not proof of no effect.
+        if item.get("checkpoint") is not None:
+            return False
+        self._append_unlocked_file({
+            "schema_version": JOURNAL_SCHEMA_VERSION, "type": "result", "status": "completed",
+            "operation_id": operation_id, "runtime_id": begin["runtime_id"], "recovered_by_runtime_id": runtime_id,
+            "finished_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "known_result": "returned_error", "reason": "runtime_ended_before_interaction_dispatch",
+        })
+        return True
+
     def _recover_previous_unlocked(self, records: list[dict[str, Any]]) -> None:
         runtime_id = self._runtime_id
         if runtime_id is None:
@@ -978,10 +1040,9 @@ class OperationRecoveryJournal:
                 or item.get("acknowledged")
             ):
                 continue
-            if begin.get("runtime_id") == runtime_id and not (
-                begin.get("operation_type") in _NATIVE_UIA_OPERATIONS
-                and self._native_uia_owner_provably_exited(begin)
-            ):
+            if not self._recoverable_owner(begin, runtime_id):
+                continue
+            if self._recover_pre_dispatch_interaction(operation_id, item, runtime_id):
                 continue
             checkpoint = item.get("checkpoint")
             workspace_raw_present = isinstance(checkpoint, dict) and "workspace_edit" in checkpoint
@@ -1123,7 +1184,15 @@ class OperationRecoveryJournal:
 
                 for op_id, item in state.items():
                     begin = item.get("begin")
-                    if begin is None or item.get("result") is not None:
+                    if begin is None:
+                        continue
+                    result = item.get("result")
+                    if result is not None:
+                        if begin.get("interaction_request") is True:
+                            retained.append(begin)
+                            if item.get("checkpoint") is not None:
+                                retained.append(item["checkpoint"])
+                            retained.append(result)
                         continue
                     terminal = item.get("acknowledged") or item.get("reconciliation")
                     if (
@@ -1168,7 +1237,7 @@ class OperationRecoveryJournal:
         self._cached_stat_key = None
 
     def _maybe_compact_locked(self) -> None:
-        if self._record_count < self._next_compact_at:
+        if self._interaction_worker or self._record_count < self._next_compact_at:
             return
         try:
             self._compact_locked()
@@ -1388,6 +1457,290 @@ class OperationRecoveryJournal:
         with self._lock:
             self._compact_locked()
 
+    @staticmethod
+    def _interaction_operation_id(request: tuple[str, str]) -> str:
+        owner, request_id = request
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", owner) or not re.fullmatch(r"[a-f0-9]{32}", request_id):
+            raise ToolError("interaction_invalid_request", "Invalid durable interaction identity.")
+        return hashlib.sha256(f"computerpilot.interaction.v1\0{owner}\0{request_id}".encode()).hexdigest()[:32]
+
+    def _interaction_key(self, state: dict[str, dict[str, Any]], *, create: bool) -> bytes:
+        assert self._path is not None
+        ids = {
+            item["begin"].get("interaction_key_id")
+            for item in state.values()
+            if item["begin"].get("interaction_protocol") == 2
+        }
+        key = journal_key(self._path, create=create and not ids)
+        if ids and ids != {key_id(key)}:
+            raise ToolError("interaction_identity_unavailable", "Protected interaction identity key does not match the journal.")
+        return key
+
+    def interaction_binding_digest(self, owner: str, request_id: str, payload: bytes) -> str:
+        """Fingerprint an exact request for the existing workflow authority.
+
+        This does not reserve a dispatch or grant approval. The journal's
+        protected key prevents a low-entropy action value from being guessed
+        from the workflow definition.
+        """
+        self._interaction_operation_id((owner, request_id))
+        with self._lock, self._journal_transaction(strict=True) as records:
+            key = self._interaction_key(self._state(records), create=True)
+            return action_digest(key, owner, request_id, payload)
+
+    def interaction_receipt_evidence(self, owner: str, request_id: str, digest: str) -> dict[str, Any]:
+        """Read an authenticated existing receipt, with no native effect."""
+        operation_id = self._interaction_operation_id((owner, request_id))
+        if not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ToolError("interaction_invalid_receipt", "Invalid protected receipt digest.")
+        with self._lock, self._journal_transaction(strict=True) as records:
+            state = self._state(records)
+            item = state.get(operation_id)
+            if item is None:
+                raise ToolError("interaction_receipt_not_found", "No durable receipt matches the workflow binding.")
+            begin = item["begin"]
+            stored = begin.get("interaction_digest")
+            if (
+                begin.get("interaction_protocol") != 2 or not isinstance(stored, str)
+                or not hmac.compare_digest(stored, digest)
+            ):
+                raise ToolError("interaction_request_conflict", "Durable receipt does not match the workflow binding.")
+            self._interaction_key(state, create=False)
+            item, view = self._recover_authenticated_interaction(operation_id, item)
+            result = item.get("result") or {}
+            stage = self._interaction_dispatch_stage(item)
+            verified = (
+                view["state"] == "succeeded" and stage == "may_dispatch"
+                and result.get("known_result") == "verified" and result.get("interaction_elapsed_ms") is not None
+            )
+            rejected = view["state"] == "failed" and stage == "prepared"
+            return {
+                "conclusive": verified or rejected, "satisfied": verified,
+                "operation_id": operation_id, "state": view["state"], "dispatch_stage": stage,
+            }
+
+    def _reserve_interaction(
+        self, record: dict[str, Any], request: tuple[str, str], payload: bytes | None,
+    ) -> None:
+        # Same journal and interprocess lock as the native dispatch evidence.
+        with self._journal_transaction(strict=True) as records:
+            state = self._state(records)
+            if record["operation_id"] in state:
+                raise ToolError("interaction_request_exists", "This durable request already exists; inspect its outcome, do not replay.")
+            if sum(item["begin"].get("interaction_request") is True for item in state.values()) >= MAX_INTERACTION_REQUESTS:
+                raise ToolError(
+                    "interaction_receipt_limit", "Durable interaction identity capacity reached; replay protection cannot be evicted.",
+                )
+            if payload is not None:
+                key = self._interaction_key(state, create=True)
+                record["interaction_protocol"] = 2
+                record["interaction_key_id"] = key_id(key)
+                record["interaction_digest"] = action_digest(key, *request, payload)
+            self._append_unlocked_file(record)
+
+    @staticmethod
+    def _interaction_dispatch_stage(item: dict[str, Any]) -> str:
+        checkpoint = item.get("checkpoint") or {}
+        native = _native_uia_metadata(checkpoint.get("native"))
+        if native is not None:
+            return str(native["dispatch_stage"])
+        if checkpoint.get("interaction_dispatch") == "may_dispatch":
+            return "may_dispatch"
+        return "prepared" if not checkpoint else "unknown"
+
+    def _recover_authenticated_interaction(
+        self, operation_id: str, item: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        # Caller holds the journal lock and has authenticated the exact binding.
+        # Recover only a provably dead writer, never another live generation.
+        view = self._operation_view(operation_id, item)
+        if view["state"] == "running" and self._native_uia_owner_provably_exited(item["begin"]):
+            self._recover_previous_unlocked(list(item.values()))
+            updated = self._state(list(self._iter_records_locked(strict=True))).get(operation_id)
+            if updated is None:
+                raise ToolError("operation_journal_invalid", "Authenticated interaction disappeared during recovery.")
+            item = updated
+            view = self._operation_view(operation_id, item)
+        return item, view
+
+    def interaction_replay(self, owner: str, request_id: str, payload: bytes) -> dict[str, Any] | None:
+        """Read a prior exact request; this never grants approval or dispatches."""
+        operation_id = self._interaction_operation_id((owner, request_id))
+        with self._lock, self._journal_transaction(strict=True) as records:
+            state = self._state(records)
+            item = state.get(operation_id)
+            if item is None:
+                return None
+            begin = item["begin"]
+            if begin.get("interaction_protocol") != 2:
+                raise ToolError("interaction_request_exists", "A legacy durable request already exists; exact payload is unavailable.")
+            key = self._interaction_key(state, create=False)
+            digest = action_digest(key, owner, request_id, payload)
+            stored = begin.get("interaction_digest")
+            if not isinstance(stored, str) or not hmac.compare_digest(stored, digest):
+                raise ToolError("interaction_request_conflict", "This durable request ID is bound to a different action.")
+            item, view = self._recover_authenticated_interaction(operation_id, item)
+            result = item.get("result") or {}
+            return {
+                "operation_id": operation_id, "digest": digest, "state": view["state"],
+                "dispatch_stage": self._interaction_dispatch_stage(item),
+                "known_result": result.get("known_result"), "elapsed_ms": result.get("interaction_elapsed_ms"),
+                "evidence": result.get("interaction_evidence"),
+                "uncertain_reason": (item.get("uncertain") or {}).get("reason"),
+            }
+
+    def record_interaction_rejection(
+        self, owner: str, request_id: str, payload: bytes, *, evidence: str, elapsed_ms: float,
+    ) -> None:
+        """Reserve and settle the exact request after a proven no-dispatch verdict."""
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,99}", evidence):
+            evidence = "interaction_not_dispatched"
+        handle = self.begin(
+            "interaction_rejected", interaction_request=(owner, request_id), interaction_payload=payload,
+        )
+        if handle is None:
+            raise ToolError("interaction_recovery_required", "Cannot durably record the rejected interaction.")
+        self.finish(handle, known_result="returned_error", interaction_elapsed_ms=elapsed_ms, interaction_evidence=evidence)
+
+    @staticmethod
+    def _reject_interaction_downgrade(handle: OperationHandle, item: dict[str, Any] | None) -> None:
+        if not handle.interaction_protocol and ((item or {}).get("begin") or {}).get("interaction_request") is True:
+            raise ToolError("invalid_operation_handle", "Correlated interaction cannot use a legacy operation handle.")
+
+    def _check_interaction_handle(
+        self, handle: OperationHandle, item: dict[str, Any] | None, *, allow_uncertain: bool = False,
+    ) -> None:
+        begin = (item or {}).get("begin") or {}
+        if (
+            begin.get("interaction_request") is not True
+            or handle.runtime_id != self._runtime_id
+            or begin.get("runtime_id") != handle.runtime_id
+            or begin.get("operation_type") != handle.operation_type
+            or begin.get("started_at") != handle.started_at
+            or begin.get("pid") != os.getpid()
+            or (begin.get("interaction_protocol") or 1) != handle.interaction_protocol
+        ):
+            raise ToolError("invalid_operation_handle", "Durable interaction requires its active journal operation.")
+        # A supervisor generation may survive an MCP/worker restart. Its
+        # identity alone cannot authorize another writer to settle an effect.
+        created = begin.get("pid_created")
+        if created is not None:
+            try:
+                same_process = (
+                    type(created) in (int, float) and math.isfinite(created)
+                    and abs(psutil.Process(os.getpid()).create_time() - created) < 0.02
+                )
+            except (psutil.Error, OSError):
+                same_process = False
+            if not same_process:
+                raise ToolError("invalid_operation_handle", "Durable interaction writer identity changed.")
+        assert item is not None
+        terminal_keys = ("result", "acknowledged", "reconciliation") if allow_uncertain else (
+            "result", "uncertain", "acknowledged", "reconciliation",
+        )
+        if any(item.get(key) is not None for key in terminal_keys):
+            raise ToolError("operation_already_completed", "Interaction operation already has a known or uncertain outcome.")
+
+    def checkpoint_interaction_browser(self, handle: OperationHandle) -> None:
+        if handle.interaction_protocol != 2 or handle.operation_type != "interaction_browser_action":
+            raise ToolError("invalid_operation_handle", "Browser dispatch checkpoint requires a correlated interaction.")
+        with self._lock, self._journal_transaction(strict=True) as records:
+            item = self._state(records).get(handle.operation_id)
+            self._check_interaction_handle(handle, item)
+            assert item is not None
+            if item.get("checkpoint") is not None:
+                raise ToolError("operation_checkpoint_conflict", "Browser dispatch checkpoint already exists; do not replay.")
+            self._append_unlocked_file({
+                "schema_version": JOURNAL_SCHEMA_VERSION, "type": "checkpoint", "status": "in_progress",
+                "operation_id": handle.operation_id, "runtime_id": handle.runtime_id,
+                "recorded_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                "interaction_dispatch": "may_dispatch",
+            })
+
+    def _is_interaction_conclusive_settled(self, item: dict[str, Any], view: Mapping[str, Any]) -> bool:
+        stage = self._interaction_dispatch_stage(item)
+        result = item.get("result") or {}
+        if (
+            view["state"] == "succeeded"
+            and stage == "may_dispatch"
+            and result.get("known_result") == "verified"
+            and result.get("interaction_elapsed_ms") is not None
+        ):
+            return True
+        return view["state"] == "failed" and stage == "prepared"
+
+    def settled_interaction_keys(self, keys: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:
+        """Return which (owner, request_id) pairs have conclusively settled durable records."""
+        requested: dict[str, tuple[str, str]] = {}
+        for pair in keys:
+            try:
+                requested[self._interaction_operation_id(pair)] = pair
+            except ToolError:
+                continue
+        if not requested:
+            return set()
+        with self._lock, self._journal_transaction(strict=True) as records:
+            state = self._state(records)
+            settled: set[tuple[str, str]] = set()
+            for op_id, pair in requested.items():
+                item = state.get(op_id)
+                if item is None or item["begin"].get("interaction_request") is not True:
+                    continue
+                item, view = self._recover_authenticated_interaction(op_id, item)
+                if self._is_interaction_conclusive_settled(item, view):
+                    settled.add(pair)
+            return settled
+
+    def interaction_epoch_status(self) -> dict[str, Any]:
+        """Inspect bounded interaction journal saturation and whether epoch rotation is safe."""
+        with self._lock:
+            if not self._enabled:
+                return {
+                    "enabled": False,
+                    "interaction_requests": 0,
+                    "max_interaction_requests": MAX_INTERACTION_REQUESTS,
+                    "unresolved_interactions": 0,
+                    "safe_to_retire": False,
+                }
+        with self._lock, self._journal_transaction(strict=True) as records:
+            state = self._state(records)
+            total = 0
+            unresolved = 0
+            for op_id, item in state.items():
+                if item["begin"].get("interaction_request") is not True:
+                    continue
+                total += 1
+                item, view = self._recover_authenticated_interaction(op_id, item)
+                if not self._is_interaction_conclusive_settled(item, view):
+                    unresolved += 1
+            return {
+                "enabled": True,
+                "interaction_requests": total,
+                "max_interaction_requests": MAX_INTERACTION_REQUESTS,
+                "remaining_slots": max(0, MAX_INTERACTION_REQUESTS - total),
+                "unresolved_interactions": unresolved,
+                "safe_to_retire": unresolved == 0,
+            }
+
+    def interaction_status(self, owner: str, request_id: str) -> dict[str, Any]:
+        """Trusted owner boundary; return metadata only, never raw action arguments."""
+        operation_id = self._interaction_operation_id((owner, request_id))
+        with self._lock, self._journal_transaction(strict=True) as records:
+            item = self._state(records).get(operation_id)
+            if item is None or item["begin"].get("interaction_request") is not True:
+                raise ToolError("interaction_receipt_not_found", "No durable receipt matches this owner and request.")
+            return self._operation_view(operation_id, item)
+
+    def interaction_pre_dispatch_proven(self, owner: str, request_id: str) -> bool | None:
+        """Return True iff settled pre-dispatch, None if absent, False if dispatched/uncertain."""
+        operation_id = self._interaction_operation_id((owner, request_id))
+        with self._lock, self._journal_transaction(strict=True) as records:
+            item = self._state(records).get(operation_id)
+            if item is None or item["begin"].get("interaction_request") is not True:
+                return None
+            recovered, view = self._recover_authenticated_interaction(operation_id, item)
+            return view["state"] == "failed" and self._interaction_dispatch_stage(recovered) == "prepared"
+
     def begin(
         self,
         operation_type: str,
@@ -1395,12 +1748,23 @@ class OperationRecoveryJournal:
         *,
         external_metadata: ExternalOperationMetadata | Mapping[str, Any] | None = None,
         native_uia_protocol: bool = False,
+        interaction_request: tuple[str, str] | None = None,
+        interaction_payload: bytes | None = None,
     ) -> OperationHandle | None:
         if native_uia_protocol and not uses_native_uia_dispatch_protocol(operation_type):
             raise ToolError(
                 "invalid_native_recovery_metadata",
                 "Native UIA dispatch protocol can only be enabled for native UIA mutations.",
             )
+        if interaction_request is not None and (
+            external_metadata is not None or not (
+                operation_type in {"interaction_browser_action", "interaction_rejected"} or native_uia_protocol
+            )
+        ):
+            raise ToolError("interaction_invalid_request", "Durable identity requires a native interaction mutation.")
+        if interaction_payload is not None and interaction_request is None:
+            raise ToolError("interaction_invalid_request", "Action payload requires a correlated request identity.")
+        interaction_id = self._interaction_operation_id(interaction_request) if interaction_request is not None else None
         normalized_external = (
             _normalize_external_metadata(external_metadata)
             if external_metadata is not None
@@ -1408,21 +1772,22 @@ class OperationRecoveryJournal:
         )
         with self._lock:
             if not self._enabled:
-                if normalized_external is not None:
+                if normalized_external is not None or interaction_id is not None:
                     raise ToolError(
                         "recovery_unavailable",
-                        "Operation recovery journal must be enabled for external mutations.",
+                        "Operation recovery journal must be enabled for correlated mutations.",
                     )
                 return None
             runtime_id = self._runtime_id
             assert runtime_id is not None
             started_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
             handle = OperationHandle(
-                operation_id=uuid.uuid4().hex,
+                operation_id=interaction_id or uuid.uuid4().hex,
                 runtime_id=runtime_id,
                 operation_type=operation_type,
                 target=target[:_MAX_TARGET_CHARS] if target else None,
                 started_at=started_at,
+                interaction_protocol=2 if interaction_payload is not None else (1 if interaction_id is not None else 0),
             )
             record: dict[str, Any] = {
                 "schema_version": JOURNAL_SCHEMA_VERSION,
@@ -1435,7 +1800,7 @@ class OperationRecoveryJournal:
                 "started_at": handle.started_at,
                 "pid": os.getpid(),
             }
-            if native_uia_protocol:
+            if native_uia_protocol or interaction_id is not None:
                 # Persist the process identity before any native UIA dispatch.
                 # A recycled PID is otherwise indistinguishable from a live
                 # owner after stdio restarts reuse the supervisor generation.
@@ -1443,11 +1808,17 @@ class OperationRecoveryJournal:
                     record["pid_created"] = psutil.Process(os.getpid()).create_time()
                 except (psutil.Error, OSError):
                     pass  # Missing identity fails closed when the PID is alive.
+            if native_uia_protocol:
                 record["native_recovery"] = {
                     "version": _NATIVE_UIA_DISPATCH_PROTOCOL_VERSION,
                     "kind": "windows_uia",
                     "dispatch_rule": _NATIVE_UIA_DISPATCH_RULE,
                 }
+            if interaction_id is not None:
+                record["interaction_request"] = True
+                assert interaction_request is not None
+                self._reserve_interaction(record, interaction_request, interaction_payload)
+                return handle
             if normalized_external is not None:
                 record["external"] = normalized_external
                 with self._journal_transaction(external_admission=True) as records:
@@ -1578,8 +1949,12 @@ class OperationRecoveryJournal:
         with self._lock:
             if not self._enabled:
                 raise ToolError("recovery_unavailable", "Operation recovery journal is not enabled.")
-            with self._journal_transaction(operation_id=handle.operation_id) as records:
+            scope = None if handle.interaction_protocol else handle.operation_id
+            with self._journal_transaction(operation_id=scope, strict=bool(handle.interaction_protocol)) as records:
                 current = self._state(records).get(handle.operation_id)
+                self._reject_interaction_downgrade(handle, current)
+                if handle.interaction_protocol:
+                    self._check_interaction_handle(handle, current, allow_uncertain=True)
                 if current is None or current.get("begin") is None:
                     raise ToolError("operation_not_found", f"Operation {handle.operation_id!r} was not found.")
                 if current.get("result") is not None:
@@ -1621,8 +1996,12 @@ class OperationRecoveryJournal:
         with self._lock:
             if not self._enabled:
                 raise ToolError("operation_journal_unavailable", "Native recovery journal became unavailable.")
-            with self._journal_transaction(operation_id=handle.operation_id) as records:
+            scope = None if handle.interaction_protocol else handle.operation_id
+            with self._journal_transaction(operation_id=scope, strict=bool(handle.interaction_protocol)) as records:
                 current = self._state(records).get(handle.operation_id)
+                self._reject_interaction_downgrade(handle, current)
+                if handle.interaction_protocol:
+                    self._check_interaction_handle(handle, current)
                 begin = current.get("begin") if current else None
                 if (
                     not begin or handle.runtime_id != self._runtime_id
@@ -1642,6 +2021,8 @@ class OperationRecoveryJournal:
                 ):
                     raise ToolError("operation_checkpoint_conflict", "Native UIA checkpoint identity or stage changed.")
                 if old_native == native:
+                    if handle.interaction_protocol and stage == "may_dispatch":
+                        raise ToolError("operation_checkpoint_conflict", "Native dispatch barrier already crossed; do not replay.")
                     return
                 if old_native is None and stage != "prepared":
                     raise ToolError("operation_checkpoint_conflict", "Prepare native UIA identity before dispatch.")
@@ -1874,18 +2255,41 @@ class OperationRecoveryJournal:
         postcondition: dict[str, Any] | None = None,
         external_outcome: str | None = None,
         receipt_id: str | None = None,
+        interaction_elapsed_ms: float | None = None,
+        interaction_evidence: str | None = None,
     ) -> None:
         if handle is None:
             return
+        if interaction_elapsed_ms is not None and (
+            handle.interaction_protocol != 2 or not math.isfinite(interaction_elapsed_ms) or interaction_elapsed_ms < 0
+        ):
+            raise ToolError("interaction_invalid_receipt", "Invalid interaction receipt duration.")
+        if interaction_evidence is not None and (
+            handle.interaction_protocol != 2 or handle.operation_type != "interaction_rejected"
+            or not re.fullmatch(r"[a-z][a-z0-9_]{0,99}", interaction_evidence)
+        ):
+            raise ToolError("interaction_invalid_receipt", "Invalid rejection evidence.")
         if external_outcome is not None and external_outcome not in _ALLOWED_EXTERNAL_OUTCOMES:
             raise ToolError("invalid_external_recovery_metadata", "Invalid external_outcome.")
         if receipt_id is not None and (not isinstance(receipt_id, str) or _has_forbidden_text(receipt_id, max_len=128)):
             raise ToolError("invalid_external_recovery_metadata", "Invalid receipt_id.")
         with self._lock:
             if not self._enabled or self._path is None:
+                if handle.interaction_protocol:
+                    raise ToolError("operation_journal_unavailable", "Interaction recovery journal became unavailable.")
                 return
-            with self._journal_transaction(operation_id=handle.operation_id) as records:
+            scope = None if handle.interaction_protocol else handle.operation_id
+            with self._journal_transaction(operation_id=scope, strict=bool(handle.interaction_protocol)) as records:
                 current = self._state(records).get(handle.operation_id)
+                self._reject_interaction_downgrade(handle, current)
+                if handle.interaction_protocol:
+                    self._check_interaction_handle(handle, current)
+                    assert current is not None
+                    if handle.interaction_protocol == 2 and known_result == "verified":
+                        if self._interaction_dispatch_stage(current) != "may_dispatch":
+                            raise ToolError("operation_checkpoint_conflict", "Verified receipt requires a durable dispatch checkpoint.")
+                        if interaction_elapsed_ms is None:
+                            raise ToolError("interaction_invalid_receipt", "Verified receipt requires measured duration.")
                 if current is not None and current.get("uncertain") is not None:
                     raise ToolError(
                         "operation_already_uncertain",
@@ -1927,6 +2331,10 @@ class OperationRecoveryJournal:
                 }
                 if postcondition is not None:
                     record["postcondition"] = postcondition
+                if interaction_elapsed_ms is not None:
+                    record["interaction_elapsed_ms"] = interaction_elapsed_ms
+                if interaction_evidence is not None:
+                    record["interaction_evidence"] = interaction_evidence
                 merged_ext = self._merged_external_metadata(current) if current is not None else None
                 if merged_ext is not None:
                     resolved_outcome = external_outcome or (
@@ -2021,7 +2429,10 @@ OPERATION_RECOVERY = OperationRecoveryJournal()
 
 
 @contextmanager
-def native_uia_mutation(operation: str, target: NativeUIATarget) -> Iterator[None]:
+def native_uia_mutation(
+    operation: str, target: NativeUIATarget, *, interaction_request: tuple[str, str] | None = None,
+    interaction_payload: bytes | None = None,
+) -> Iterator[None]:
     """Guard direct UIA calls, reusing the enclosing MCP mutation when present."""
     from core.lifecycle import RUNTIME_LIFECYCLE
 
@@ -2031,13 +2442,18 @@ def native_uia_mutation(operation: str, target: NativeUIATarget) -> Iterator[Non
     # Copied child-task/thread contexts are not the parent's live admission.
     owned = scope is None or not scope.active or scope.owner != _execution_owner()
     handle = scope.handle if scope is not None and not owned else None
+    if interaction_request is not None and not owned:
+        raise ToolError("interaction_invalid_request", "Cannot bind a new interaction identity to an existing mutation.")
     admission = RUNTIME_LIFECYCLE.mutation(operation) if owned else nullcontext()
     with admission:
+        started = time.monotonic()
         if owned:
             handle = OPERATION_RECOVERY.begin(
                 operation,
                 target.label(),
                 native_uia_protocol=True,
+                interaction_request=interaction_request,
+                interaction_payload=interaction_payload,
             )
         with operation_recovery_context(handle):
             dispatched = False
@@ -2047,13 +2463,18 @@ def native_uia_mutation(operation: str, target: NativeUIATarget) -> Iterator[Non
                 dispatched = True
                 yield
                 if owned:
-                    OPERATION_RECOVERY.finish(handle, known_result="returned")
+                    OPERATION_RECOVERY.finish(
+                        handle, known_result="verified" if interaction_request is not None else "returned",
+                        interaction_elapsed_ms=(time.monotonic() - started) * 1000 if interaction_payload is not None else None,
+                    )
             except BaseException as exc:
                 if owned or dispatched:
                     try:
                         OPERATION_RECOVERY.finish(handle, known_result="raised")
                     except Exception:
                         pass  # A durable may_dispatch checkpoint remains unresolved if storage fails.
+                if isinstance(exc, ToolError) and exc.code == "process_cleanup_incomplete":
+                    raise
                 if dispatched and handle is not None and isinstance(exc, Exception):
                     raise ToolError(
                         "operation_outcome_uncertain", "The UIA effect may have completed; do not replay it.",

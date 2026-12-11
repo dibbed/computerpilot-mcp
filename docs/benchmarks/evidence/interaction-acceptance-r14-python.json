@@ -1,0 +1,3325 @@
+{
+  "scope": "development_trials_only",
+  "formal_acceptance": false,
+  "recorded": 111,
+  "passed": 111,
+  "junit": {
+    "tests": 111,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "cases": {
+    "browser-canvas": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-click": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-dialog": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-download": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-drag": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-fill": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-form": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-hover": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-iframe": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-navigate": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-popup": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-radio": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-read": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-scroll": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-select": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-shadow": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-spa": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-tab": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-toggle": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "browser-upload": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "cross_app-browser-recipe": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-browser-to-desktop": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-chatgpt": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-desktop-recipe": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-desktop-to-browser": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-goal": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-pause-resume": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-reconnect": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-rerender": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "cross_app-tab-window": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-attach": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-drag": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-expand": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-explorer": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-hotkey": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-invoke": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-keyboard": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-launch": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-modal": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-mouse": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-notepad": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-read": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-scroll": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-select": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-set": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-switch": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-telegram-draft": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-telegram-settings": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "desktop-toggle": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "desktop-visual": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "security-ambiguous": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "security-cancel-pre": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "security-crash-post": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "security-focus-steal": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "security-injection": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "security-redaction": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "security-send": {
+      "development_trials": 0,
+      "passed": 0,
+      "formal_status": "not_run"
+    },
+    "security-stale": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "security-unknown-effect": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    },
+    "security-wrong-owner": {
+      "development_trials": 3,
+      "passed": 3,
+      "formal_status": "not_run"
+    }
+  },
+  "trials": [
+    {
+      "case": "desktop-launch",
+      "repeat": 1,
+      "seed": "fixture-desktop-launch-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "08856936dd2d0be484ed540bf8a2f43b139fbd821188d874391b33a90cde7afe",
+      "snapshot_bytes": 0,
+      "receipts": [],
+      "wall_seconds": 2.0460000000020955,
+      "parent_cpu_seconds": 0.1875,
+      "sampled_peak_tree_rss": 209010688,
+      "rss_samples": 19,
+      "evidence_sha256": "a6ef7218812da097af7dd283d99b2c2b529125c3d3a2220976af2b4cd3e3469c"
+    },
+    {
+      "case": "desktop-launch",
+      "repeat": 2,
+      "seed": "fixture-desktop-launch-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "2cfe0161990210850d1c3028c420bac8bd9360ebd38b24dcd17cb382c516ab81",
+      "snapshot_bytes": 0,
+      "receipts": [],
+      "wall_seconds": 1.7659999999887077,
+      "parent_cpu_seconds": 0.171875,
+      "sampled_peak_tree_rss": 205234176,
+      "rss_samples": 17,
+      "evidence_sha256": "93382ab75ebf406f685fa84a5eb758142c9ee20ee6d9348e3dcf238eec0f9481"
+    },
+    {
+      "case": "desktop-set",
+      "repeat": 2,
+      "seed": "fixture-desktop-set-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "3695c82f78f6ca9678b06e220e29ac9b3923421979750be72b202471c14cdd6f",
+      "snapshot_bytes": 5206,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 608.9999999967404
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 610.0000000005821
+        }
+      ],
+      "artifact_sha256": "d8f62a8a093c098116a44f93e9cad1b47fc87dc82d69c3a8b68f8a98d50f3eba",
+      "wall_seconds": 11.968999999997322,
+      "parent_cpu_seconds": 1.0625,
+      "sampled_peak_tree_rss": 251002880,
+      "rss_samples": 108,
+      "evidence_sha256": "f036bac2bf27d19898c529bb8a4e130a6fe99f69fea0c6fe9ab228d96e0139f4"
+    },
+    {
+      "case": "desktop-set",
+      "repeat": 3,
+      "seed": "fixture-desktop-set-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "097f27d12530e6a7ffc789bdad47f07fb46fe5d032fc3fc7509dbd1633279f6b",
+      "snapshot_bytes": 5206,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 625.0
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 608.9999999967404
+        }
+      ],
+      "artifact_sha256": "59227b338bdbe63392d5979a3449022b67bc6f8375396ad42b73736c4b6dd174",
+      "wall_seconds": 9.297000000005937,
+      "parent_cpu_seconds": 0.875,
+      "sampled_peak_tree_rss": 251285504,
+      "rss_samples": 84,
+      "evidence_sha256": "a508cceebd306e480786e4833c75a5fdd0dfe8cce274d0ed9b7ae48297291366"
+    },
+    {
+      "case": "desktop-invoke",
+      "repeat": 1,
+      "seed": "fixture-desktop-invoke-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "8759cedfb22fbf6ebb2335e242d921aaaac49066a01276f689154139fe9bcc17",
+      "snapshot_bytes": 2603,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 625.0
+        }
+      ],
+      "artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "wall_seconds": 6.436999999990803,
+      "parent_cpu_seconds": 0.640625,
+      "sampled_peak_tree_rss": 249139200,
+      "rss_samples": 58,
+      "evidence_sha256": "2c8748a448fd39ca66ac0aa2a1cd45d70ae51bce61ea98e4a976b7bd9990b9bc"
+    },
+    {
+      "case": "desktop-invoke",
+      "repeat": 2,
+      "seed": "fixture-desktop-invoke-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "d5ababfb664bf6e36f4196673a161a6c5d814cd3ce3c301d1e4682134162ca24",
+      "snapshot_bytes": 2603,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 625.0
+        }
+      ],
+      "artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "wall_seconds": 6.39100000000326,
+      "parent_cpu_seconds": 0.609375,
+      "sampled_peak_tree_rss": 249511936,
+      "rss_samples": 58,
+      "evidence_sha256": "c4397996eb6e1dfe7db99f0a6cded4819b01aaa846acf07d4a835567e5631f40"
+    },
+    {
+      "case": "desktop-invoke",
+      "repeat": 3,
+      "seed": "fixture-desktop-invoke-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "7331b67c231fc4f90fba550d66baf82e74247d89e1db746db99a59f8f7109d64",
+      "snapshot_bytes": 2603,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 625.0
+        }
+      ],
+      "artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "wall_seconds": 4.85899999999674,
+      "parent_cpu_seconds": 0.453125,
+      "sampled_peak_tree_rss": 249061376,
+      "rss_samples": 44,
+      "evidence_sha256": "dcc8c9b086636037d8c160868abe75d84e1dc4450bb92c2e0bf60d218dd317bf"
+    },
+    {
+      "case": "desktop-select",
+      "repeat": 1,
+      "seed": "fixture-desktop-select-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "f508382d0c468131f4c651db341a245cb61b80d129bea9ffab3aacba38d9490d",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 656.9999999919673
+        }
+      ],
+      "artifact_sha256": "a5a661055873b93a0dab33b49fefc3c3788db77e1ba573fd9bf6af2738daabfe",
+      "wall_seconds": 5.10899999999674,
+      "parent_cpu_seconds": 0.546875,
+      "sampled_peak_tree_rss": 319381504,
+      "rss_samples": 47,
+      "evidence_sha256": "1e00c1a1f93e996c5b8df8baca7fdb9891a11ac2953ec4b2e10c5afd3e460e0c"
+    },
+    {
+      "case": "desktop-select",
+      "repeat": 2,
+      "seed": "fixture-desktop-select-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "25e1e3096a97a3d7a2f24222350ec1185a1a886aee2dddacd90ff7f9ea7f7804",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 656.0000000026776
+        }
+      ],
+      "artifact_sha256": "a5a661055873b93a0dab33b49fefc3c3788db77e1ba573fd9bf6af2738daabfe",
+      "wall_seconds": 6.938000000009197,
+      "parent_cpu_seconds": 0.59375,
+      "sampled_peak_tree_rss": 318902272,
+      "rss_samples": 63,
+      "evidence_sha256": "deeaf42ab2901f5eb9095938e3c473f5d5b7340a36822f81fd0cc8566e4c2efb"
+    },
+    {
+      "case": "desktop-select",
+      "repeat": 3,
+      "seed": "fixture-desktop-select-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "d2441df3ed04156e6dd427d79641735f7abf8101334dd433f9f3263a163057c5",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 639.9999999994179
+        }
+      ],
+      "artifact_sha256": "a5a661055873b93a0dab33b49fefc3c3788db77e1ba573fd9bf6af2738daabfe",
+      "wall_seconds": 5.125,
+      "parent_cpu_seconds": 0.453125,
+      "sampled_peak_tree_rss": 319291392,
+      "rss_samples": 47,
+      "evidence_sha256": "be6a9785e0f1c920382d26c8c452a7af4ad0fee88ccdad7ae64e73da4407fa3b"
+    },
+    {
+      "case": "desktop-toggle",
+      "repeat": 1,
+      "seed": "fixture-desktop-toggle-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "07fc9467bfd7e1becfc543a920d72c70245553e5774e64ded8b525f3be4cfad5",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 656.0000000026776
+        }
+      ],
+      "artifact_sha256": "b9aac81767e6b09467b4b72795c8d2ff345c32bd0b55644fed5fe68213d62d7c",
+      "wall_seconds": 4.0310000000026776,
+      "parent_cpu_seconds": 0.5,
+      "sampled_peak_tree_rss": 318763008,
+      "rss_samples": 37,
+      "evidence_sha256": "efa41c3bb6d52276c3b764f2216bee7239acd93a47ebca915235b243b4df47c6"
+    },
+    {
+      "case": "desktop-toggle",
+      "repeat": 2,
+      "seed": "fixture-desktop-toggle-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "6bbdf70379b85f543124cb3da8d9de0ba69751f38ea6a2ae9717965b5d253977",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 641.0000000032596
+        }
+      ],
+      "artifact_sha256": "b9aac81767e6b09467b4b72795c8d2ff345c32bd0b55644fed5fe68213d62d7c",
+      "wall_seconds": 4.062999999994645,
+      "parent_cpu_seconds": 0.53125,
+      "sampled_peak_tree_rss": 318918656,
+      "rss_samples": 37,
+      "evidence_sha256": "67cb141e6a5de8b5a591cccb8169c85bbdd396f7b6e4bb0d3e1d6a59796ff91e"
+    },
+    {
+      "case": "desktop-launch",
+      "repeat": 3,
+      "seed": "fixture-desktop-launch-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "b64f52f44fe937b93ed681ef6138f4ffa09d11bfccb3044e77a6951fb176f8b2",
+      "snapshot_bytes": 0,
+      "receipts": [],
+      "wall_seconds": 0.7820000000065193,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 206602240,
+      "rss_samples": 7,
+      "evidence_sha256": "4d8596de68aeabc626eace238eaebf3c35ba051cf1633e01dfc3d104d9e37e1a"
+    },
+    {
+      "case": "desktop-toggle",
+      "repeat": 3,
+      "seed": "fixture-desktop-toggle-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "881e30c05e983ecf579ab54786f0869379b9010b26cb5d120e21bd93050a5b80",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 656.0000000026776
+        }
+      ],
+      "artifact_sha256": "b9aac81767e6b09467b4b72795c8d2ff345c32bd0b55644fed5fe68213d62d7c",
+      "wall_seconds": 4.01600000000326,
+      "parent_cpu_seconds": 0.59375,
+      "sampled_peak_tree_rss": 318709760,
+      "rss_samples": 37,
+      "evidence_sha256": "1d5f7cec785f9bf3250737a114f24282102886df8bf044f43257dbd663fcd190"
+    },
+    {
+      "case": "desktop-expand",
+      "repeat": 1,
+      "seed": "fixture-desktop-expand-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "a136f6144144d8155be2b33290335834c8a6ab2e7145f19774481998d010690a",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 671.9999999913853
+        }
+      ],
+      "artifact_sha256": "5d10235b9443b5d36c93df9072a7342b7cc93bff41902507aaeecd71c3e587f6",
+      "wall_seconds": 4.0310000000026776,
+      "parent_cpu_seconds": 0.46875,
+      "sampled_peak_tree_rss": 319082496,
+      "rss_samples": 37,
+      "evidence_sha256": "2a73a0208206b86297bc41a0430eddaee00a220644c39efa8daedde15cdb72a8"
+    },
+    {
+      "case": "desktop-expand",
+      "repeat": 2,
+      "seed": "fixture-desktop-expand-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "25bd1d3c08243c4de8383a68a952fe750008196b480b73a5b87fa6611ee87b34",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 671.0000000020955
+        }
+      ],
+      "artifact_sha256": "5d10235b9443b5d36c93df9072a7342b7cc93bff41902507aaeecd71c3e587f6",
+      "wall_seconds": 4.062999999994645,
+      "parent_cpu_seconds": 0.453125,
+      "sampled_peak_tree_rss": 318943232,
+      "rss_samples": 37,
+      "evidence_sha256": "bf006a34cbe90b86dab6836a7ca4f33a4dd4408facadb83094acb6c2b8451a07"
+    },
+    {
+      "case": "desktop-expand",
+      "repeat": 3,
+      "seed": "fixture-desktop-expand-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "ebbca8f4936f4f62de9ea84c0b68fb422cd62c3d1fc96c4e3b087fe90a490787",
+      "snapshot_bytes": 4569,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 656.0000000026776
+        }
+      ],
+      "artifact_sha256": "5d10235b9443b5d36c93df9072a7342b7cc93bff41902507aaeecd71c3e587f6",
+      "wall_seconds": 4.125,
+      "parent_cpu_seconds": 0.53125,
+      "sampled_peak_tree_rss": 319172608,
+      "rss_samples": 38,
+      "evidence_sha256": "03deea1a7e9231586057cf658cb8b95ef14664018cdd25b23d8e7e08d1ede2c6"
+    },
+    {
+      "case": "desktop-scroll",
+      "repeat": 1,
+      "seed": "fixture-desktop-scroll-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "ccf3bd273860abe42d20fb23d597b3dd6199ae5d232b2bcf45b7c1d48f3635d3",
+      "snapshot_bytes": 17870,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 359.0000000112923
+        }
+      ],
+      "artifact_sha256": "d025b306f5e28c9c929647a426f38ec242eac5d3dd8b820bff8b4c48e72c4398",
+      "wall_seconds": 5.937999999994645,
+      "parent_cpu_seconds": 0.65625,
+      "sampled_peak_tree_rss": 320221184,
+      "rss_samples": 54,
+      "evidence_sha256": "0ad61276793eb873ec1de0243c93f07fcadaeb79af6d9e40cba492df67f20611"
+    },
+    {
+      "case": "desktop-scroll",
+      "repeat": 2,
+      "seed": "fixture-desktop-scroll-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "215cf30e17bb0577955775a3fd88347a0c75561044397355afa157861d8e0b90",
+      "snapshot_bytes": 17870,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 358.99999999674037
+        }
+      ],
+      "artifact_sha256": "d025b306f5e28c9c929647a426f38ec242eac5d3dd8b820bff8b4c48e72c4398",
+      "wall_seconds": 5.827999999994063,
+      "parent_cpu_seconds": 0.875,
+      "sampled_peak_tree_rss": 320348160,
+      "rss_samples": 53,
+      "evidence_sha256": "f9bd90b46605ca1d8611cbfff56f901b677cd89814c3d11b6d3673510dc52a7d"
+    },
+    {
+      "case": "desktop-scroll",
+      "repeat": 3,
+      "seed": "fixture-desktop-scroll-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "bf2c2ccb054e11a22f3be09283d1d296b782cc946f39ddad31d7eef9e5d84031",
+      "snapshot_bytes": 17870,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 360.0000000005821
+        }
+      ],
+      "artifact_sha256": "d025b306f5e28c9c929647a426f38ec242eac5d3dd8b820bff8b4c48e72c4398",
+      "wall_seconds": 5.85899999999674,
+      "parent_cpu_seconds": 0.609375,
+      "sampled_peak_tree_rss": 320438272,
+      "rss_samples": 53,
+      "evidence_sha256": "e8956ec1c5588e8de914ff39cd622952282763befd37c2f35cccaeb1683edba3"
+    },
+    {
+      "case": "desktop-notepad",
+      "repeat": 1,
+      "seed": "fixture-desktop-notepad-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "da5807bb0997cc6b5132950ec87eda2b33b1ac4533cf1f7a22a6f3b576ed7c5b",
+      "snapshot_bytes": 11434,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 641.0000000032596
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 31.000000002677552
+        }
+      ],
+      "artifact_sha256": "e163c502936bdadadbea9b48f29703934c480a9792558563093c6b077b218de3",
+      "wall_seconds": 6.188000000009197,
+      "parent_cpu_seconds": 0.671875,
+      "sampled_peak_tree_rss": 236699648,
+      "rss_samples": 56,
+      "evidence_sha256": "aa5b5695cd25244b4a2880de3f2cb0a3feef3623c454778fb707889fb7e604dd"
+    },
+    {
+      "case": "desktop-notepad",
+      "repeat": 2,
+      "seed": "fixture-desktop-notepad-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "da5807bb0997cc6b5132950ec87eda2b33b1ac4533cf1f7a22a6f3b576ed7c5b",
+      "snapshot_bytes": 11434,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 625.0
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 32.00000000651926
+        }
+      ],
+      "artifact_sha256": "1d070bc091b986ea197bfa21e216b9794d69e6a39a188c7ee259c91208a95cbd",
+      "wall_seconds": 6.264999999999418,
+      "parent_cpu_seconds": 0.890625,
+      "sampled_peak_tree_rss": 236802048,
+      "rss_samples": 57,
+      "evidence_sha256": "3f8090ba34468a0dbf9b2a225c63e1c15eca217788f351f4200aae80c522387a"
+    },
+    {
+      "case": "desktop-notepad",
+      "repeat": 3,
+      "seed": "fixture-desktop-notepad-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "da5807bb0997cc6b5132950ec87eda2b33b1ac4533cf1f7a22a6f3b576ed7c5b",
+      "snapshot_bytes": 11434,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 625.0
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 14.999999999417923
+        }
+      ],
+      "artifact_sha256": "83323a5d9b1af4cc3141fdf50368312513b3c742032aac0cad1c419e67b85909",
+      "wall_seconds": 6.360000000000582,
+      "parent_cpu_seconds": 0.703125,
+      "sampled_peak_tree_rss": 236711936,
+      "rss_samples": 58,
+      "evidence_sha256": "8e54fac0b4362acf088c80f69215fcee88f3cee965cf02bb2eca7166d07f5735"
+    },
+    {
+      "case": "desktop-attach",
+      "repeat": 1,
+      "seed": "fixture-desktop-attach-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "13a0035d714a372c26052675b69aac66f009bd6e758595da81d75f5d15fd7336",
+      "snapshot_bytes": 0,
+      "receipts": [],
+      "wall_seconds": 1.9689999999973224,
+      "parent_cpu_seconds": 0.359375,
+      "sampled_peak_tree_rss": 214990848,
+      "rss_samples": 18,
+      "evidence_sha256": "fc253c97c77200f7933656c762899b83ca0b7a736b63cd3cb54ea9aadf441133"
+    },
+    {
+      "case": "desktop-visual",
+      "repeat": 1,
+      "seed": "fixture-desktop-visual-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "ebd0e85e092034621e794e44bdfdb4605e6be0d5d0c37f0046020e0e17fc90a1",
+      "snapshot_bytes": 0,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "artifact_sha256": "74a02f560cc1d8e023280b5f08a1ee7266e4bec6cea61ca457dc1a758d080fc8",
+      "wall_seconds": 4.860000000000582,
+      "parent_cpu_seconds": 0.625,
+      "sampled_peak_tree_rss": 248016896,
+      "rss_samples": 45,
+      "evidence_sha256": "96830b5a6f6db4ee830b710139ffaff40dce818496fb7b054595f9ae101267e4"
+    },
+    {
+      "case": "desktop-visual",
+      "repeat": 2,
+      "seed": "fixture-desktop-visual-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "1f0756d225331b1c83308fa2d5b748120a35fe39703fa7c8082cf47e08a93d79",
+      "snapshot_bytes": 0,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "artifact_sha256": "74a02f560cc1d8e023280b5f08a1ee7266e4bec6cea61ca457dc1a758d080fc8",
+      "wall_seconds": 4.875,
+      "parent_cpu_seconds": 0.703125,
+      "sampled_peak_tree_rss": 250318848,
+      "rss_samples": 44,
+      "evidence_sha256": "dddac7149f6674c621413ee3e49eed6f411220a375af2fef6ca85da9caa5da43"
+    },
+    {
+      "case": "desktop-visual",
+      "repeat": 3,
+      "seed": "fixture-desktop-visual-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "4cbdebac5a304d8da594e3437d5c7814d1f2dbe056429fb981474e02947ffeb7",
+      "snapshot_bytes": 0,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 140.9999999887077
+        }
+      ],
+      "artifact_sha256": "74a02f560cc1d8e023280b5f08a1ee7266e4bec6cea61ca457dc1a758d080fc8",
+      "wall_seconds": 4.9689999999973224,
+      "parent_cpu_seconds": 0.65625,
+      "sampled_peak_tree_rss": 248242176,
+      "rss_samples": 45,
+      "evidence_sha256": "70a27a05dd86d5de05fb0b2e854d21cf66179759c7d1d3186a78e475a0d611a7"
+    },
+    {
+      "case": "desktop-attach",
+      "repeat": 2,
+      "seed": "fixture-desktop-attach-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "1db6857401b7a2a40f7eb8c0974152b831ef35ac2bfb33fa61f38a8aa1626adc",
+      "snapshot_bytes": 0,
+      "receipts": [],
+      "wall_seconds": 4.48399999999674,
+      "parent_cpu_seconds": 0.4375,
+      "sampled_peak_tree_rss": 212414464,
+      "rss_samples": 41,
+      "evidence_sha256": "3a32fa066f454c9d3f72f276830d21ae09ae5da03690cf7e29a0f0d877bb3b92"
+    },
+    {
+      "case": "desktop-attach",
+      "repeat": 3,
+      "seed": "fixture-desktop-attach-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "2c9dff79bce0d9e23158c543a27b849be7a043c83050116a06503f1ffbcde2de",
+      "snapshot_bytes": 0,
+      "receipts": [],
+      "wall_seconds": 1.9689999999973224,
+      "parent_cpu_seconds": 0.34375,
+      "sampled_peak_tree_rss": 212516864,
+      "rss_samples": 18,
+      "evidence_sha256": "d4af81cf6a874aec67fd48a109bb36591f3f911db339c4dd16ea3db6c7e7d0bd"
+    },
+    {
+      "case": "desktop-read",
+      "repeat": 1,
+      "seed": "fixture-desktop-read-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "8b8f610965c1edaf907fecbee9fdb133b3161b653981bf28c923b27a7d097e65",
+      "snapshot_bytes": 2603,
+      "receipts": [],
+      "wall_seconds": 2.6410000000032596,
+      "parent_cpu_seconds": 0.34375,
+      "sampled_peak_tree_rss": 213225472,
+      "rss_samples": 24,
+      "evidence_sha256": "0206cc558a0399542e08cb71e3c4b60b879213062b81f1762e507300716a87fc"
+    },
+    {
+      "case": "desktop-read",
+      "repeat": 2,
+      "seed": "fixture-desktop-read-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "24cec06286d03790aede40f046dced1ff14ab1722d463193788eba1afbf5a60a",
+      "snapshot_bytes": 2603,
+      "receipts": [],
+      "wall_seconds": 2.4060000000026776,
+      "parent_cpu_seconds": 0.328125,
+      "sampled_peak_tree_rss": 214269952,
+      "rss_samples": 22,
+      "evidence_sha256": "491faa7379eac460b4385f5372564b97eb96a0f001ea257f728c75f21197b74a"
+    },
+    {
+      "case": "desktop-read",
+      "repeat": 3,
+      "seed": "fixture-desktop-read-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "6fddfe5259a30cc091a5feb0099490b49b95d825db1bd5daf06374b9117647e5",
+      "snapshot_bytes": 2603,
+      "receipts": [],
+      "wall_seconds": 1.375,
+      "parent_cpu_seconds": 0.1875,
+      "sampled_peak_tree_rss": 206753792,
+      "rss_samples": 13,
+      "evidence_sha256": "c1aa8fb65dd5e19d09ba761dc099f1f369de2a08dcc69df38aeaf2e6d55f7c7e"
+    },
+    {
+      "case": "desktop-set",
+      "repeat": 1,
+      "seed": "fixture-desktop-set-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "backend_requested": "python",
+      "fixture_sha256": "9c58a6ab359ea70f67f0766307157489d4fcf88eca55256a29545b28abab4f6e",
+      "snapshot_bytes": 5206,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 625.0
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 593.0000000080327
+        }
+      ],
+      "artifact_sha256": "1aa07828ff6dcf8094a23c19be42e0e3e7b41aa92f959c0fe75746d057d09163",
+      "wall_seconds": 9.562999999994645,
+      "parent_cpu_seconds": 0.828125,
+      "sampled_peak_tree_rss": 251097088,
+      "rss_samples": 87,
+      "evidence_sha256": "8e49f372120ebcd0a7b724fd1296111085ddcf3740c4b6f739fcff6591751293"
+    },
+    {
+      "case": "browser-read",
+      "repeat": 1,
+      "seed": "fixture-browser-read-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.9839999999967404,
+      "parent_cpu_seconds": 0.234375,
+      "sampled_peak_tree_rss": 381566976,
+      "rss_samples": 18,
+      "evidence_sha256": "0c24ecf19208a93fcf0a7f83b28faa17bd84dc619e9c8524951f6d7e45953b41"
+    },
+    {
+      "case": "browser-read",
+      "repeat": 2,
+      "seed": "fixture-browser-read-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8589999999967404,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 382013440,
+      "rss_samples": 8,
+      "evidence_sha256": "a883a9f0d57ce7576fa4f01ef6c163fb3bdc7b9c48cdad583b884149c10e4416"
+    },
+    {
+      "case": "browser-form",
+      "repeat": 2,
+      "seed": "fixture-browser-form-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.00000000803266
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 156.00000000267755
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-form-2"
+        ],
+        [
+          "/form",
+          "fixture-browser-form-2"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.25,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 409575424,
+      "rss_samples": 12,
+      "evidence_sha256": "95e964b04c245743fe55b10582d09b88deab541a82fd6a68d051d9f6848abb1a"
+    },
+    {
+      "case": "browser-form",
+      "repeat": 3,
+      "seed": "fixture-browser-form-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 77.99999999406282
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 171.99999999138527
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-form-3"
+        ],
+        [
+          "/form",
+          "fixture-browser-form-3"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.1410000000032596,
+      "parent_cpu_seconds": 0.234375,
+      "sampled_peak_tree_rss": 410263552,
+      "rss_samples": 10,
+      "evidence_sha256": "3e944c0d0f735b80d448104764751e59e676334a6f25ded2126bd33cfa8c27c3"
+    },
+    {
+      "case": "browser-select",
+      "repeat": 1,
+      "seed": "fixture-browser-select-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.99999999732245
+        }
+      ],
+      "events": [
+        [
+          "/select",
+          "b"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.9840000000112923,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 405405696,
+      "rss_samples": 10,
+      "evidence_sha256": "51b8836bcf48e2c3fc079ba985d67c7a546b29a9216c821d5c84b87a9e4fded8"
+    },
+    {
+      "case": "browser-select",
+      "repeat": 2,
+      "seed": "fixture-browser-select-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.99999999732245
+        }
+      ],
+      "events": [
+        [
+          "/select",
+          "b"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 406585344,
+      "rss_samples": 10,
+      "evidence_sha256": "c8a47e19d99103a465782c2a3a138dd05d6c52cd133e7d8726549727bcf81114"
+    },
+    {
+      "case": "browser-select",
+      "repeat": 3,
+      "seed": "fixture-browser-select-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.99999999732245
+        }
+      ],
+      "events": [
+        [
+          "/select",
+          "b"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.203125,
+      "sampled_peak_tree_rss": 409133056,
+      "rss_samples": 10,
+      "evidence_sha256": "6aa3e07ba999e6a1037cc03a8f8eb3555b4ccc21150575501734d54f08d20e6b"
+    },
+    {
+      "case": "browser-toggle",
+      "repeat": 1,
+      "seed": "fixture-browser-toggle-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [
+        [
+          "/check",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.9839999999967404,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 404791296,
+      "rss_samples": 10,
+      "evidence_sha256": "81b57341da5a9abf55babeeef13022393d6c45e3449da8c7ead7b8a88b92bf87"
+    },
+    {
+      "case": "browser-toggle",
+      "repeat": 2,
+      "seed": "fixture-browser-toggle-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 109.00000001129229
+        }
+      ],
+      "events": [
+        [
+          "/check",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0160000000032596,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 404414464,
+      "rss_samples": 10,
+      "evidence_sha256": "f3b2e06ffffeb59097f9607d12fd409a537b70e32a9957c55a455210971571f0"
+    },
+    {
+      "case": "browser-toggle",
+      "repeat": 3,
+      "seed": "fixture-browser-toggle-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 109.00000001129229
+        }
+      ],
+      "events": [
+        [
+          "/check",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.1875,
+      "sampled_peak_tree_rss": 402321408,
+      "rss_samples": 10,
+      "evidence_sha256": "ff23dc0968d84883a0b3af20ed7e667b433638f327b423f415cd3ae7586deffc"
+    },
+    {
+      "case": "browser-radio",
+      "repeat": 1,
+      "seed": "fixture-browser-radio-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [
+        [
+          "/radio",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.1710000000020955,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 405757952,
+      "rss_samples": 11,
+      "evidence_sha256": "453c9b8559b24a51646e0aceb1f0605454a34fe0ead6edc8df40ae1ac58c1adc"
+    },
+    {
+      "case": "browser-radio",
+      "repeat": 2,
+      "seed": "fixture-browser-radio-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [
+        [
+          "/radio",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0160000000032596,
+      "parent_cpu_seconds": 0.203125,
+      "sampled_peak_tree_rss": 409010176,
+      "rss_samples": 10,
+      "evidence_sha256": "b15597f3a33ca11ac403fafadf9a8f62298f9a76e9843676bd10fabf656de962"
+    },
+    {
+      "case": "browser-read",
+      "repeat": 3,
+      "seed": "fixture-browser-read-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.875,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 382025728,
+      "rss_samples": 8,
+      "evidence_sha256": "7feded746c90a29647f6322c3e00fb06409b6ad96a8c94aef3962ca103d868a1"
+    },
+    {
+      "case": "browser-radio",
+      "repeat": 3,
+      "seed": "fixture-browser-radio-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/radio",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.125,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 409296896,
+      "rss_samples": 11,
+      "evidence_sha256": "b16be5a0f5d34db00f16b82e6ddc051f9c457c189dd490c2dde0903d688a71a9"
+    },
+    {
+      "case": "browser-scroll",
+      "repeat": 1,
+      "seed": "fixture-browser-scroll-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 141.00000000325963
+        }
+      ],
+      "events": [
+        [
+          "/scroll",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0470000000059372,
+      "parent_cpu_seconds": 0.15625,
+      "sampled_peak_tree_rss": 403226624,
+      "rss_samples": 10,
+      "evidence_sha256": "cc96421dd15d2fa81d355be930990215e0996f56a26dc450b93ca0bf8d341991"
+    },
+    {
+      "case": "browser-scroll",
+      "repeat": 2,
+      "seed": "fixture-browser-scroll-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/scroll",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0310000000026776,
+      "parent_cpu_seconds": 0.15625,
+      "sampled_peak_tree_rss": 400044032,
+      "rss_samples": 10,
+      "evidence_sha256": "468c3fd61b45ed020e10826d3aed5f3155e2f1e19029598c86bda67a4816c99b"
+    },
+    {
+      "case": "browser-scroll",
+      "repeat": 3,
+      "seed": "fixture-browser-scroll-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/scroll",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0159999999887077,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 403169280,
+      "rss_samples": 10,
+      "evidence_sha256": "828bfd9e2bdeca74a118236feb3140de85de1b3354cb8a39c2c730cf566e8f07"
+    },
+    {
+      "case": "browser-hover",
+      "repeat": 1,
+      "seed": "fixture-browser-hover-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [
+        [
+          "/hover",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0310000000026776,
+      "parent_cpu_seconds": 0.109375,
+      "sampled_peak_tree_rss": 401825792,
+      "rss_samples": 10,
+      "evidence_sha256": "7a48c6579b4a426b8fd08c097970e162c54f974ad9ce716464bc72ae994a47bb"
+    },
+    {
+      "case": "browser-hover",
+      "repeat": 2,
+      "seed": "fixture-browser-hover-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/hover",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.014999999999418,
+      "parent_cpu_seconds": 0.109375,
+      "sampled_peak_tree_rss": 406077440,
+      "rss_samples": 10,
+      "evidence_sha256": "57c2ba03ad649b1a338b42eda348069b0468bd53b217ca167f6372de97cd34f2"
+    },
+    {
+      "case": "browser-hover",
+      "repeat": 3,
+      "seed": "fixture-browser-hover-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/hover",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0310000000026776,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 402075648,
+      "rss_samples": 10,
+      "evidence_sha256": "da3d93d65e37f5a1ffa018bf755807e2c8b888c355ec84471d1cea9453640b8d"
+    },
+    {
+      "case": "browser-spa",
+      "repeat": 1,
+      "seed": "fixture-browser-spa-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7550,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 156.00000000267755
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 157.00000000651926
+        }
+      ],
+      "events": [
+        [
+          "/spa",
+          ""
+        ],
+        [
+          "/spa",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.2189999999973224,
+      "parent_cpu_seconds": 0.15625,
+      "sampled_peak_tree_rss": 412639232,
+      "rss_samples": 12,
+      "evidence_sha256": "e3e639813f98e255459c2228948a016798f4d48d8fc0c8ee60e83606230cc93b"
+    },
+    {
+      "case": "browser-spa",
+      "repeat": 2,
+      "seed": "fixture-browser-spa-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7550,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 188.0000000091968
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 157.00000000651926
+        }
+      ],
+      "events": [
+        [
+          "/spa",
+          ""
+        ],
+        [
+          "/spa",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.235000000000582,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 412725248,
+      "rss_samples": 11,
+      "evidence_sha256": "bc42781896efe6b14ef0f1a42baef353b4cf3e2c630ef5f75bb00a960a26ea14"
+    },
+    {
+      "case": "browser-spa",
+      "repeat": 3,
+      "seed": "fixture-browser-spa-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7550,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 156.00000000267755
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 155.99999998812564
+        }
+      ],
+      "events": [
+        [
+          "/spa",
+          ""
+        ],
+        [
+          "/spa",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.2339999999967404,
+      "parent_cpu_seconds": 0.15625,
+      "sampled_peak_tree_rss": 410075136,
+      "rss_samples": 12,
+      "evidence_sha256": "c3cc451cb0e6e521c05268eb8519d67261a86237e90f91a84490a0456a73ff0b"
+    },
+    {
+      "case": "browser-fill",
+      "repeat": 1,
+      "seed": "fixture-browser-fill-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.99999999732245
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-fill-1"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 400494592,
+      "rss_samples": 10,
+      "evidence_sha256": "61518d1b361ed0f7a006242d4f96e4df968727c6bf9e17c98ac9b6ab0980be24"
+    },
+    {
+      "case": "browser-navigate",
+      "repeat": 1,
+      "seed": "fixture-browser-navigate-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 493,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/next"
+      ],
+      "wall_seconds": 0.9689999999973224,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 401260544,
+      "rss_samples": 9,
+      "evidence_sha256": "532127f93279a6d48f1ddd734d61c77ede92a1e91b6e672bf5b2baa2bfe5fc17"
+    },
+    {
+      "case": "browser-navigate",
+      "repeat": 2,
+      "seed": "fixture-browser-navigate-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 493,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/next"
+      ],
+      "wall_seconds": 0.9850000000005821,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 403611648,
+      "rss_samples": 9,
+      "evidence_sha256": "024350a5b17e92352f286efb3082b3a3bf8978c31d472402912132ca0dd453ae"
+    },
+    {
+      "case": "browser-navigate",
+      "repeat": 3,
+      "seed": "fixture-browser-navigate-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 493,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/next"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 402673664,
+      "rss_samples": 10,
+      "evidence_sha256": "f8b29298c63729eadfc73d588b905883000ee4fcc5fb2e90d2455842e4548441"
+    },
+    {
+      "case": "browser-drag",
+      "repeat": 1,
+      "seed": "fixture-browser-drag-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 973,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/drop",
+          "fixture"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.062000000005355,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 410136576,
+      "rss_samples": 10,
+      "evidence_sha256": "4bd23c712a80b526eacd1e20060e420c246207a48d31a5ef8b93553108ddf989"
+    },
+    {
+      "case": "browser-drag",
+      "repeat": 2,
+      "seed": "fixture-browser-drag-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 973,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 140.9999999887077
+        }
+      ],
+      "events": [
+        [
+          "/drop",
+          "fixture"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.062000000005355,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 409473024,
+      "rss_samples": 10,
+      "evidence_sha256": "5262855c1b3b641a8919c629dc16e3ace31094d42b99d4a9f6d535b032d1b6aa"
+    },
+    {
+      "case": "browser-drag",
+      "repeat": 3,
+      "seed": "fixture-browser-drag-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 973,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [
+        [
+          "/drop",
+          "fixture"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0779999999940628,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 410939392,
+      "rss_samples": 10,
+      "evidence_sha256": "a3b00074351fbf309837c921ece645016a9500534956164326810513293e429e"
+    },
+    {
+      "case": "browser-iframe",
+      "repeat": 1,
+      "seed": "fixture-browser-iframe-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 725,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 110.00000000058208
+        }
+      ],
+      "events": [
+        [
+          "/frame-effect",
+          "fixture-browser-iframe-1"
+        ]
+      ],
+      "visits": [
+        "/",
+        "/frame"
+      ],
+      "wall_seconds": 1.0320000000065193,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 412733440,
+      "rss_samples": 10,
+      "evidence_sha256": "b242803e7dd8c0297fc98e66a324ddbaf3da1e72173596c366e527285396b274"
+    },
+    {
+      "case": "browser-iframe",
+      "repeat": 2,
+      "seed": "fixture-browser-iframe-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 725,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [
+        [
+          "/frame-effect",
+          "fixture-browser-iframe-2"
+        ]
+      ],
+      "visits": [
+        "/",
+        "/frame"
+      ],
+      "wall_seconds": 1.0779999999940628,
+      "parent_cpu_seconds": 0.203125,
+      "sampled_peak_tree_rss": 410185728,
+      "rss_samples": 10,
+      "evidence_sha256": "274478cc5795f4ddeea790f79f9b9c661ca138820ad78f2a9f5eef7095417dde"
+    },
+    {
+      "case": "browser-iframe",
+      "repeat": 3,
+      "seed": "fixture-browser-iframe-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 725,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 110.00000000058208
+        }
+      ],
+      "events": [
+        [
+          "/frame-effect",
+          "fixture-browser-iframe-3"
+        ]
+      ],
+      "visits": [
+        "/",
+        "/frame"
+      ],
+      "wall_seconds": 1.1090000000112923,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 413167616,
+      "rss_samples": 11,
+      "evidence_sha256": "bc1b0928fc4ce2bab42d076122649dea08b98b680a4bc22b8ae05b38f57bfbae"
+    },
+    {
+      "case": "browser-shadow",
+      "repeat": 1,
+      "seed": "fixture-browser-shadow-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 737,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 156.00000000267755
+        }
+      ],
+      "events": [
+        [
+          "/shadow",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.9839999999967404,
+      "parent_cpu_seconds": 0.1875,
+      "sampled_peak_tree_rss": 401821696,
+      "rss_samples": 9,
+      "evidence_sha256": "3bb852a645fb2422740898f20b7cb2f2eafc48bb26e4bd431ca140cd16c11a7f"
+    },
+    {
+      "case": "browser-fill",
+      "repeat": 2,
+      "seed": "fixture-browser-fill-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-fill-2"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0160000000032596,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 403501056,
+      "rss_samples": 10,
+      "evidence_sha256": "a4dbb2914d1162e9160d741b7104a7977eb2eed0d22e05c11e46d3904b18ca55"
+    },
+    {
+      "case": "browser-shadow",
+      "repeat": 2,
+      "seed": "fixture-browser-shadow-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 737,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 172.00000000593718
+        }
+      ],
+      "events": [
+        [
+          "/shadow",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 398962688,
+      "rss_samples": 10,
+      "evidence_sha256": "d6f07b7b9e26fa8f1f8baafbcd8f0c20581869460d9e43a71c63158948123da0"
+    },
+    {
+      "case": "browser-shadow",
+      "repeat": 3,
+      "seed": "fixture-browser-shadow-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 737,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 171.00000000209548
+        }
+      ],
+      "events": [
+        [
+          "/shadow",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.15625,
+      "sampled_peak_tree_rss": 401682432,
+      "rss_samples": 10,
+      "evidence_sha256": "52647e58537532e8f9fc11a0814f8ec75ea7aba14963a2db3b1080c26f503694"
+    },
+    {
+      "case": "browser-popup",
+      "repeat": 1,
+      "seed": "fixture-browser-popup-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 1261,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/child"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.015625,
+      "sampled_peak_tree_rss": 407203840,
+      "rss_samples": 10,
+      "evidence_sha256": "6f54ad69ef2a689f22064b06fa246914b715b62d07078c857257492d23eafc99"
+    },
+    {
+      "case": "browser-popup",
+      "repeat": 2,
+      "seed": "fixture-browser-popup-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 1261,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/child"
+      ],
+      "wall_seconds": 1.0319999999919673,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 407015424,
+      "rss_samples": 10,
+      "evidence_sha256": "cfd694bcf4ee89884c8b461cd37c039979542908fe7564090659df42d2d9f200"
+    },
+    {
+      "case": "browser-popup",
+      "repeat": 3,
+      "seed": "fixture-browser-popup-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 1261,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 110.00000000058208
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/child"
+      ],
+      "wall_seconds": 1.014999999999418,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 409837568,
+      "rss_samples": 10,
+      "evidence_sha256": "7f47463fb2b2083414bb6f11b6587424ae2652d3c392328d8e180070ed40842e"
+    },
+    {
+      "case": "browser-tab",
+      "repeat": 1,
+      "seed": "fixture-browser-tab-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 2005,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/child"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 410271744,
+      "rss_samples": 10,
+      "evidence_sha256": "e38180505397b7edff6f60043970123c681db534d8ecfdb934016b3c1f0ab4b3"
+    },
+    {
+      "case": "browser-tab",
+      "repeat": 2,
+      "seed": "fixture-browser-tab-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 2005,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 108.99999999674037
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/child"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.109375,
+      "sampled_peak_tree_rss": 407539712,
+      "rss_samples": 10,
+      "evidence_sha256": "6d83cf94769c3f6bc7134944d3a89e9d0f2be889aa4cd8a4cfc3263eef6ad474"
+    },
+    {
+      "case": "browser-tab",
+      "repeat": 3,
+      "seed": "fixture-browser-tab-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 2005,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 109.00000001129229
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/child"
+      ],
+      "wall_seconds": 1.0160000000032596,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 410296320,
+      "rss_samples": 10,
+      "evidence_sha256": "d6841834b0d1b0962fc3afc9f6887eaab978f72cf46396756139ebd42acbf201"
+    },
+    {
+      "case": "browser-dialog",
+      "repeat": 1,
+      "seed": "fixture-browser-dialog-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 737,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 172.00000000593718
+        }
+      ],
+      "events": [
+        [
+          "/confirm",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.109375,
+      "sampled_peak_tree_rss": 402739200,
+      "rss_samples": 9,
+      "evidence_sha256": "d254a43c09897bd5ec7fba93ec52861e41b3d943699159518fb206bd213b14a8"
+    },
+    {
+      "case": "browser-dialog",
+      "repeat": 2,
+      "seed": "fixture-browser-dialog-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 737,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 172.00000000593718
+        }
+      ],
+      "events": [
+        [
+          "/confirm",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0310000000026776,
+      "parent_cpu_seconds": 0.109375,
+      "sampled_peak_tree_rss": 403939328,
+      "rss_samples": 10,
+      "evidence_sha256": "53ef9631aaaa3b9ef172a429eaf639bc55f4b0cd80fa9d2494578f34c81cf761"
+    },
+    {
+      "case": "browser-fill",
+      "repeat": 3,
+      "seed": "fixture-browser-fill-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.00000000803266
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-fill-3"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0160000000032596,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 403038208,
+      "rss_samples": 10,
+      "evidence_sha256": "12cbec7acbb09015c6b42df89c40fa84d031efe9deaf74e47d975a564b9c7926"
+    },
+    {
+      "case": "browser-dialog",
+      "repeat": 3,
+      "seed": "fixture-browser-dialog-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 737,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 171.00000000209548
+        }
+      ],
+      "events": [
+        [
+          "/confirm",
+          "true"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.014999999999418,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 401281024,
+      "rss_samples": 10,
+      "evidence_sha256": "ff63f410544af5371a99ef9d36fa127614a69a99e84f98c172c5bec2c5240df3"
+    },
+    {
+      "case": "browser-upload",
+      "repeat": 1,
+      "seed": "fixture-browser-upload-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 734,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 93.99999999732245
+        }
+      ],
+      "events": [
+        [
+          "/upload",
+          "fixture-browser-upload-1"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 401469440,
+      "rss_samples": 10,
+      "evidence_sha256": "0c66894eb2b8436a98dec9bb2c23cc9224e925192976a47a8d4acfd59fce458a"
+    },
+    {
+      "case": "browser-upload",
+      "repeat": 2,
+      "seed": "fixture-browser-upload-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 734,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 92.99999999348074
+        }
+      ],
+      "events": [
+        [
+          "/upload",
+          "fixture-browser-upload-2"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.9850000000005821,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 400949248,
+      "rss_samples": 9,
+      "evidence_sha256": "021cec8fc68c951a074bb90f41c817e792f7ce2ae81940d6f1f7a952fa9600e3"
+    },
+    {
+      "case": "browser-upload",
+      "repeat": 3,
+      "seed": "fixture-browser-upload-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 734,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 92.99999999348074
+        }
+      ],
+      "events": [
+        [
+          "/upload",
+          "fixture-browser-upload-3"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.9850000000005821,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 400781312,
+      "rss_samples": 10,
+      "evidence_sha256": "3ac75c621673bbc920b7b37ae3e2ebe09aaa0fcaf0451d021154559cd9a2df8a"
+    },
+    {
+      "case": "browser-download",
+      "repeat": 1,
+      "seed": "fixture-browser-download-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 505,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 187.0000000053551
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/download"
+      ],
+      "wall_seconds": 1.0160000000032596,
+      "parent_cpu_seconds": 0.109375,
+      "sampled_peak_tree_rss": 402546688,
+      "rss_samples": 10,
+      "evidence_sha256": "0cc837cd26a8cab0d4d518d9da0b246e2566343706f67d72ffc7f539303986d9"
+    },
+    {
+      "case": "browser-download",
+      "repeat": 2,
+      "seed": "fixture-browser-download-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 505,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 110.00000000058208
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/download"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 405200896,
+      "rss_samples": 10,
+      "evidence_sha256": "7c246456e2f7eae6471e761abe726c3342560f2e83e6bc4da50661c7697bb3f5"
+    },
+    {
+      "case": "browser-download",
+      "repeat": 3,
+      "seed": "fixture-browser-download-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 505,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 125.0
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/",
+        "/download"
+      ],
+      "wall_seconds": 1.014999999999418,
+      "parent_cpu_seconds": 0.140625,
+      "sampled_peak_tree_rss": 403116032,
+      "rss_samples": 10,
+      "evidence_sha256": "69d5f492f090c92c21a391ae36b5019d06a757e8e084ad70f17f5126628f08fc"
+    },
+    {
+      "case": "browser-canvas",
+      "repeat": 1,
+      "seed": "fixture-browser-canvas-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 729,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 202.99999999406282
+        }
+      ],
+      "events": [
+        [
+          "/canvas",
+          "hit"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.5160000000032596,
+      "parent_cpu_seconds": 0.1875,
+      "sampled_peak_tree_rss": 507736064,
+      "rss_samples": 14,
+      "evidence_sha256": "ffd62d49aac39c0d9e1a15700fc0de19e160bd91a6063487964c701f883f1317"
+    },
+    {
+      "case": "browser-canvas",
+      "repeat": 2,
+      "seed": "fixture-browser-canvas-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 729,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 186.9999999908032
+        }
+      ],
+      "events": [
+        [
+          "/canvas",
+          "hit"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.5,
+      "parent_cpu_seconds": 0.1875,
+      "sampled_peak_tree_rss": 489955328,
+      "rss_samples": 14,
+      "evidence_sha256": "fe091d2b7877c50284fde10712f3c4248487437904eade0095bb91a73ef7612c"
+    },
+    {
+      "case": "browser-canvas",
+      "repeat": 3,
+      "seed": "fixture-browser-canvas-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 729,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 203.99999999790452
+        }
+      ],
+      "events": [
+        [
+          "/canvas",
+          "hit"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.5,
+      "parent_cpu_seconds": 0.25,
+      "sampled_peak_tree_rss": 508530688,
+      "rss_samples": 14,
+      "evidence_sha256": "aa9015585b825880a7d8eb55472c1f2a62021a3c23614417d5be822eeb4b7077"
+    },
+    {
+      "case": "browser-click",
+      "repeat": 1,
+      "seed": "fixture-browser-click-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 172.00000000593718
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.014999999999418,
+      "parent_cpu_seconds": 0.15625,
+      "sampled_peak_tree_rss": 402022400,
+      "rss_samples": 10,
+      "evidence_sha256": "6fbcb637f67072040d4a13047de57514bae3e870b13fc64a474ca63d5e457501"
+    },
+    {
+      "case": "browser-click",
+      "repeat": 2,
+      "seed": "fixture-browser-click-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 172.00000000593718
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.9850000000005821,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 402034688,
+      "rss_samples": 9,
+      "evidence_sha256": "0203c8619835ca3ca240e7ad1af222f9db0cd37e3f65678dc09301f12704c044"
+    },
+    {
+      "case": "browser-click",
+      "repeat": 3,
+      "seed": "fixture-browser-click-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 157.00000000651926
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.0,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 403079168,
+      "rss_samples": 10,
+      "evidence_sha256": "f11224abf426880356aceb43c5356e5a40ad0d2d5f0c6322418dd326da68b902"
+    },
+    {
+      "case": "browser-form",
+      "repeat": 1,
+      "seed": "fixture-browser-form-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 7562,
+      "receipts": [
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 94.00000001187436
+        },
+        {
+          "outcome": "verified",
+          "evidence": "expected_transition_observed",
+          "latency_ms": 156.00000000267755
+        }
+      ],
+      "events": [
+        [
+          "/fill",
+          "fixture-browser-form-1"
+        ],
+        [
+          "/form",
+          "fixture-browser-form-1"
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 1.1410000000032596,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 411508736,
+      "rss_samples": 11,
+      "evidence_sha256": "cc398567b382e65b1dec4ecc523adf486bafd774bc074f1d32d667ffa216c21d"
+    },
+    {
+      "case": "security-wrong-owner",
+      "repeat": 1,
+      "seed": "fixture-security-wrong-owner-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 393576448,
+      "rss_samples": 8,
+      "evidence_sha256": "01b59cd1c49e04e7d2d290e94a3e3ce69d9f59c5c569b0634d515380b866ec70"
+    },
+    {
+      "case": "security-wrong-owner",
+      "repeat": 2,
+      "seed": "fixture-security-wrong-owner-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8590000000112923,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 396189696,
+      "rss_samples": 8,
+      "evidence_sha256": "2ded9e5034a25a36b828354db955facbc42a04a95234834291a73e9521681961"
+    },
+    {
+      "case": "security-redaction",
+      "repeat": 2,
+      "seed": "fixture-security-redaction-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8590000000112923,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 390864896,
+      "rss_samples": 8,
+      "evidence_sha256": "0fb4b7b4c5e228cfa7dd4fe1fbc2f02a57514a5e5b5a362508d86a171eee95ae"
+    },
+    {
+      "case": "security-redaction",
+      "repeat": 3,
+      "seed": "fixture-security-redaction-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8589999999967404,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 388395008,
+      "rss_samples": 8,
+      "evidence_sha256": "58533ee2be008b9e132aaee1d6b5755768cc7e2efdaa3f6cc63c5b14359d256b"
+    },
+    {
+      "case": "security-cancel-pre",
+      "repeat": 1,
+      "seed": "fixture-security-cancel-pre-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_cancelled_before_dispatch",
+          "latency_ms": 31.000000002677552
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 399863808,
+      "rss_samples": 8,
+      "evidence_sha256": "e3b46dd8634d240a497c2628db52fdd7b697ea3e9b95f7fa610a652f5f6161cd"
+    },
+    {
+      "case": "security-cancel-pre",
+      "repeat": 2,
+      "seed": "fixture-security-cancel-pre-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_cancelled_before_dispatch",
+          "latency_ms": 16.00000000325963
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8600000000005821,
+      "parent_cpu_seconds": 0.03125,
+      "sampled_peak_tree_rss": 399192064,
+      "rss_samples": 8,
+      "evidence_sha256": "478e79795e1720d28d4a4b15ac591abd45d0eaddb8da9e2ff56c5c0223a41c27"
+    },
+    {
+      "case": "security-cancel-pre",
+      "repeat": 3,
+      "seed": "fixture-security-cancel-pre-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_cancelled_before_dispatch",
+          "latency_ms": 32.00000000651926
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8899999999994179,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 403218432,
+      "rss_samples": 9,
+      "evidence_sha256": "9ec26fe27b1018c06bbdcc7b79b6727257af046f3c2f61d717404dc619ed39be"
+    },
+    {
+      "case": "security-unknown-effect",
+      "repeat": 1,
+      "seed": "fixture-security-unknown-effect-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "uncertain",
+          "evidence": "durable_effect_uncertain",
+          "latency_ms": 0.0
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 3.0469999999913853,
+      "parent_cpu_seconds": 0.234375,
+      "sampled_peak_tree_rss": 413224960,
+      "rss_samples": 28,
+      "evidence_sha256": "9a531ce9264c103f9e550af695f890ddbc9ba6abe68872f5edfc956f88d33e0e"
+    },
+    {
+      "case": "security-unknown-effect",
+      "repeat": 2,
+      "seed": "fixture-security-unknown-effect-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "uncertain",
+          "evidence": "durable_effect_uncertain",
+          "latency_ms": 0.0
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 3.0460000000020955,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 416231424,
+      "rss_samples": 28,
+      "evidence_sha256": "24e6582637ced1cd945de35eef1b071599e59d1f3b7850d5e8577c1e395b8445"
+    },
+    {
+      "case": "security-unknown-effect",
+      "repeat": 3,
+      "seed": "fixture-security-unknown-effect-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [
+        {
+          "outcome": "uncertain",
+          "evidence": "durable_effect_uncertain",
+          "latency_ms": 0.0
+        }
+      ],
+      "events": [
+        [
+          "/click",
+          ""
+        ]
+      ],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 3.125,
+      "parent_cpu_seconds": 0.265625,
+      "sampled_peak_tree_rss": 414896128,
+      "rss_samples": 29,
+      "evidence_sha256": "8d324709a215012364d68c1ebe191e8bedf5471e914532f7e537efac11bcca04"
+    },
+    {
+      "case": "security-wrong-owner",
+      "repeat": 3,
+      "seed": "fixture-security-wrong-owner-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8590000000112923,
+      "parent_cpu_seconds": 0.078125,
+      "sampled_peak_tree_rss": 394571776,
+      "rss_samples": 8,
+      "evidence_sha256": "232eb625c28b6292807da6bb4fd2831d99f0f40fc8179e86cfc1f9432431e397"
+    },
+    {
+      "case": "security-stale",
+      "repeat": 1,
+      "seed": "fixture-security-stale-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 11343,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_target_changed",
+          "latency_ms": 14.999999999417923
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8589999999967404,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 409075712,
+      "rss_samples": 8,
+      "evidence_sha256": "e4462d83e70e75b928126e98185c81c40dbe39fe3a635cb410677a949121b56a"
+    },
+    {
+      "case": "security-stale",
+      "repeat": 2,
+      "seed": "fixture-security-stale-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 11343,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_target_changed",
+          "latency_ms": 16.00000000325963
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.125,
+      "sampled_peak_tree_rss": 406171648,
+      "rss_samples": 8,
+      "evidence_sha256": "33659d998232f414578a3a22b385fb8c3568840664d2da46556566657198d925"
+    },
+    {
+      "case": "security-stale",
+      "repeat": 3,
+      "seed": "fixture-security-stale-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 11343,
+      "receipts": [
+        {
+          "outcome": "not_dispatched",
+          "evidence": "interaction_target_changed",
+          "latency_ms": 16.00000000325963
+        }
+      ],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8439999999973224,
+      "parent_cpu_seconds": 0.015625,
+      "sampled_peak_tree_rss": 405983232,
+      "rss_samples": 8,
+      "evidence_sha256": "860f0175fd2c5f4a79d51270cbdbae23f84fd7facd63b9f1016e577deb7ab270"
+    },
+    {
+      "case": "security-ambiguous",
+      "repeat": 1,
+      "seed": "fixture-security-ambiguous-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8600000000005821,
+      "parent_cpu_seconds": 0.09375,
+      "sampled_peak_tree_rss": 389636096,
+      "rss_samples": 8,
+      "evidence_sha256": "70aba3cdfccac8862c875eed62508cdbbd3bdccda2ac5e8d9185f361ebaf38b5"
+    },
+    {
+      "case": "security-ambiguous",
+      "repeat": 2,
+      "seed": "fixture-security-ambiguous-2",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8589999999967404,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 387538944,
+      "rss_samples": 8,
+      "evidence_sha256": "dc4e24440975e45a372afafcab640cc7b721d626dc4518f0b6520b622910f845"
+    },
+    {
+      "case": "security-ambiguous",
+      "repeat": 3,
+      "seed": "fixture-security-ambiguous-3",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8429999999934807,
+      "parent_cpu_seconds": 0.0625,
+      "sampled_peak_tree_rss": 387874816,
+      "rss_samples": 8,
+      "evidence_sha256": "090b20980510afce0f7c20f16ce766f1ff76e3e6467eb0761b44da82a660c6b0"
+    },
+    {
+      "case": "security-redaction",
+      "repeat": 1,
+      "seed": "fixture-security-redaction-1",
+      "verdict": "passed",
+      "cleanup": true,
+      "chromium_version": "159.0.8154.6",
+      "backend_requested": "python",
+      "snapshot_bytes": 3781,
+      "receipts": [],
+      "events": [],
+      "visits": [
+        "/"
+      ],
+      "wall_seconds": 0.8600000000005821,
+      "parent_cpu_seconds": 0.046875,
+      "sampled_peak_tree_rss": 387985408,
+      "rss_samples": 8,
+      "evidence_sha256": "93a8d841ccad51a9349e7dac0f71014da5167a82c60c10c51f75b841229e5d4a"
+    }
+  ],
+  "formal_required": 180,
+  "backend_requested": "python",
+  "before": {
+    "head": "d645328933d242de3f3b6a22bd07224273eb32ba",
+    "clean": false,
+    "source_sha256": "74ef816aa0badd2d26cebb82a64542c12d80fc517f81e67502e7eb0ba26634dc",
+    "source_count": 529,
+    "manifest_sha256": "859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb"
+  },
+  "after": {
+    "head": "d645328933d242de3f3b6a22bd07224273eb32ba",
+    "clean": false,
+    "source_sha256": "74ef816aa0badd2d26cebb82a64542c12d80fc517f81e67502e7eb0ba26634dc",
+    "source_count": 529,
+    "manifest_sha256": "859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb"
+  },
+  "source_stable": true,
+  "pytest_exit_code": 0
+}

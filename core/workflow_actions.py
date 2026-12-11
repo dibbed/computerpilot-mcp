@@ -39,6 +39,8 @@ from tools.testing.impact import select_affected_tests
 from tools.testing.verification import verify_changed_repository
 
 ActionHandler = Callable[..., dict[str, Any]]
+DYNAMIC_INTERACTION_ACTIONS = frozenset({"interaction_plan_action", "interaction_plan_read"})
+INTERACTION_ACTIONS = DYNAMIC_INTERACTION_ACTIONS | {"interaction_action"}
 
 
 class _ActionInput(BaseModel):
@@ -127,6 +129,17 @@ class BrowserActionInput(_ActionInput):
     value: str | None = None
 
 
+class InteractionActionInput(_ActionInput):
+    """Opaque exact-action binding; no literal UI content is persisted."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    owner: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    surface_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    surface_kind: Literal["browser", "desktop"]
+
+
 @dataclass(frozen=True, slots=True)
 class ActionDescriptor:
     name: str
@@ -149,6 +162,8 @@ class ActionContext:
     persist_external_ref: Callable[[dict[str, Any]], None]
     persist_intent_evidence: Callable[[dict[str, Any]], None]
     durable_job_timeout_sec: float | None = None
+    interaction_dispatch: ActionHandler | None = None
+    attempt_generation: int = 1
 
 
 class ActionCancelled(RuntimeError):
@@ -161,6 +176,26 @@ class TransientActionError(RuntimeError):
 
 class SideEffectUncertain(RuntimeError):
     pass
+
+
+class PreDispatchRepairError(RuntimeError):
+    """Raised ONLY after proof that a dynamic interaction action did not dispatch."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        progress_signature: str,
+        request_id: str | None = None,
+        absent_ok: bool = False,
+        retryable: bool = True,
+    ) -> None:
+        super().__init__(code)
+        self.code = code
+        self.progress_signature = progress_signature
+        self.request_id = request_id
+        self.absent_ok = absent_ok
+        self.retryable = retryable
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -446,7 +481,18 @@ def _adapter_required(arguments: dict[str, Any], timeout_sec: float) -> dict[str
     raise ToolError("workflow_adapter_required", "This action requires an active semantic runtime adapter.")
 
 
+def _interaction_action(arguments: dict[str, Any], timeout_sec: float, context: ActionContext | None = None) -> dict[str, Any]:
+    # The generic workflow tool and stored definitions cannot install this
+    # trusted in-process adapter. No approval or raw action is persisted.
+    if context is None or context.interaction_dispatch is None:
+        raise ToolError("interaction_local_adapter_required", "Interaction execution requires a trusted local adapter.")
+    return context.interaction_dispatch(arguments, timeout_sec, context)
+
+
 ACTION_HANDLERS: dict[str, ActionHandler] = {
+    "interaction_action": _interaction_action,
+    "interaction_plan_action": _interaction_action,
+    "interaction_plan_read": _interaction_action,
     "apply_patch": _apply_patch,
     "affected_tests": _affected_tests,
     "verify_changes": _verify_changes,
@@ -461,6 +507,18 @@ ACTION_HANDLERS: dict[str, ActionHandler] = {
 }
 
 ACTION_DESCRIPTORS: dict[str, ActionDescriptor] = {
+    "interaction_action": ActionDescriptor(
+        "interaction_action", InteractionActionInput, _interaction_action, True, "never",
+        frozenset({"interaction_receipt"}), cancel_mode="deferred",
+    ),
+    "interaction_plan_action": ActionDescriptor(
+        "interaction_plan_action", InteractionActionInput, _interaction_action, True, "never",
+        frozenset({"interaction_pending"}), cancel_mode="deferred",
+    ),
+    "interaction_plan_read": ActionDescriptor(
+        "interaction_plan_read", InteractionActionInput, _interaction_action, False, "never",
+        frozenset(), cancel_mode="deferred",
+    ),
     "apply_patch": ActionDescriptor(
         "apply_patch", ApplyPatchInput, _apply_patch, True, "never", frozenset({"patch_effect_intent"}),
         execution_route="native.filesystem",
@@ -573,7 +631,14 @@ def derive_action_resource_claims(
         return canonical_claims(claims)
 
     claims.append(coordination_claim(exclusive=name in {"git_stage", "git_commit"}))
-    if name == "check_file":
+    if name in INTERACTION_ACTIONS:
+        if validated["surface_kind"] == "desktop":
+            from tools.desktop.admission import DESKTOP_INPUT_CLAIMS
+
+            claims.extend(DESKTOP_INPUT_CLAIMS)
+        else:
+            claims.append(ResourceClaim("browser", "interaction-" + validated["surface_id"], "write"))
+    elif name == "check_file":
         claims.append(path_claim(str(validated["path"]), "read"))
     elif name == "check_http":
         claims.append(endpoint_claim(str(validated["url"])))
@@ -607,6 +672,22 @@ def derive_action_resource_claims(
 
 def validate_workflow_definition(definition: WorkflowDefinition) -> None:
     workflow_topological_order(definition)
+    interactions = [step for step in definition.steps if step.action in INTERACTION_ACTIONS]
+    if interactions:
+        action_names = {step.action for step in interactions}
+        if (
+            definition.execution_mode != "dag" or definition.max_parallel_steps != 1
+            or len(interactions) != len(definition.steps) or len(interactions) > 16
+            or ("interaction_action" in action_names and bool(action_names & DYNAMIC_INTERACTION_ACTIONS))
+            or len({step.arguments.get("owner") for step in interactions if isinstance(step.arguments.get("owner"), str)}) != 1
+        ):
+            raise ToolError("interaction_workflow_scope", "Interaction tasks require one owner and a bounded sequential DAG.")
+        for index, step in enumerate(interactions):
+            if (
+                step.max_retries != 0 or step.execution_intent is not None or not 0 < step.timeout_sec <= 60
+                or step.depends_on != ((interactions[index-1].step_id,) if index else ())
+            ):
+                raise ToolError("interaction_workflow_scope", "Interaction tasks must be ordered and non-retrying.")
     for step in definition.steps:
         _descriptor, validated = validate_operation(step.action, step.arguments, step.postcondition)
         if definition.execution_mode == "dag" and step.action == "verify_changes" and validated["ruff_fix"]:
@@ -645,6 +726,11 @@ def prepare_action_intent(
     descriptor, validated = validate_operation(name, arguments, postcondition)
     if not descriptor.mutates:
         return postcondition, None
+    if name == "interaction_plan_action":
+        raise ToolError("interaction_local_adapter_required", "Dynamic interaction requires live preparation under workflow admission.")
+    if name == "interaction_action":
+        binding = {key: validated[key] for key in ("owner", "request_id", "digest")}
+        return {"kind": "interaction_receipt", "expected": binding}, {"interaction_binding": binding}
     if name == "apply_patch":
         root = resolve_path(str(validated["cwd"]))
         planned = apply_patch_transaction(

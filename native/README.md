@@ -87,3 +87,20 @@ The notice records the complete license texts from the SHA-256-verified
 locked crate archives. license-inventory.json binds these files and Cargo.lock
 to the reviewed RustSec database revision. Any lock or notice change requires
 a refreshed review; the historical audit is not a current release clearance.
+
+
+## v0.12 interaction candidate API (qualification only)
+
+The six new pure functions are separately versioned by INTERACTION_CANDIDATE_API
+and per-symbol revision constants. They cover exact match, batch query indexing,
+delta reuse, rectangle clipping, rational coordinate transforms, and mask-plane
+rasterization. Old API_VERSION=1 wheels still work for the two original kernels.
+Only packet-local equality tokens and bounded numeric data cross the new FFI
+boundary; no UI strings, executable handles or screenshot pixels. Existing
+production interaction remains Python pending measured per-kernel qualification.
+Use a fresh candidate build and isolated environment; a historical wheel with
+the same package filename is not evidence for the new capability.
+
+See docs/development/INTERACTION-V012-R20-RUST-CODE-ONLY.md for the source map,
+deferred commands and gate policy. Candidate profiling is internal, not an MCP
+raw-kernel endpoint. No new runtime or dependency has been introduced.

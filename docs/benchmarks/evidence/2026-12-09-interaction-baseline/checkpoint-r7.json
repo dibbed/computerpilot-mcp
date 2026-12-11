@@ -1,0 +1,230 @@
+{
+  "checkpoint": "R7",
+  "base_sha": "d645328933d242de3f3b6a22bd07224273eb32ba",
+  "branch": "feat/unified-interaction-v012",
+  "candidate_clean": false,
+  "scope": "development verification only; not release acceptance",
+  "matrix_job_id": "9c0b9f70bbb743dba099769cb856c342",
+  "matrix": {
+    "python": {
+      "tests": 754,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 1,
+      "passed": 753,
+      "junit_seconds": 255.353,
+      "junit_sha256": "d238727415ba2931702491f5124bc7513e9ad227a38a611b8d5c7a02bfc662cd",
+      "report": ".agent_state/r7-final-python.xml",
+      "failed_cases": [],
+      "skipped_cases": [
+        {
+          "case": "tests.test_workflow_retention::test_workflow_history_cleanup_skips_linked_state_parent",
+          "reason": "Directory links are unavailable"
+        }
+      ]
+    },
+    "rust": {
+      "tests": 754,
+      "failures": 6,
+      "errors": 0,
+      "skipped": 1,
+      "passed": 747,
+      "junit_seconds": 247.135,
+      "junit_sha256": "14635aa06c33057f256e169f7f61ddeb04d5bdf6ad4f4b9fbad75d341bf2351c",
+      "report": ".agent_state/r7-final-rust.xml",
+      "failed_cases": [
+        {
+          "case": "tests.test_interaction_desktop_patterns_native::test_real_wpf_toggle_select_expand_collapse",
+          "message": "AssertionError: ActionReceipt(request_id='793c7f2b7d454cdf8b9612b63b167565', surface=SurfaceRef(schema_version=1, surface_id='fc48f8ea...34225af00380ea92a73f4ef745e923070c9100fff5c', outcome='uncertain', evidence='durable_effect_uncertain', elapsed_ms=0.0)\nassert 'uncertain' == 'verified'\n  \n  - verified\n  + uncertain"
+        },
+        {
+          "case": "tests.test_interaction_desktop_patterns_native::test_actual_uia_worker_exit_after_effect_cannot_replay",
+          "message": "AssertionError: assert ['toggle:True...toggle:False'] == ['toggle:True']\n  \n  Left contains one more item: 'toggle:False'\n  Use -v to get more diff"
+        },
+        {
+          "case": "tests.test_interaction_desktop_patterns_native::test_real_desktop_workflow_exact_action",
+          "message": "AssertionError: {'workflow_id': 'e79f955d22a04ebaa23cce835dc85a69', 'state': 'uncertain', 'current_step': 0, 'version': 3, ...}\nassert 'uncertain' == 'completed'\n  \n  - completed\n  + uncertain"
+        },
+        {
+          "case": "tests.test_interaction_desktop_patterns_native::test_real_cross_app_task",
+          "message": "AssertionError: {'workflow_id': '9e0ae8e5930143c59da7025c0c0161f9', 'state': 'uncertain', 'current_step': 0, 'version': 3, ...}\nassert 'uncertain' == 'completed'\n  \n  - completed\n  + uncertain"
+        },
+        {
+          "case": "tests.test_interaction_native::test_real_desktop_observation_and_identity",
+          "message": "AssertionError: ActionReceipt(request_id='8cd4a8dba9e14ce2b2319db0bd54caab', surface=SurfaceRef(schema_version=1, surface_id='4cbd1c0c...4026882a8c7ba349039457d7e8ed6f978027f70acc5', outcome='uncertain', evidence='durable_effect_uncertain', elapsed_ms=0.0)\nassert 'uncertain' == 'verified'\n  \n  - verified\n  + uncertain"
+        },
+        {
+          "case": "tests.test_interaction_native::test_real_cross_app_plan_owned_launch",
+          "message": "AssertionError: PlanResult(schema_version=1, outcome='uncertain', completed_steps=1, reason='durable_effect_uncertain', receipts=(Acti...urable_effect_uncertain', elapsed_ms=0.0),), reads=(ReadResult(output='browser_text', text='Cross app fixture seed'),))\nassert 'uncertain' == 'verified'\n  \n  - verified\n  + uncertain"
+        }
+      ],
+      "skipped_cases": [
+        {
+          "case": "tests.test_workflow_retention::test_workflow_history_cleanup_skips_linked_state_parent",
+          "reason": "Directory links are unavailable"
+        }
+      ]
+    }
+  },
+  "matrix_source_override": {
+    "core/workflow_executor.py": "b9f2f78cf575fa4c012c119df118eae168aaaa0ab570afea2f6f52cb18bfe58d"
+  },
+  "rust_isolated_recheck": {
+    "job_id": "d47fe8db769b4eb0b0dccf44b5e7051d",
+    "tests": 6,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 6,
+    "junit_seconds": 61.755,
+    "junit_sha256": "9af8a745afda243757fe82314d8423730dafcc5fe2fc4bbc2d56b3e65b4f9f2d",
+    "report": ".agent_state/r7-rust-recheck.xml",
+    "failed_cases": [],
+    "skipped_cases": []
+  },
+  "after_complexity_refactor": {
+    "python": {
+      "tests": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 9,
+      "junit_seconds": 8.804,
+      "junit_sha256": "b7fd6ad0b9e85e50ee58d416bce3caf60f24f0bef839ffab09e7c28dfe99f348",
+      "report": ".agent_state/r7-final-refactor-python.xml",
+      "failed_cases": [],
+      "skipped_cases": []
+    },
+    "rust": {
+      "tests": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 9,
+      "junit_seconds": 7.335,
+      "junit_sha256": "67c22e8e2737e5b5bfb8cc9204cb0279d2e3d07ab73a3787e0fe805054116fe1",
+      "report": ".agent_state/r7-final-refactor-rust.xml",
+      "failed_cases": [],
+      "skipped_cases": []
+    }
+  },
+  "static": {
+    "ruff": "pass",
+    "mypy_files": 443,
+    "complexity_regressions": 0,
+    "git_diff_check": "pass"
+  },
+  "catalog": {
+    "default": 158,
+    "preview": 165,
+    "unique_tool_names": true
+  },
+  "context": {
+    "python": {
+      "initial_bytes": 29281,
+      "full_bytes": 907775,
+      "delta_bytes": 118046,
+      "byte_reduction": 0.8699611687918262,
+      "sample_count": 30,
+      "evidence": "docs/benchmarks/evidence/2026-12-09-interaction-baseline/context-r7-python.json",
+      "sha256": "0d19280f9a6ea821861db38221b020b1c5b1117c611d06a5ae7f4f263bf35646"
+    },
+    "rust": {
+      "initial_bytes": 29281,
+      "full_bytes": 907775,
+      "delta_bytes": 118046,
+      "byte_reduction": 0.8699611687918262,
+      "sample_count": 30,
+      "evidence": "docs/benchmarks/evidence/2026-12-09-interaction-baseline/context-r7-rust.json",
+      "sha256": "bfd8f1916615b187d776b49d99af569e6e5b0bf21313b2c0b3f16f16cfb3fd53"
+    }
+  },
+  "manifest_sha256": "859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb",
+  "manifest_cases": 60,
+  "manifest_statuses": [
+    "not_run"
+  ],
+  "source_sha256": {
+    ".github/workflows/native-backend-acceptance.yml": "f506e3addf7c51a51feee1570ed6be5174615c51917664b0d09fcbb25a8436ec",
+    "core/config.py": "84c6ce80f14d6bbacae611eca20b8557ac4b47dea45ac079e52409d213b764c8",
+    "core/extensions/bridge.py": "01817cf98ba25f40dc6cea01b54312e4713dfe9185f3e634da6fc8f57dbe8756",
+    "core/heartbeat.py": "25384c3c194ab5aa4ffcb593d7219f380b09d5ba2380075a1aa1ae70655c45aa",
+    "core/interaction/__init__.py": "3234f00933a42c7b5c7bed6d3df4fc9b31e9ae27f560284eb0918927e4d71651",
+    "core/interaction/actions.py": "d8254f0005fc5bb1074c3062bb219afafaf50c5570aee837a0a3bc224184af49",
+    "core/interaction/cli.py": "76bd20bac733ff903df7dd5b9d13063cf9f6f3df75a7ff3ec084fdded294d794",
+    "core/interaction/concurrency.py": "0228be91fd1d8592f10fbc82fb01150a3ebf6f583775900f7ba2366372d4d37e",
+    "core/interaction/delta.py": "7ffb6e6523bdfbccd15b77c909f086475f4b916eea3ebb06fd65ef14ba722ac4",
+    "core/interaction/engine.py": "dfb3e5bee77c94cbb7aadb60606a512235102853ba92b1f63aadc2c24c4cee56",
+    "core/interaction/matching.py": "625594998eb72210b9822d0cf757c79ff9414eee13778a77bcf604a6626091b0",
+    "core/interaction/memory.py": "ae264267766ce3613b2b19c632e690c497527fd779cb06dde99840c42b7509c4",
+    "core/interaction/models.py": "65f2faec1434d2f07bdc46f2cacd324c2bb3b48e2fc9578d65d32a11300f0b3e",
+    "core/interaction/native.py": "7aefa5c5f779fd058d7a7c3f4f0d14a85dbed5dfe1e8ed096b2635c42ec9bb33",
+    "core/interaction/plan.py": "216cf231f9d060d8c447797923ef17622327dd36d45fce8d2904af603c815064",
+    "core/interaction/policy.py": "bfdb6c3088fbd0eb4ebe5e0df4729d78833950d791b74c72e4fbf8ad141db996",
+    "core/interaction/recipe.py": "7dd587b525d8144c041d4e045063a496932a7ddb206b5e2f697db870008aed7f",
+    "core/interaction/vision.py": "a230b163f634b2b06ba8c3348a7da1980b4e47c234561cdccac6f87a2d899bff",
+    "core/interaction/workflow.py": "7ac38b628c07eb7c5968d0658e314c23c84658007b114a3b337912232fd6d5ed",
+    "core/interaction_identity.py": "7f8b71f484cefbb2d74d59ad012aaf953a83d95a9db9a374c4ce51aa2d56b8a0",
+    "core/reconcilers.py": "15d67b940931da63ce3827a99eead7ef90cabb6e7a643178b9972838535f291b",
+    "core/recovery.py": "ad653f02b8aaf6d60bfc4a8c838f2a86dac4fbdca6098a183c93176deed1b2de",
+    "core/registry.py": "41ea7bca5e473f9d0a0362fea7c72609e7b77d46a498194ba0406ecf29533dd5",
+    "core/workflow_actions.py": "c78f7ddead32acb70f11ba35b2767d6271574d4f95b60526296a74dfbb2460e9",
+    "core/workflow_executor.py": "258b34ea2f23ce575cc7fbbc1b5376377051eaaf504e8d843f059c0245db86df",
+    "scripts/interaction_baseline.py": "598628a054462c0e7862107970a58d0aad0aebe70f02b67133676c11da75e361",
+    "scripts/interaction_profile.py": "18b6a6365e7559b67f5c700415d1429f941a4aa7b22b6611496d52ed34f4dbe8",
+    "tests/conftest.py": "bb63e4b5c3dfe3adb096b74c6e926e512499cb66d3baba26b4c1856f9fe46b20",
+    "tests/fixtures/interaction_vision.cs": "507c1ee5bb5a285e26b0f5d2acaab4f8602cb003a365e142bb3f39abaf668150",
+    "tests/fixtures/interaction_winforms.cs": "be04080ee0b207a446aa20af5739d80691c21ccc2a9548c5889cd15830def129",
+    "tests/fixtures/interaction_wpf_patterns.cs": "fdee684e83e257176033ecf1fe210fa3f78d56f0d3dbf8a5589c2fdd07bceeff",
+    "tests/test_interaction_actions.py": "86a1149e3aa47c9d96d2fd8a46f85cd8c7a39914f9aa51c425a7bef25b8efcb5",
+    "tests/test_interaction_backend_selection.py": "6bf4aa3649ea06e35951d6ac48db624bfaf66303d2285e96f118659f5496e75d",
+    "tests/test_interaction_browser_actions_native.py": "5c76b10e93ac72f6db323219f5d31db19719c44bc10319ca61cb9fb4a7ffa59b",
+    "tests/test_interaction_browser_navigation_native.py": "6d8e618519ae7087b28248648892ccd4b0ef168dc526d0c9faf6b5e75cd18c5d",
+    "tests/test_interaction_browser_scopes_native.py": "2735bdd6bb38764ac53c1d45d31f18fe1da1e5c6e4a62d578953ece6fc716246",
+    "tests/test_interaction_cancellation_native.py": "1d5d34b0588387d6bfe4d671133e98a8487be63c463c98bf46cbf3317a2ba08b",
+    "tests/test_interaction_cli.py": "7f91c18dfeae879d76e69aaa9c52690c3a552a121648940a981ddab83144be44",
+    "tests/test_interaction_cli_native.py": "025df1e5d75732d794b820a469cddfe1fdec33a42c4542740a7fa770735c95f9",
+    "tests/test_interaction_context_native.py": "3d96bf488da75c1ed7c25f3ef4306cdec90832c8366e01560a93034bcad62b88",
+    "tests/test_interaction_delta.py": "dc7d99ffad9a8f56491b66f4448d088f938698d89392053af5327365eda8a3d4",
+    "tests/test_interaction_desktop_claims.py": "bd6d272913200a3bb43312dee724edce48f958834531134288fcab0962cb2c12",
+    "tests/test_interaction_desktop_drain.py": "b0759c45126decc4e9ea77134268a2aa91d0d545c82434d5ea28ab998c48ca1d",
+    "tests/test_interaction_desktop_patterns_native.py": "67c1442b066ed45fc42de6a85b1047f25ae67afaba753435b8ebba84245c387f",
+    "tests/test_interaction_durable_identity.py": "92d82346f909a7d68d934a7bbe94d486ee8c5c1116c1f679b431b66d33d90d8f",
+    "tests/test_interaction_durable_replay.py": "713fd50dcfb67718d0a3da2ae461617e4a6621eeb54f81b78896bd936278156e",
+    "tests/test_interaction_engine.py": "4d07606ee4e1475d45de164810f42b5abec6835296ba8a49161619773d667aab",
+    "tests/test_interaction_lifecycle.py": "17ffe0020098b721bda3aaa6151192af409d069015d0289fc3afda38653e54d6",
+    "tests/test_interaction_matching.py": "d160f878d445f3457156d5b0560fc0194f3ebf4bda0d69bc4dca7ce548790a28",
+    "tests/test_interaction_mcp_native.py": "be22bddff99cc6ffc21f4af69b1c669c0aee9414cd3a79a11791472c7a1be43d",
+    "tests/test_interaction_mcp_preview.py": "902c45929b7d85a764c3d2a0f25e2c02880a690de2508e268cc45bfc0f7c3ea8",
+    "tests/test_interaction_memory_recipe.py": "a45b3086421daa2c0b36d62043b46456229a340849220dea7080f9d6c0ae6722",
+    "tests/test_interaction_native.py": "2a83e8090780b08f282e48c379550ddf6b0378a1c2a72033e02633e36deaf188",
+    "tests/test_interaction_observation_native.py": "df2314e3d937e8b107b9ceedb74c5a003f92cd173d24d91e7f8251760ad3bedc",
+    "tests/test_interaction_plan.py": "a0b4340c56d707b4426afcbcb5f35fb1def51edcd19bc666945c3daaa5839d5f",
+    "tests/test_interaction_policy.py": "d8e396d4ba608bc19d138b3ccb71eef85eea4f904a8337efa3527c54e60462ce",
+    "tests/test_interaction_rejection_native.py": "c0757038b6c5e25ee1b82b30563518e743a1cbe3ec86d2280490cf7f15fd2841",
+    "tests/test_interaction_replay_native.py": "f58953013ddd30ac8e2e9f42d292009a38db33a444f70a93a887a81847ab76f5",
+    "tests/test_interaction_tabs.py": "1a465572d04faf4273e9a8678f63130a7246ea79ca23e75d810be09b00733c8d",
+    "tests/test_interaction_tabs_native.py": "eecac163e3a760367585c5e1a7066cbd1bfad92fa9309f6095f68cb78d8bbbb7",
+    "tests/test_interaction_uia_worker.py": "0966314fe3e7f6bd8ddbf03011d15d20473af98f27ba003860f3cb6d50a914ab",
+    "tests/test_interaction_uncertain.py": "e4aba2dda8dbc757ee50d485bb880de399c2f986f18d4cd9d92822150b4f1d56",
+    "tests/test_interaction_vision_native.py": "0f9530869d1e7a447963a5a7efd15c6ebf1f32bdfa9a025077ab420fad5f1494",
+    "tests/test_interaction_workflow_native.py": "ef87ac7ba4b1b8888bfe078ea633e5bdf35f52a18c41ea25e205110223347c1c",
+    "tools/browser/__init__.py": "38a6289c5dd59d196ec970f558ecb6a87cc48067e28f6eecc31f1290d19a3171",
+    "tools/browser/interaction_adapter.py": "0fd8a5d148c395683acfac2f69cd0c48d3f43500e391c12cd76145078a8ad884",
+    "tools/browser/manager.py": "21cb18131d8bd2fa90435bcd45f289ecefb3601ac7b51e847632e72e819ec769",
+    "tools/browser/semantics.py": "b7d0d036999d1a2158d37f81c304ece95efec16d585ba2ddbe9f6185e02f745f",
+    "tools/desktop/__init__.py": "f7e006f96120e8fe4a06ada99f09438ed6deefffbbf04fe76e0f882568221d5c",
+    "tools/desktop/admission.py": "ff92a88c039ff6203e71b3c20a4478ff082a89221514a12fa00180b7ae521620",
+    "tools/desktop/interaction_adapter.py": "4a2d084ccdc79b090ced8bf327adf2becfbfd6a8f495e5fb1c464c9dcf6a184d",
+    "tools/desktop/interaction_capture.py": "f1c38f45ca67bb9f9fb2a54a56c5043b2873423174ee2809603d5b53a08be7b2",
+    "tools/desktop/interaction_worker.py": "7ec6f6cdce7dde6afaf56481e2196cea52d49bcfbe9c0da572c07714c3f7bfc5",
+    "tools/desktop/native.py": "b7cea18903148c3a740dd386591621d98968a0e57251223f2ddda15b71f3f4bf",
+    "tools/desktop/uia.py": "2229f8d08322a13373bb9a2d164bd8d2092ef958d26e5a00351d258d44de71fd",
+    "tools/interaction/registry.py": "18ff82b7491a4acca8e49575a917e3ab9856838aa7c18aed6ebf60cb7192b7ec"
+  },
+  "limitations": [
+    "Initial Rust run had six native Windows failures, including unexpected second checkbox transition; isolated fresh-fixture rerun passed, root cause not established.",
+    "Workflow executor guard extraction after matrix; focused recheck passed, full matrix not rerun after refactor.",
+    "No new Rust kernel; no complete release acceptance or continuous soak."
+  ]
+}

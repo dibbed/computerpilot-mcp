@@ -884,6 +884,16 @@ class WorkflowStore:
             connection.commit()
         return self.list_operations(workflow_id) if return_operations else None
 
+    def find_idempotent_workflow(self, idempotency_key: str) -> str | None:
+        """Internal exact-key lookup; caller must independently verify owner and scope."""
+        if not 1 <= len(idempotency_key) <= 256:
+            raise ValueError("Invalid idempotency key")
+        with self._lock, closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT workflow_id FROM workflows WHERE idempotency_key = ?", (idempotency_key,),
+            ).fetchone()
+        return str(row["workflow_id"]) if row is not None else None
+
     def create(
         self,
         definition: WorkflowDefinition,

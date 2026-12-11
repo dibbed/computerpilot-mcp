@@ -379,6 +379,45 @@ def resource_requires_native_ownership(token: str | None = None, store: Workflow
     return True
 
 
+# Only overlapping native requests borrow the same store. No persistent
+# cache, shared SQLite connection, or second admission authority.
+class _NativeStoreEntry:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.authority: WorkflowStore | None = None
+        self.users = 0
+
+
+_native_store_guard = threading.Lock()
+_native_store_users: dict[Path, _NativeStoreEntry] = {}
+
+
+@contextmanager
+def _borrow_native_store(path: Path, explicit: WorkflowStore | None) -> Iterator[WorkflowStore]:
+    if explicit is not None:
+        yield explicit
+        return
+    from core.workflow_store import WorkflowStore
+
+    key = path.resolve(strict=False)
+    with _native_store_guard:
+        entry = _native_store_users.setdefault(key, _NativeStoreEntry())
+        entry.users += 1
+    try:
+        # Never hold the process-wide registry guard across database IO.
+        with entry.lock:
+            authority = entry.authority
+            if authority is None:
+                authority = WorkflowStore(key, recover=False)
+                entry.authority = authority
+        yield authority
+    finally:
+        with _native_store_guard:
+            entry.users -= 1
+            if entry.users == 0:
+                del _native_store_users[key]
+
+
 @contextmanager
 def managed_resource_claims(
     claims: Sequence[ResourceClaim],
@@ -396,7 +435,6 @@ def managed_resource_claims(
     from core.config import SETTINGS
     from core.errors import ToolError
     from core.timings import record_timing
-    from core.workflow_store import WorkflowStore
 
     def quarantine(authority: WorkflowStore, request_id: str, owner_token: str) -> None:
         try:
@@ -436,78 +474,78 @@ def managed_resource_claims(
             raise
         return
 
-    claim_store = store or WorkflowStore(db_path or SETTINGS.workflow_db, recover=False)
-    request_id = f"native-resource-{uuid.uuid4().hex}"
-    owner_token = f"native-owner-{os.getpid()}-{psutil.Process().create_time():.6f}-{uuid.uuid4().hex}"
-    capability = make_resource_capability(request_id, owner_token, claim_store.path)
-    admitted = False
-    dispatch_allowed = False
-    release_on_exit = True
-    admission_started = time.perf_counter()
-    try:
-        while True:
-            check_dispatch_boundary()
-            result = claim_store.reserve_resource_claims(
-                request_id=request_id,
-                owner_token=owner_token,
-                claims=canonical,
-                category=category,
-                active_job_limit=active_job_limit,
-            )
-            if result["admitted"] is True:
-                admitted = True
+    with _borrow_native_store(db_path or SETTINGS.workflow_db, store) as claim_store:
+        request_id = f"native-resource-{uuid.uuid4().hex}"
+        owner_token = f"native-owner-{os.getpid()}-{psutil.Process().create_time():.6f}-{uuid.uuid4().hex}"
+        capability = make_resource_capability(request_id, owner_token, claim_store.path)
+        admitted = False
+        dispatch_allowed = False
+        release_on_exit = True
+        admission_started = time.perf_counter()
+        try:
+            while True:
                 check_dispatch_boundary()
-                break
-            reason = result.get("reason")
-            remaining = deadline - time.monotonic()
-            hint = {
-                "resource_conflict": "Another managed operation already holds a conflicting claim. Check server_health and job_status.",
-                "job_capacity_exhausted": "Durable job resource capacity is exhausted. Check active and quarantined job claims.",
-                "older_conflicting_request": "An older conflicting request is ahead in the queue. Check server_health.",
-                "resource_policy_incompatible": "Check that the server and its workers use the same resource policy.",
-                "resource_quarantined": "Check server_health and reconcile the quarantined claim before retrying.",
-            }.get(reason or "")
-            blocker = result.get("blocker")
-            if blocker and hint:
-                age_sec = blocker["age_sec"]
-                age = f", request age {age_sec}s" if age_sec is not None else ""
-                wait_sec = time.perf_counter() - admission_started
-                hint = f"Waited {wait_sec:.2f}s. Blocker {blocker['category']} ({blocker['state']}{age}). {hint}"
-            last_hint = hint
-            if reason == "resource_quarantined":
-                raise ToolError(
-                    "resource_quarantined",
-                    "Conflicting resource ownership is quarantined. Reconcile it before retrying; this operation was not dispatched.",
-                    hint=hint,
+                result = claim_store.reserve_resource_claims(
+                    request_id=request_id,
+                    owner_token=owner_token,
+                    claims=canonical,
+                    category=category,
+                    active_job_limit=active_job_limit,
                 )
-            if remaining <= 0:
-                raise ToolError(
-                    "resource_admission_timeout",
-                    "Timed out waiting for managed resources. This operation was not started.",
-                    hint=hint,
-                )
-            time.sleep(min(0.05, remaining))
-        record_timing("claim_wait", (time.perf_counter() - admission_started) * 1_000)
-        with resource_capability(capability):
-            check_dispatch_boundary()
-            dispatch_allowed = True
-            yield capability
-    except BaseException as exc:
-        if not dispatch_allowed:
-            record_timing("claim_wait", (time.perf_counter() - admission_started) * 1_000, ok=False)
-        if dispatch_allowed and not isinstance(exc, NativeOwnershipRequiredError) and (
-            quarantine_on_error or (isinstance(exc, ToolError) and exc.code == "process_cleanup_incomplete")
-        ):
-            # Do not release even if persisting quarantine fails: the active claim still fences conflicts.
-            release_on_exit = False
-            quarantine(claim_store, request_id, owner_token)
+                if result["admitted"] is True:
+                    admitted = True
+                    check_dispatch_boundary()
+                    break
+                reason = result.get("reason")
+                remaining = deadline - time.monotonic()
+                hint = {
+                    "resource_conflict": "Another managed operation already holds a conflicting claim. Check server_health and job_status.",
+                    "job_capacity_exhausted": "Durable job resource capacity is exhausted. Check active and quarantined job claims.",
+                    "older_conflicting_request": "An older conflicting request is ahead in the queue. Check server_health.",
+                    "resource_policy_incompatible": "Check that the server and its workers use the same resource policy.",
+                    "resource_quarantined": "Check server_health and reconcile the quarantined claim before retrying.",
+                }.get(reason or "")
+                blocker = result.get("blocker")
+                if blocker and hint:
+                    age_sec = blocker["age_sec"]
+                    age = f", request age {age_sec}s" if age_sec is not None else ""
+                    wait_sec = time.perf_counter() - admission_started
+                    hint = f"Waited {wait_sec:.2f}s. Blocker {blocker['category']} ({blocker['state']}{age}). {hint}"
+                last_hint = hint
+                if reason == "resource_quarantined":
+                    raise ToolError(
+                        "resource_quarantined",
+                        "Conflicting resource ownership is quarantined. Reconcile it before retrying; this operation was not dispatched.",
+                        hint=hint,
+                    )
+                if remaining <= 0:
+                    raise ToolError(
+                        "resource_admission_timeout",
+                        "Timed out waiting for managed resources. This operation was not started.",
+                        hint=hint,
+                    )
+                time.sleep(min(0.05, remaining))
+            record_timing("claim_wait", (time.perf_counter() - admission_started) * 1_000)
+            with resource_capability(capability):
+                check_dispatch_boundary()
+                dispatch_allowed = True
+                yield capability
+        except BaseException as exc:
+            if not dispatch_allowed:
+                record_timing("claim_wait", (time.perf_counter() - admission_started) * 1_000, ok=False)
+            if dispatch_allowed and not isinstance(exc, NativeOwnershipRequiredError) and (
+                quarantine_on_error or (isinstance(exc, ToolError) and exc.code == "process_cleanup_incomplete")
+            ):
+                # Do not release even if persisting quarantine fails: the active claim still fences conflicts.
+                release_on_exit = False
+                quarantine(claim_store, request_id, owner_token)
+                raise
             raise
-        raise
-    finally:
-        if release_on_exit:
-            released = claim_store.release_resource_request(request_id, owner_token=owner_token)
-            if admitted and not released:
-                raise ToolError("process_cleanup_incomplete", "Managed resource ownership remains unresolved.")
+        finally:
+            if release_on_exit:
+                released = claim_store.release_resource_request(request_id, owner_token=owner_token)
+                if admitted and not released:
+                    raise ToolError("process_cleanup_incomplete", "Managed resource ownership remains unresolved.")
 
 
 @contextmanager

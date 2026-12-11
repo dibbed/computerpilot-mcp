@@ -1,0 +1,124 @@
+"""Real browser capability coverage with independent event evidence."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import ClassVar
+
+import pytest
+
+from core.interaction.actions import ActionRequest, Expectation, Verb
+from core.interaction.models import BrowserOpen, Locator
+from core.interaction.native import native_engine
+from core.recovery import OPERATION_RECOVERY
+
+PAGE = b"""<!doctype html>
+<script>function emit(event){return fetch('/'+event,{method:'POST'});}</script>
+<label for="draft">Draft</label><input id="draft" value="seed" oninput="emit('clear')">
+<label for="choice">Choice</label><input id="choice" type="checkbox" onchange="emit('toggle-'+this.checked)">
+<label for="select">Option</label><select id="select" onchange="emit('select')">
+<option value="a">A</option><option value="b">B</option></select>
+<button ondblclick="emit('double').then(()=>document.querySelector('[data-testid=double]').textContent='Done')">Double</button>
+<p data-testid="double">Waiting</p>
+<button oncontextmenu="event.preventDefault();emit('right').then(()=>
+ document.querySelector('[data-testid=right]').textContent='Done')">Right</button>
+<p data-testid="right">Waiting</p>
+<button onmouseenter="emit('hover').then(()=>document.querySelector('[data-testid=hover]').textContent='Done')">Hover</button>
+<p data-testid="hover">Waiting</p>
+<label for="focus">Focus</label><input id="focus" onfocus="emit('focus')">
+"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    events: ClassVar[list[str]] = []
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(PAGE)))
+        self.end_headers()
+        self.wfile.write(PAGE)
+
+    def do_POST(self) -> None:
+        type(self).events.append(self.path)
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.mark.skipif(os.getenv("CP_RUN_NATIVE_INTERACTION") != "1", reason="Requires real Chromium runtime")
+def test_native_browser_capabilities(tmp_path: Path) -> None:
+    Handler.events.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    journal = tmp_path / "recovery.jsonl"
+    OPERATION_RECOVERY.configure(journal, "browser-capabilities")
+
+    async def run() -> None:
+        async with native_engine() as engine:
+            ref = await engine.open("fixture", BrowserOpen(url=f"http://127.0.0.1:{server.server_port}/"))
+
+            async def act(verb: Verb, locator: Locator, expected: Expectation, value: str | None = None, blocked: bool = False) -> None:
+                snapshot = await engine.observe("fixture", ref)
+                target = await engine.find("fixture", ref, snapshot.snapshot_id, locator)
+                request = ActionRequest(
+                    request_id=uuid.uuid4().hex,
+                    target=target,
+                    verb=verb,
+                    expected=expected,
+                    value=value,
+                )
+                await engine.approve("fixture", request)
+                result = await engine.act("fixture", request)
+                assert result.outcome == ("not_dispatched" if blocked else "verified"), result
+                if blocked:
+                    assert result.evidence == "interaction_unsupported"
+                else:
+                    assert OPERATION_RECOVERY.interaction_status("fixture", request.request_id)["state"] == "succeeded"
+
+            draft = Locator(role="textbox", name="Draft")
+            choice = Locator(role="checkbox", name="Choice")
+            option = Locator(role="combobox", name="Option")
+            focus = Locator(role="textbox", name="Focus")
+            await act("click", draft, Expectation(locator=draft, property="value", equals="different"), blocked=True)
+            await act("clear", draft, Expectation(locator=draft, property="value", equals=""))
+            await act("toggle", choice, Expectation(locator=choice, property="checked", equals="true"), "true")
+            await act("toggle", choice, Expectation(locator=choice, property="checked", equals="false"), "false")
+            await act("select", option, Expectation(locator=option, property="value", equals="b"), "b")
+            await act(
+                "double_click",
+                Locator(role="button", name="Double"),
+                Expectation(locator=Locator(identifier="double"), property="text", equals="Done"),
+            )
+            await act(
+                "right_click",
+                Locator(role="button", name="Right"),
+                Expectation(locator=Locator(identifier="right"), property="text", equals="Done"),
+            )
+            await act(
+                "hover",
+                Locator(role="button", name="Hover"),
+                Expectation(locator=Locator(identifier="hover"), property="text", equals="Done"),
+            )
+            await act("focus", focus, Expectation(locator=focus, property="focused", equals="true"))
+            for _ in range(50):
+                if len(Handler.events) == 8:
+                    break
+                await asyncio.sleep(0.05)
+            assert Handler.events == ["/clear", "/toggle-true", "/toggle-false", "/select", "/double", "/right", "/hover", "/focus"]
+
+    try:
+        asyncio.run(run())
+    finally:
+        OPERATION_RECOVERY.configure(None, None)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
