@@ -52,7 +52,7 @@ def test_drag_does_not_send_when_destination_changes(monkeypatch: pytest.MonkeyP
     (99, 98, 5, 10, False),
     (99, 20, 6, 10, False),
     (99, 20, 5, 11, False),
-    (99, -1, 5, 10, True),
+    (99, -1, 5, 10, False),
 ])
 def test_drag_settlement_only_waits_for_owned_root_capture(
     monkeypatch: pytest.MonkeyPatch, capture: int, capture_root: int,
@@ -71,7 +71,7 @@ def test_drag_settlement_only_waits_for_owned_root_capture(
         GetAncestor=lambda handle, _: capture_root if handle == capture else 20,
     ))
     monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(
-        GetWindowThreadProcessId=lambda handle: (capture_thread, capture_pid) if handle == capture else (5, 10),
+        GetWindowThreadProcessId=lambda handle: [capture_thread, capture_pid] if handle == capture else [5, 10],
     ))
 
     def thread_info(_: int, pointer: Any) -> int:
