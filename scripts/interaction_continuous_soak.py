@@ -14,6 +14,7 @@ import uuid
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 # Four actions per cycle, at most 800 receipts in the same live engine.
@@ -119,9 +120,15 @@ def resource_summary(cycles: list[dict[str, Any]], heartbeats: list[dict[str, An
     return result
 
 
+def _bounded_code(value: str) -> str:
+    return value if len(value) <= 100 and value.isascii() and value.replace("_", "").isalnum() else "unclassified"
+
+
 async def desktop_cycle(engine: Any, executable: Path, output: Path, seed: str) -> None:
+    from core.errors import ToolError
     from core.interaction.actions import ActionRequest, Expectation, Verb
     from core.interaction.models import DesktopLaunch, Locator
+    from tools.desktop import interaction_worker
     from tools.desktop.interaction_adapter import DesktopBinding
 
     title = "CP continuous soak " + uuid.uuid4().hex
@@ -138,6 +145,17 @@ async def desktop_cycle(engine: Any, executable: Path, output: Path, seed: str) 
              Expectation(locator=Locator(role="text", name="Applied: " + seed),
                          property="name", equals="Applied: " + seed)),
         )
+        worker_error: str | None = None
+        original_call = interaction_worker.call_worker
+
+        def observed_call(call: Any, **kwargs: Any) -> Any:
+            nonlocal worker_error
+            try:
+                return original_call(call, **kwargs)
+            except ToolError as exc:
+                worker_error = _bounded_code(exc.code)
+                raise
+
         for verb, loc, value, predicate in actions:
             snapshot = await engine.observe("benchmark", ref)
             if snapshot.truncated:
@@ -146,8 +164,24 @@ async def desktop_cycle(engine: Any, executable: Path, output: Path, seed: str) 
             request = ActionRequest(request_id=uuid.uuid4().hex, target=target, verb=verb,
                                     value=value, expected=predicate, timeout_sec=15)
             await engine.approve("benchmark", request)
-            receipt = await engine.act("benchmark", request)
+            worker_error = None
+            # This dedicated fixture has one action in flight. Observe the
+            # existing worker rejection before the durable receipt summarizes it.
+            with patch.object(interaction_worker, "call_worker", observed_call):
+                receipt = await engine.act("benchmark", request)
             if receipt.outcome != "verified":
+                effect_matches: bool | None = False
+                try:
+                    if output.is_file():
+                        with output.open("rb") as stream:
+                            effect_matches = stream.read(4097).decode("utf-8-sig") == seed
+                except (OSError, UnicodeError):
+                    effect_matches = None
+                append_event(output.parent / "events.jsonl", kind="desktop_failure",
+                             verb=verb, outcome=receipt.outcome, evidence=_bounded_code(receipt.evidence),
+                             ledger_state=receipt.ledger_state, route=receipt.route,
+                             elapsed_ms=receipt.elapsed_ms, retry_allowed=receipt.retry_allowed,
+                             worker_error=worker_error, effect_matches=effect_matches)
                 raise RuntimeError("Desktop effect was not verified; no retry")
         if output.read_text(encoding="utf-8-sig") != seed:
             raise RuntimeError("Independent desktop effect differs")
