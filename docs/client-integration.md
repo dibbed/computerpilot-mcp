@@ -46,4 +46,16 @@ Reproduce with a trusted, locally verified v0.0.22 executable and a clean source
 
 The test starts only loopback fixtures, uses generated credentials in disposable state, reports no tokens or endpoints, and verifies that the discovery credential is not a fallback. It must not be used to claim hosted identity, OAuth issuance, resource tenant isolation, or compatibility with every upstream build.
 
+### Interaction Preview through a local HTTP tunnel fixture
+
+The eight public interaction tools are an opt-in, browser-only preview, not a way to acquire an authenticated owner through stdio. The existing production stdio connector can remain unchanged while testing a separate loopback HTTP runtime. Enabling the preview does not grant effect approval or enable reviewed desktop/physical routes. External extensions remain disabled in authenticated mode, so do not add eight to a production count that includes extensions.
+
+Run the additional local acceptance lane with a verified tunnel-client binary and a clean source checkout:
+
+    python -m scripts.tunnel_auth_acceptance --binary PATH_TO_VERIFIED_TUNNEL_CLIENT --preview --output PATH_TO_NEW_REPORT
+
+This exercises the exact eight public preview tool names, authenticated catalogue parity before and after new connections, browser open/observe/query/find/read-plan/close, cross-owner and observer denial, missing receipt denial, and independent approval enforcement for actions and mutation plans. It uses a synthetic loopback page and requires zero synthetic effects when approval is absent. The lane creates separate disposable state, does not use a production tunnel profile or credentials, and does not qualify hosted ChatGPT authentication, approved mutation execution through that hosted connector, or production migration.
+
+The control-plane tunnel key is not a client owner credential. For hosted evaluation, configure independent per-client authorization on a separate HTTP binding, verify that the connector forwards the actual caller's credential, and refresh its catalogue only after authentication succeeds. Never use a shared owner fallback or relax local approval to expose preview tools.
+
 [Raw local identity matrix](security/evidence/2026-12-07/tunnel-local-identity-matrix.json) | [Readiness control](security/evidence/2026-12-07/tunnel-local-readiness-control.json).
