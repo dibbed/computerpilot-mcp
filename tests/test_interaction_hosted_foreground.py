@@ -152,7 +152,9 @@ def test_real_filtered_token_is_medium_non_elevated_without_gui() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Real Windows pipe access contract")
 def test_reduced_token_can_create_its_own_pipe_when_inherited_dacl_lacks_user() -> None:
-    import _winapi
+    import importlib
+
+    api = importlib.import_module('_winapi')
 
     import win32api
     import win32con
@@ -161,14 +163,14 @@ def test_reduced_token_can_create_its_own_pipe_when_inherited_dacl_lacks_user() 
     def pipe_roundtrip(token: Any) -> None:
         security.ImpersonateLoggedOnUser(token)
         try:
-            read, write = _winapi.CreatePipe(None, 0)
+            read, write = api.CreatePipe(None, 0)
             try:
-                _winapi.WriteFile(write, b"probe")
-                data, error = _winapi.ReadFile(read, 5)
+                api.WriteFile(write, b"probe")
+                data, error = api.ReadFile(read, 5)
                 assert data == b"probe" and error == 0
             finally:
-                _winapi.CloseHandle(read)
-                _winapi.CloseHandle(write)
+                api.CloseHandle(read)
+                api.CloseHandle(write)
         finally:
             security.RevertToSelf()
 
@@ -187,7 +189,7 @@ def test_reduced_token_can_create_its_own_pipe_when_inherited_dacl_lacks_user() 
             security.SetTokenInformation(inherited, security.TokenDefaultDacl, acl)
             with pytest.raises(PermissionError) as denied:
                 pipe_roundtrip(inherited)
-            assert denied.value.winerror == 5
+            assert getattr(denied.value, 'winerror', None) == 5
             reduced = hosted.filter_runner_token(inherited)
             try:
                 hosted.verify_filtered_token(reduced, inherited)

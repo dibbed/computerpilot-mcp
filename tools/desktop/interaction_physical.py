@@ -346,54 +346,108 @@ def type_guarded(target: NativeUIATarget, text: str, deadline: float) -> None:
 
 
 @contextmanager
+def _clipboard_owner_window(target: int) -> Iterator[int]:
+    """Use a fresh invisible window owned by this worker, not the target app."""
+    import win32gui
+
+    if not win32gui.IsWindow(target):
+        raise NotDispatched("interaction_foreground_changed", "Clipboard target window is unavailable.")
+    # HWND_MESSAGE: a private message-only window, never shown or focused.
+    owner = win32gui.CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, -3, 0, 0, None)
+    if not owner:
+        raise NotDispatched("interaction_clipboard_unavailable", "Clipboard owner window could not be created.")
+    try:
+        yield owner
+    finally:
+        try:
+            win32gui.DestroyWindow(owner)
+        except Exception as exc:
+            raise ToolError("process_cleanup_incomplete", "Clipboard owner window cleanup failed.") from exc
+
+
+@contextmanager
 def empty_clipboard_lease(hwnd: int, text: str) -> Iterator[Callable[[], None]]:
     """Only use an already-empty clipboard. Never read or overwrite user data."""
-    import win32clipboard
+    import win32clipboard as clip
 
-    sequence = None
-    try:
-        win32clipboard.OpenClipboard(hwnd)
+    with _clipboard_owner_window(hwnd) as owner:
+        sequence = None
+        published = False
+
+        def require_owned() -> None:
+            if clip.GetClipboardOwner() != owner:
+                raise ToolError("process_cleanup_incomplete", "Clipboard changed; foreign content was preserved.")
+
         try:
-            # CountClipboardFormats in pywin32 raises even on a valid zero.
-            # EnumClipboardFormats distinguishes no formats from OS errors.
-            # Query metadata only, while holding the clipboard open.
-            if win32clipboard.EnumClipboardFormats(0) != 0:
-                raise NotDispatched("interaction_clipboard_busy", "Existing clipboard content will not be overwritten.")
-            # A fresh station can report zero before its first clipboard
-            # change. Establish a sequence only after the locked empty-state
-            # proof; never write payload unless the sequence is available.
-            win32clipboard.EmptyClipboard()
-            if not win32clipboard.GetClipboardSequenceNumber():
-                raise NotDispatched("interaction_clipboard_unavailable", "Clipboard sequence is unavailable.")
+            clip.OpenClipboard(owner)
             try:
-                win32clipboard.SetClipboardText(text, 13)  # CF_UNICODETEXT
-            finally:
-                sequence = win32clipboard.GetClipboardSequenceNumber()
-                if not sequence:
-                    raise ToolError("process_cleanup_incomplete", "Clipboard ownership could not be established.")
-        finally:
-            win32clipboard.CloseClipboard()
-
-        def verify() -> None:
-            if not sequence or win32clipboard.GetClipboardSequenceNumber() != sequence:
-                raise RuntimeError("Clipboard ownership changed.")
-
-        verify()
-        yield verify
-    finally:
-        if sequence:
-            try:
-                win32clipboard.OpenClipboard(hwnd)
+                # The pywin32 count wrapper raises on a valid zero.
+                if clip.EnumClipboardFormats(0) != 0:
+                    raise NotDispatched("interaction_clipboard_busy", "Existing clipboard content will not be overwritten.")
+                clip.EmptyClipboard()
+                if not clip.GetClipboardSequenceNumber() or clip.GetClipboardOwner() != owner:
+                    raise NotDispatched("interaction_clipboard_unavailable", "Clipboard sequence is unavailable.")
                 try:
-                    if win32clipboard.GetClipboardSequenceNumber() != sequence:
-                        raise ToolError("process_cleanup_incomplete", "Clipboard changed; foreign content was preserved.")
-                    win32clipboard.EmptyClipboard()
-                    if win32clipboard.EnumClipboardFormats(0) != 0:
-                        raise ToolError("process_cleanup_incomplete", "Clipboard cleanup was not confirmed.")
-                finally:
-                    win32clipboard.CloseClipboard()
-            except Exception as exc:
-                raise ToolError("process_cleanup_incomplete", "Clipboard cleanup could not be proven.") from exc
+                    clip.SetClipboardText(text, 13)  # CF_UNICODETEXT
+                    published = True
+                except BaseException:
+                    # Still holding the original lock: only clear our own data.
+                    try:
+                        require_owned()
+                        clip.EmptyClipboard()
+                        if clip.EnumClipboardFormats(0) != 0:
+                            raise ToolError("process_cleanup_incomplete", "Clipboard cleanup was not confirmed.")
+                    except Exception as cleanup:
+                        raise ToolError("process_cleanup_incomplete", "Clipboard publication cleanup failed.") from cleanup
+                    raise
+            finally:
+                clip.CloseClipboard()
+
+            # CloseClipboard can synthesize CF_TEXT, CF_OEMTEXT and CF_LOCALE
+            # and advance the sequence. Reacquire the lock and authenticate the
+            # fresh worker-owned window and bounded format metadata BEFORE
+            # accepting the post-publication sequence. Never read payloads.
+            clip.OpenClipboard(owner)
+            try:
+                require_owned()
+                formats: set[int] = set()
+                previous = 0
+                for _ in range(5):
+                    current = clip.EnumClipboardFormats(previous)
+                    if current == 0:
+                        break
+                    if current not in {1, 7, 13, 16} or current in formats:
+                        raise ToolError("process_cleanup_incomplete", "Unexpected clipboard formats; content was preserved.")
+                    formats.add(current)
+                    previous = current
+                if 13 not in formats or not (sequence := clip.GetClipboardSequenceNumber()):
+                    raise ToolError("process_cleanup_incomplete", "Clipboard ownership could not be established.")
+            finally:
+                clip.CloseClipboard()
+
+            def verify() -> None:
+                if clip.GetClipboardOwner() != owner or not sequence or clip.GetClipboardSequenceNumber() != sequence:
+                    raise RuntimeError("Clipboard ownership changed.")
+
+            verify()
+            yield verify
+        finally:
+            if published:
+                if not sequence:
+                    raise ToolError("process_cleanup_incomplete", "Clipboard publication could not be authenticated; content preserved.")
+                try:
+                    clip.OpenClipboard(owner)
+                    try:
+                        require_owned()
+                        if clip.GetClipboardSequenceNumber() != sequence:
+                            raise ToolError("process_cleanup_incomplete", "Clipboard changed; foreign content was preserved.")
+                        clip.EmptyClipboard()
+                        if clip.EnumClipboardFormats(0) != 0:
+                            raise ToolError("process_cleanup_incomplete", "Clipboard cleanup was not confirmed.")
+                    finally:
+                        clip.CloseClipboard()
+                except Exception as exc:
+                    raise ToolError("process_cleanup_incomplete", "Clipboard cleanup could not be proven.") from exc
 
 
 @contextmanager

@@ -183,7 +183,9 @@ def main() -> int:
     try:
         raw = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "echo independent"],
                              capture_output=True, timeout=3, check=False)
-        raw_result = {"exit_code": raw.returncode, "timed_out": False, "effect_verified": raw.stdout.strip() == b"independent"}
+        raw_result: dict[str, Any] = {
+            "exit_code": raw.returncode, "timed_out": False, "effect_verified": raw.stdout.strip() == b"independent",
+        }
     except subprocess.TimeoutExpired:
         raw_result = {"exit_code": None, "timed_out": True, "effect_verified": False}
     startup_controls = compare_startup(output, "pwsh")
