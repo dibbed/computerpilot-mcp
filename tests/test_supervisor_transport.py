@@ -388,6 +388,10 @@ while True:
         readiness_url=f"http://127.0.0.1:{httpd.server_port}/readyz",
         state_dir=tmp_path, grace=2.0, interval=0.05,
     )
+    # This watchdog fixture intentionally serves HTTP from pytest, not from
+    # the runtime child. Isolate that synthetic ownership boundary.
+    monkeypatch.setattr(supervisor, "_ensure_runtime_port_available", lambda: (True, None))
+    monkeypatch.setattr(supervisor, "_listener_owned", lambda port, active: active.poll() is None)
     thread = threading.Thread(target=supervisor.run)
     http_thread.start()
     thread.start()
