@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import os
 import sys
 import time
@@ -40,6 +41,43 @@ def test_drag_does_not_send_when_destination_changes(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetCursorPos=lambda: points[0]))
     with pytest.raises(RuntimeError, match="changed"):
         physical.drag_guarded(source, destination, points, 5, time.monotonic() + 2)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Native ctypes input structure")
+@pytest.mark.parametrize("capture", [0, 21, 99])
+def test_drag_settlement_only_waits_for_exact_source_capture(
+    monkeypatch: pytest.MonkeyPatch, capture: int,
+) -> None:
+    from tools.desktop import interaction_adapter
+
+    source = NativeUIATarget(pid=10, process_created=1.0, window_handle=20, element_handle=21, element_runtime_id=(42, 21))
+    monkeypatch.setattr(physical, "require_default_desktop", lambda: None)
+    monkeypatch.setattr(physical.psutil, "Process", lambda _: SimpleNamespace(create_time=lambda: 1.0))
+    monkeypatch.setattr(physical, "foreground_identity", lambda: (20, 10))
+    monkeypatch.setattr(interaction_adapter, "windows_session_id", lambda _: 1)
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(
+        IsWindow=lambda _: True, IsWindowEnabled=lambda _: True, IsWindowVisible=lambda _: True,
+        GetAncestor=lambda *_: 20,
+    ))
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(GetWindowThreadProcessId=lambda _: (5, 10)))
+
+    def thread_info(_: int, pointer: Any) -> int:
+        info = ctypes.cast(pointer, ctypes.POINTER(physical._GUIThreadInfo)).contents
+        info.active = 20
+        info.capture = capture
+        return 1
+
+    monkeypatch.setattr(physical, "_user32", lambda: SimpleNamespace(GetGUIThreadInfo=thread_info))
+    monkeypatch.setattr(physical, "_send_batch", lambda *args: pytest.fail("Settlement must never dispatch input"))
+    # Before dispatch, even our source's capture is forbidden.
+    if capture:
+        with pytest.raises(ToolError, match="interaction state changed"):
+            physical._require_foreground_target(source, keyboard=False)
+    if capture == 99:
+        with pytest.raises(ToolError, match="interaction state changed"):
+            physical.drag_capture_released(source)
+    else:
+        assert physical.drag_capture_released(source) is (capture == 0)
 
 
 class Driver:

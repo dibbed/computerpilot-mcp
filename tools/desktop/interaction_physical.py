@@ -100,7 +100,7 @@ def last_input_tick() -> int:
     return int(info.dwTime)
 
 
-def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool) -> None:
+def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool, settling_drag: bool = False) -> bool:
     import win32gui
     import win32process
 
@@ -128,11 +128,23 @@ def _require_foreground_target(target: NativeUIATarget, *, keyboard: bool) -> No
         user.GetGUIThreadInfo.restype = wintypes.BOOL
         if (
             not user.GetGUIThreadInfo(thread_id, ctypes.byref(info)) or info.active != target.window_handle
-            or (keyboard and info.focus != target.element_handle) or info.capture or info.menu or info.move or info.flags & 0x1e
+            or (keyboard and info.focus != target.element_handle)
+            or (info.capture and not (settling_drag and info.capture == target.element_handle))
+            or info.menu or info.move or info.flags & 0x1e
         ):
             raise NotDispatched("interaction_foreground_changed", "Native keyboard focus or window interaction state changed.")
+        return not info.capture
     except (OSError, psutil.Error):
         raise NotDispatched("interaction_foreground_changed", "Native focus could not be established.") from None
+
+
+def drag_capture_released(source: NativeUIATarget) -> bool:
+    """Observe our source's transient capture after the complete input batch.
+
+    Never inject input or tolerate a foreign capture or foreground change.
+    The caller must still revalidate both endpoints once capture is released.
+    """
+    return _require_foreground_target(source, keyboard=False, settling_drag=True)
 
 
 def require_focus(target: NativeUIATarget) -> None:

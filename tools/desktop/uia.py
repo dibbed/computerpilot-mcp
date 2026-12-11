@@ -731,6 +731,7 @@ class UIAutomationService:
         interaction_request: tuple[str, str], interaction_payload: bytes,
     ) -> None:
         from tools.desktop.interaction_physical import (
+            drag_capture_released,
             drag_guarded,
             last_input_tick,
             pointer_coordinates,
@@ -764,8 +765,16 @@ class UIAutomationService:
                     stage = "dispatch"
                     drag_guarded(current, other, points, tick, deadline)
                     consecutive = 0
+                    observed_capture = False
                     while time.monotonic() < deadline:
                         stage = "settle_scope"
+                        if not drag_capture_released(current):
+                            if not observed_capture:
+                                logging.getLogger(__name__).warning("Physical drag waiting for exact source capture release")
+                                observed_capture = True
+                            consecutive = 0
+                            time.sleep(.05)
+                            continue
                         if require_drag_targets(current, other) != points:
                             raise RuntimeError("Drag endpoints changed during verification.")
                         stage = "effect_verification"
