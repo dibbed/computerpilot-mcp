@@ -21,6 +21,12 @@ def configure() -> None:
     profile = os.environ.get("COMPUTERPILOT_BUNDLE_PROFILE", "observer")
     if profile not in {"observer", "full"}:
         raise RuntimeError("Bundle profile must be observer or full.")
+    preview = os.environ.get("COMPUTERPILOT_BUNDLE_INTERACTION_PREVIEW", "false").strip().casefold()
+    if preview not in {"true", "false", "1", "0"}:
+        raise RuntimeError("Interaction preview must be a boolean.")
+    enabled = preview in {"true", "1"}
+    if enabled and profile != "full":
+        raise RuntimeError("Interaction preview requires the full profile.")
     # Do not silently inherit another runtime's database, claims or providers.
     for name in tuple(os.environ):
         if name.startswith(("MCP_", "COMPUTERPILOT_")):
@@ -30,6 +36,7 @@ def configure() -> None:
         "MCP_RUNTIME_MEMORY_DIR": str(state / "memory"),
         "MCP_TOOL_PROFILE": profile,
         "MCP_EXTENSIONS_ENABLED": "0",
+        "MCP_INTERACTION_PREVIEW": "1" if enabled else "0",
     })
 
 

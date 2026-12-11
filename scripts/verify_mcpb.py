@@ -25,24 +25,40 @@ from mcp.client.stdio import stdio_client
 
 async def run():
     uv, source, state, fixture, cache = sys.argv[1:]
-    params = StdioServerParameters(
-        command=uv,
-        args=['run','--directory',source,'--locked','--no-dev','scripts/bundle_entrypoint.py'],
-        cwd=Path(source),
-        env={'COMPUTERPILOT_BUNDLE_STATE_DIR':state, 'COMPUTERPILOT_BUNDLE_PROFILE':'observer',
-             'UV_CACHE_DIR':cache, 'UV_NO_CONFIG':'1', 'UV_PYTHON_DOWNLOADS':'never', 'UV_NO_PROGRESS':'1'},
-    )
-    async with Client(stdio_client(params), read_timeout_seconds=45) as client:
-        listing = await client.list_tools()
-        names = {tool.name for tool in listing.tools}
-        assert len(names) == len(listing.tools)
-        assert 'read_file' in names and 'run_process' not in names and 'write_file' not in names
-        result = await client.call_tool('read_file', {'path':fixture,'max_chars':100})
-        assert not result.is_error and result.structured_content['content'] == 'bundle verification'
-        health = await client.call_tool('server_health', {})
-        assert not health.is_error and health.structured_content['ok']
-        print(json.dumps({'ok':True,'tool_count':len(names),'python':sys.version.split()[0],
-                          'version':health.structured_content['version']}))
+    counts={}
+    versions=set()
+    for profile in ('observer','full','full-preview'):
+        preview=profile=='full-preview'
+        params = StdioServerParameters(
+            command=uv,
+            args=['run','--directory',source,'--locked','--no-dev','scripts/bundle_entrypoint.py'],
+            cwd=Path(source),
+            env={'COMPUTERPILOT_BUNDLE_STATE_DIR':str(Path(state)/profile),
+                 'COMPUTERPILOT_BUNDLE_PROFILE':'full' if preview else profile,
+                 'COMPUTERPILOT_BUNDLE_INTERACTION_PREVIEW':'true' if preview else 'false',
+                 'UV_CACHE_DIR':cache, 'UV_NO_CONFIG':'1', 'UV_PYTHON_DOWNLOADS':'never', 'UV_NO_PROGRESS':'1'},
+        )
+        async with Client(stdio_client(params), read_timeout_seconds=45) as client:
+            listing = await client.list_tools()
+            names = {tool.name for tool in listing.tools}
+            assert len(names) == len(listing.tools)
+            interaction={n for n in names if n.startswith('interaction_')}
+            assert interaction == ({'interaction_open','interaction_observe','interaction_query','interaction_find',
+                                    'interaction_act','interaction_verify','interaction_run','interaction_close'} if preview else set())
+            counts[profile]=len(names)
+            assert 'read_file' in names
+            if profile=='observer':
+                assert 'run_process' not in names and 'write_file' not in names
+            else:
+                assert 'submit_job' in names
+            result = await client.call_tool('read_file', {'path':fixture,'max_chars':100})
+            assert not result.is_error and result.structured_content['content'] == 'bundle verification'
+            health = await client.call_tool('server_health', {})
+            assert not health.is_error and health.structured_content['ok']
+            versions.add(health.structured_content['version'])
+    assert len(versions)==1 and counts['full-preview']==counts['full']+8
+    print(json.dumps({'ok':True,'tool_count':counts['observer'],'counts':counts,'python':sys.version.split()[0],
+                      'version':versions.pop()}))
 asyncio.run(run())
 """
 

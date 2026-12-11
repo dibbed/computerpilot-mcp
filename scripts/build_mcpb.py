@@ -35,6 +35,7 @@ def manifest(version: str) -> dict[str, Any]:
                 "env": {
                     "COMPUTERPILOT_BUNDLE_STATE_DIR": "${user_config.state_dir}",
                     "COMPUTERPILOT_BUNDLE_PROFILE": "${user_config.profile}",
+                    "COMPUTERPILOT_BUNDLE_INTERACTION_PREVIEW": "${user_config.interaction_preview}",
                 },
             },
         },
@@ -46,6 +47,9 @@ def manifest(version: str) -> dict[str, Any]:
             "profile": {"type": "string", "title": "Tool profile",
                         "description": "observer (read-only metadata/files) or full (trusted OS-account access).",
                         "default": "observer", "required": True},
+            "interaction_preview": {"type": "boolean", "title": "Experimental interaction preview",
+                                    "description": "Explicit opt-in, full profile only; no trusted desktop host admission.",
+                                    "default": False, "required": False},
         },
     }
 

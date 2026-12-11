@@ -36,13 +36,18 @@ async def run():
     fixture.write_text('installed package fixture',encoding='utf-8')
     counts={}
     runtime_versions=set()
-    for profile in ('observer','full'):
+    for profile in ('observer','full','full-preview'):
+        preview=profile=='full-preview'
         params=StdioServerParameters(command=cli,
-            args=['--state-dir',str(root/profile),'--profile',profile],cwd=root)
+            args=['--state-dir',str(root/profile),'--profile','full' if preview else profile]
+                 +(['--interaction-preview'] if preview else []),cwd=root)
         async with Client(stdio_client(params),read_timeout_seconds=45) as client:
             listing=await client.list_tools()
             names={t.name for t in listing.tools}
             assert len(names)==len(listing.tools)
+            interaction={n for n in names if n.startswith('interaction_')}
+            assert interaction == ({'interaction_open','interaction_observe','interaction_query','interaction_find',
+                                    'interaction_act','interaction_verify','interaction_run','interaction_close'} if preview else set())
             counts[profile]=len(names)
             health=await call(client,'server_health',{})
             runtime_versions.add(health['version'])
@@ -52,6 +57,9 @@ async def run():
                 assert 'run_process' not in names and 'create_file' not in names
                 continue
             assert 'submit_job' in names and 'job_output' in names
+            if preview:
+                assert counts[profile]==counts['full']+8
+                continue
             effect=root/'job-effect.txt'
             args={'executable':sys.executable,'cwd':str(root),'timeout_sec':20,
                   'idempotency_key':'wheel-'+uuid.uuid4().hex,
