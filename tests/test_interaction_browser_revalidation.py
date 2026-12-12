@@ -87,3 +87,116 @@ def test_predispatch_read_timeout_is_not_dispatched(monkeypatch: pytest.MonkeyPa
         asyncio.run(driver._check_precondition(binding, page, request, 10.0))  # type: ignore[arg-type]
     assert exc.value.code == "interaction_precondition_failed"
     assert "synthetic private value" not in str(exc.value)
+
+
+@pytest.mark.parametrize(("probe", "visible", "kind", "connected", "error", "read"), [
+    ([1, True, []], True, "text", True, None, True),
+    ([1, True, []], False, "text", True, None, False),
+    ([2, False, []], True, "text", True, "interaction_ambiguous_expectation", False),
+    ([1, False, []], True, "text", True, "interaction_stale_target", False),
+    ([1, True, ["different"]], True, "text", True, "interaction_stale_target", False),
+    ([1, True, []], True, "password", True, "interaction_sensitive_value", False),
+    ([1, True, []], True, "text", False, "interaction_stale_target", True),
+])
+def test_held_probe_overlaps_only_metadata_and_preserves_guards(
+    monkeypatch: pytest.MonkeyPatch, probe: list[object], visible: bool,
+    kind: str, connected: bool, error: str | None, read: bool,
+) -> None:
+    from core.interaction.actions import Expectation
+    from core.interaction.models import Locator
+
+    async def exercise() -> None:
+        identity_started, visibility_started = asyncio.Event(), asyncio.Event()
+
+        async def identity(*args: object) -> list[object]:
+            identity_started.set()
+            await asyncio.wait_for(visibility_started.wait(), timeout=1.0)
+            return probe
+
+        async def visibility() -> bool:
+            visibility_started.set()
+            await asyncio.wait_for(identity_started.wait(), timeout=1.0)
+            return visible
+
+        handle = SimpleNamespace(is_visible=AsyncMock(side_effect=visibility),
+                                 get_attribute=AsyncMock(return_value=kind),
+                                 input_value=AsyncMock(return_value="fixture"),
+                                 evaluate=AsyncMock(return_value=connected))
+        locator = SimpleNamespace(evaluate_all=AsyncMock(side_effect=identity))
+        monkeypatch.setattr(adapter, "_locator", lambda *args: locator)
+        expected = Expectation(locator=Locator(identifier="fixture", ancestors=()),
+                               property="value", equals="fixture")
+        if error is None:
+            assert await adapter._matches_expected(object(), expected, 3000, handle) is visible
+        else:
+            with pytest.raises(NotDispatched) as exc:
+                await adapter._matches_expected(object(), expected, 3000, handle)
+            assert exc.value.code == error
+        assert handle.input_value.await_count == int(read)
+        assert handle.evaluate.await_count == int(read)
+        if not read and kind != "password":
+            handle.get_attribute.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_held_probe_cancels_both_reads_on_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.interaction.actions import Expectation
+    from core.interaction.models import Locator
+
+    async def exercise() -> None:
+        cancelled: set[str] = set()
+
+        async def blocked(name: str) -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.add(name)
+
+        locator = SimpleNamespace(evaluate_all=AsyncMock(side_effect=lambda *a: None))
+        async def identity(*args: object) -> None:
+            await blocked("identity")
+
+        async def visibility() -> None:
+            await blocked("visibility")
+
+        locator.evaluate_all = AsyncMock(side_effect=identity)
+        handle = SimpleNamespace(is_visible=AsyncMock(side_effect=visibility), input_value=AsyncMock())
+        monkeypatch.setattr(adapter, "_locator", lambda *args: locator)
+        expected = Expectation(locator=Locator(identifier="fixture"), property="value", equals="fixture")
+        with pytest.raises(TimeoutError):
+            await adapter._matches_expected(object(), expected, 50, handle)
+        assert cancelled == {"identity", "visibility"}
+        handle.input_value.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(("probe", "kind", "visibility_error", "error", "read"), [
+    ([1, True, []], "checkbox", False, None, True),
+    ([1, True, []], "text", False, "interaction_expectation_unsupported", False),
+    ([1, False, []], "checkbox", True, "interaction_stale_target", False),
+])
+def test_held_checked_probe_preserves_error_precedence(
+    monkeypatch: pytest.MonkeyPatch, probe: list[object], kind: str,
+    visibility_error: bool, error: str | None, read: bool,
+) -> None:
+    from core.interaction.actions import Expectation
+    from core.interaction.models import Locator
+
+    handle = SimpleNamespace(
+        is_visible=AsyncMock(side_effect=RuntimeError("private") if visibility_error else None, return_value=True),
+        get_attribute=AsyncMock(return_value=kind),
+        is_checked=AsyncMock(return_value=True), evaluate=AsyncMock(return_value=True),
+    )
+    locator = SimpleNamespace(evaluate_all=AsyncMock(return_value=probe))
+    monkeypatch.setattr(adapter, "_locator", lambda *args: locator)
+    expected = Expectation(locator=Locator(identifier="fixture"), property="checked", equals="true")
+    if error is None:
+        assert asyncio.run(adapter._matches_expected(object(), expected, 1000, handle)) is True
+    else:
+        with pytest.raises(NotDispatched) as exc:
+            asyncio.run(adapter._matches_expected(object(), expected, 1000, handle))
+        assert exc.value.code == error
+        assert "private" not in str(exc.value)
+    assert handle.is_checked.await_count == int(read)

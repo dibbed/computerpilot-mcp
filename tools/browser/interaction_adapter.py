@@ -91,10 +91,21 @@ async def _ancestors_match(locator: Any, ancestors: tuple[str, ...] | None, time
 async def _matches_held_expected(page: Any, expected: Expectation, held: Any) -> bool:
     """Verify on the exact held input, not a locator that can migrate to a clone."""
     locator = _locator(page, expected.locator)
-    probe = await locator.evaluate_all(
-        "(elements, held) => [elements.length, elements.length === 1 && "
-        "elements[0] === held && held.isConnected, (" + ANCESTOR_IDS_JS + ")(held)]", held,
+    # Both probes are read-only metadata on the same held handle. Overlap
+    # their transport waits, but settle both before reading any value.
+    # Preserve identity-error precedence and the native visibility semantics.
+    probe: Any
+    visible: bool | BaseException
+    probe, visible = await asyncio.gather(
+        locator.evaluate_all(
+            "(elements, held) => [elements.length, elements.length === 1 && "
+            "elements[0] === held && held.isConnected, (" + ANCESTOR_IDS_JS + ")(held)]", held,
+        ),
+        held.is_visible(),
+        return_exceptions=True,
     )
+    if isinstance(probe, BaseException):
+        raise probe
     if not isinstance(probe, list) or len(probe) != 3 or type(probe[0]) is not int:
         raise NotDispatched("interaction_stale_target", "Expected control identity could not be established.")
     if probe[0] > 1:
@@ -105,7 +116,9 @@ async def _matches_held_expected(page: Any, expected: Expectation, held: Any) ->
         not isinstance(probe[2], list) or tuple(probe[2]) != expected.locator.ancestors
     ):
         raise NotDispatched("interaction_stale_target", "Expected control ancestry changed.")
-    if not await held.is_visible():
+    if isinstance(visible, BaseException):
+        raise visible
+    if not visible:
         return False
     # ElementHandle read methods differ from Locator: get_attribute and
     # is_checked take no timeout keyword. The enclosing wait_for bounds this
