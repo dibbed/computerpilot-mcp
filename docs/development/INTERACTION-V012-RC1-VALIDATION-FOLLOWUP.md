@@ -2,6 +2,8 @@
 
 Date: 2026-12-11. RC only. No stable publication or live runtime upgrade.
 
+**Scope clarification (2026-12-12):** historical evidence below remains unchanged. For future Stable acceptance use the [general computer-use scope](INTERACTION-V012-STABLE-SCOPE.md), not vendor-specific account requirements. The revised executable manifest requires fresh qualification.
+
 ## Exact candidate evidence
 
 - PR #133, release/v0.12.0-rc.1, candidate b69d85624fcf0c17d22c1e3ae76885e652c02850 (test typing correction from bf8e3b7). Main base 83d670475dcca1737b6cfe19594eeb9ed120e096.

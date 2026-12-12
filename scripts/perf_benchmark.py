@@ -326,9 +326,30 @@ def _catalog_once() -> dict[str, Any]:
 def _recovery_pagination_once(root: Path, count: int = 1_000) -> dict[str, Any]:
     path = root / "recovery.jsonl"
     path.unlink(missing_ok=True)
+    # A generation change alone no longer proves terminal-owner death.
+    # Seed the synthetic journal in a real, subsequently exited process.
+    # The benchmark includes fixture creation and process startup, as well
+    # as recovery, pagination and compaction.
+    seed = """
+import os
+import sys
+from pathlib import Path
+from core.recovery import OperationRecoveryJournal
+journal = OperationRecoveryJournal()
+journal.configure(Path(sys.argv[1]), "runtime-a")
+count = int(sys.argv[2])
+handles = [journal.begin("run_process", f"cwd=synthetic/{index}") for index in range(count)]
+assert all(handle is not None for handle in handles)
+print(len(handles), flush=True)
+os._exit(17)
+"""
+    seeded = subprocess.run(
+        [sys.executable, "-B", "-c", seed, str(path.resolve()), str(count)],
+        cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=120,
+    )
+    if seeded.returncode != 17 or seeded.stdout.strip() != str(count):
+        raise RuntimeError("Recovery benchmark fixture did not produce the expected exited owner.")
     journal = OperationRecoveryJournal()
-    journal.configure(path, "runtime-a")
-    handles = [journal.begin("run_process", f"cwd=C:/repo/{index}") for index in range(count)]
     journal.configure(path, "runtime-b")
     page_result = journal.list_operations(state="uncertain", offset=max(count - 50, 0), max_items=50)
     journal.compact()
@@ -337,7 +358,7 @@ def _recovery_pagination_once(root: Path, count: int = 1_000) -> dict[str, Any]:
         "page_count": page_result["count"],
         "total_count": page_result["total_count"],
         "journal_bytes": path.stat().st_size,
-        "handles_created": sum(handle is not None for handle in handles),
+        "handles_created": int(seeded.stdout.strip()),
     }
 
 

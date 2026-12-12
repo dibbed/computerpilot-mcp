@@ -123,7 +123,7 @@ def test_formal_reconciliation_rejects_invented_counts_and_checks_thresholds() -
     assert rejected["passed_cases"] == 0 and rejected["passed_trials"] == 0
     assert rejected["formal_trials_certified"] is False and rejected["formal_release_ready"] is False
     assert rejected["cases"]["desktop-explorer"]["blocked_reason"] == BLOCKER_REASONS["desktop-explorer"]
-    assert rejected["cases"]["cross_app-chatgpt"]["blocked_reason"] == BLOCKER_REASONS["cross_app-chatgpt"]
+    assert rejected["cases"]["cross_app-client-reconnect"]["status"] == "blocked"
 
     # Verified per-trial records evaluate BOTH registered group thresholds AND strict all-180 rule
     # (1 non-safety browser case fails: 19/20 = 0.95 meets browser_basic threshold, yet all_180_passed stays False)
@@ -271,3 +271,33 @@ def test_real_headless_single_trial_provenance_and_oracle(tmp_path: Path) -> Non
     assert rec["backend_selected"] == prov["requested"]
     assert rec["independent_oracle_passed"] is True and rec["cleanup"] is True
     assert len(rec["evidence_sha256"]) == 64 and len(rec["junit_sha256"]) == 64
+
+def test_generic_cases_are_executable_and_vendor_independent() -> None:
+    from scripts.interaction_acceptance import DEVELOPMENT_EXCLUDED
+
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    ids = {case["id"] for case in manifest["cases"]}
+    replacements = {"desktop-app-navigation", "desktop-app-local-edit", "cross_app-client-reconnect"}
+    assert replacements <= ids
+    assert not replacements & DEVELOPMENT_EXCLUDED
+    assert not {"desktop-telegram-settings", "desktop-telegram-draft", "cross_app-chatgpt"} & ids
+    assert not any("telegram" in reason or "chatgpt" in reason for reason in BLOCKER_REASONS.values())
+    trials = collect_scope_trials(manifest, "non-foreground", {**os.environ, "CP_RUN_NATIVE_INTERACTION": "1"})
+    assert len(trials) == 159
+    assert len({(cid, rep) for _, cid, rep in trials}) == 159
+    assert {(cid, rep) for _, cid, rep in trials if cid in replacements} == {
+        (cid, rep) for cid in replacements for rep in range(1, 4)
+    }
+
+    focused = collect_scope_trials(manifest, "generic-apps", {**os.environ, "CP_RUN_NATIVE_INTERACTION": "1"})
+    assert len(focused) == 9
+    assert {(cid, rep) for _, cid, rep in focused} == {(cid, rep) for cid in replacements for rep in range(1, 4)}
+
+def test_io_diagnostic_scope_collects_only_known_failure_cases() -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    trials = collect_scope_trials(manifest, "io-diagnostic", {**os.environ, "CP_RUN_NATIVE_INTERACTION": "1"})
+    expected = {"browser-canvas", "desktop-attach", "desktop-notepad", "desktop-visual"}
+    assert len(trials) == 12
+    assert {(cid, repeat) for _, cid, repeat in trials} == {
+        (cid, repeat) for cid in expected for repeat in range(1, 4)
+    }

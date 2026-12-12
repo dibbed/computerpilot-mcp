@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MEDIUM = 8192
 HIGH = 12288
 LIMIT_SECONDS = 2100
+FORMAL_LIMIT_SECONDS = 5700
 
 
 class QualificationGuardError(RuntimeError):
@@ -30,19 +31,20 @@ class QualificationGuardError(RuntimeError):
         self.reason = reason
 
 
-def validate_handoff(payload: dict[str, Any], nonce: str, directory: Path) -> tuple[Path, str, str, int]:
-    if set(payload) != {"nonce", "source", "backend", "runner_temp", "session"}:
+def validate_handoff(payload: dict[str, Any], nonce: str, directory: Path) -> tuple[Path, str, str, int, str]:
+    if set(payload) != {"nonce", "source", "backend", "runner_temp", "session", "suite"}:
         raise ValueError("Invalid qualification handoff")
     if not re.fullmatch(r"[a-f0-9]{32}", nonce) or payload["nonce"] != nonce:
         raise ValueError("Qualification nonce mismatch")
-    source, backend, session = payload["source"], payload["backend"], payload["session"]
+    source, backend, session, suite = payload["source"], payload["backend"], payload["session"], payload["suite"]
     if (not isinstance(source, str) or not re.fullmatch(r"[a-f0-9]{40}", source)
-            or backend not in ("python", "rust") or type(session) is not int or session <= 0):
+            or backend not in ("python", "rust") or type(session) is not int or session <= 0
+            or suite not in ("foreground", "formal", "formal-generic", "formal-io")):
         raise ValueError("Invalid qualification identity")
     temp = Path(payload["runner_temp"])
     if not temp.is_absolute() or directory.resolve() != temp.resolve() / f"cp-foreground-launch-{nonce}":
         raise ValueError("Qualification handoff directory mismatch")
-    return temp.resolve(), source, backend, session
+    return temp.resolve(), source, backend, session, suite
 
 
 def require_medium_session(session: int) -> None:
@@ -61,7 +63,7 @@ def worker(directory: Path, nonce: str) -> int:
         raw = stream.read(4097)
     if len(raw) > 4096:
         raise ValueError("Qualification handoff too large")
-    temp, source, backend, session = validate_handoff(json.loads(raw), nonce, directory)
+    temp, source, backend, session, suite = validate_handoff(json.loads(raw), nonce, directory)
     status = 1
     reason = "worker_unsettled"
     stage = "session_guard"
@@ -76,13 +78,23 @@ def worker(directory: Path, nonce: str) -> int:
             raise RuntimeError("Qualification source mismatch")
         env = _worker_environment(source, temp)
         stage = "fixture_launch"
+        command = [sys.executable, "-B", "-m"]
+        if suite in {"formal", "formal-generic", "formal-io"}:
+            scope = {"formal": "non-foreground", "formal-generic": "generic-apps", "formal-io": "io-diagnostic"}[suite]
+            command += ["scripts.interaction_formal_acceptance", "--backend", backend,
+                        "--scope", scope,
+                        "--execute-native", "--allow-partial",
+                        "--output", str(temp / "cp-interaction-formal")]
+            timeout = 5400 if suite == "formal" else 1800
+        else:
+            command += ["scripts.interaction_dedicated_acceptance",
+                        "--dedicated-github-hosted-windows", "--suite", "foreground", "--backend", backend,
+                        "--output", str(temp / "cp-interaction-foreground")]
+            timeout = 1800
         with (directory / "worker.log").open("wb") as stream:
             status = subprocess.run(
-                [sys.executable, "-B", "-m", "scripts.interaction_dedicated_acceptance",
-                 "--dedicated-github-hosted-windows", "--suite", "foreground", "--backend", backend,
-                 "--output", str(temp / "cp-interaction-foreground")],
-                cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
-                timeout=1800, check=False,
+                command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                timeout=timeout, check=False,
             ).returncode
         reason = "complete" if status == 0 else "qualification_failed"
     except Exception as exc:
@@ -286,7 +298,7 @@ def restricted_worker(directory: Path, nonce: str) -> int:
     from core.windows_job import WindowsJob
 
     require_hosted_runner()
-    temp, source, _, session = validate_handoff(
+    temp, source, _, session, suite = validate_handoff(
         json.loads((directory / "handoff.json").read_text(encoding="utf-8")), nonce, directory,
     )
     with ExitStack() as stack:
@@ -326,7 +338,8 @@ def restricted_worker(directory: Path, nonce: str) -> int:
             print("Verified reduced worker token: medium integrity, same user/session, no elevation or UIAccess.", flush=True)
             if win32process.ResumeThread(thread) != 1:
                 raise RuntimeError("Restricted qualification worker did not resume exactly once")
-            if win32event.WaitForSingleObject(process, LIMIT_SECONDS * 1000) != win32event.WAIT_OBJECT_0:
+            limit = FORMAL_LIMIT_SECONDS if suite == "formal" else LIMIT_SECONDS
+            if win32event.WaitForSingleObject(process, limit * 1000) != win32event.WAIT_OBJECT_0:
                 raise RuntimeError("Restricted qualification did not settle")
             if job.active_process_count():
                 raise RuntimeError("Restricted qualification left owned descendants")
@@ -359,15 +372,16 @@ def main() -> int:
     parser.add_argument("--worker", type=Path)
     parser.add_argument("--nonce")
     parser.add_argument("--backend", choices=("python", "rust"))
+    parser.add_argument("--suite", choices=("foreground", "formal", "formal-generic", "formal-io"))
     parser.add_argument("--probe-token", action="store_true", help="Hosted CI token-only diagnostic; no input")
     args = parser.parse_args()
     require_hosted_runner()
     if args.worker is not None:
-        if args.nonce is None or args.backend is not None or args.probe_token:
+        if args.nonce is None or args.backend is not None or args.probe_token or args.suite is not None:
             raise ValueError("Invalid worker arguments")
         return worker(args.worker.resolve(), args.nonce)
     if args.probe_token:
-        if args.backend is not None or args.nonce is not None:
+        if args.backend is not None or args.nonce is not None or args.suite is not None:
             raise ValueError("Invalid token probe arguments")
         from scripts.interaction_acceptance import fingerprint
 
@@ -393,7 +407,7 @@ def main() -> int:
     directory = temp / f"cp-foreground-launch-{nonce}"
     directory.mkdir(exist_ok=False)
     payload = {"nonce": nonce, "source": identity["head"], "backend": args.backend,
-               "runner_temp": str(temp), "session": session}
+               "runner_temp": str(temp), "session": session, "suite": args.suite or "foreground"}
     (directory / "handoff.json").write_text(json.dumps(payload), encoding="utf-8")
     level = integrity(os.getpid())
     print(f"Hosted runner integrity RID: {level}", flush=True)

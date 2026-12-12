@@ -11,6 +11,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import psutil
 import pytest
@@ -23,6 +24,7 @@ from core.interaction.models import DesktopLaunch, Locator, SurfaceRef
 from core.interaction.native import native_engine
 from core.interaction.vision import PixelBox, WindowsOCR
 from core.recovery import OPERATION_RECOVERY
+from tools.desktop import interaction_worker
 from tools.desktop.interaction_adapter import DesktopBinding
 from tools.desktop.interaction_window import OWNED_WINDOW_ID
 
@@ -74,8 +76,23 @@ class Trial:
 
     async def execute(self, request: ActionRequest) -> None:
         await self.engine.approve("fixture",request)
-        receipt=await self.engine.act("fixture",request)
-        self.evidence["receipts"].append({"outcome":receipt.outcome,"evidence":receipt.evidence,"latency_ms":receipt.elapsed_ms})
+        worker_error: str | None = None
+        original_call = interaction_worker.call_worker
+
+        def observe_worker(call: Any, **kwargs: Any) -> Any:
+            nonlocal worker_error
+            try:
+                return original_call(call, **kwargs)
+            except ToolError as exc:
+                code = exc.code
+                worker_error = code if len(code) <= 100 and code.isascii() and code.replace("_", "").isalnum() else "unclassified"
+                raise
+
+        with patch.object(interaction_worker, "call_worker", observe_worker):
+            receipt=await self.engine.act("fixture",request)
+        self.evidence["receipts"].append({"verb": request.verb, "outcome":receipt.outcome,
+                                          "evidence":receipt.evidence,"latency_ms":receipt.elapsed_ms,
+                                          "worker_error":worker_error,"retry_allowed":receipt.retry_allowed})
         assert receipt.outcome=="verified",receipt
         assert await self.engine.act("fixture",request)==receipt
 
@@ -127,8 +144,18 @@ async def run_case(case: str, trial: Trial, binding: DesktopBinding, output: Pat
         await trial.action("fill",loc,"value",seed,seed)
         assert output.read_bytes()==b"fixture original"
         digest=hashlib.sha256(seed.encode()).hexdigest()
-        await trial.action("save",loc,"file_sha256",digest,digest)
-        assert output.read_bytes()==seed.encode()
+        try:
+            await trial.action("save",loc,"file_sha256",digest,digest)
+            assert output.read_bytes()==seed.encode()
+        finally:
+            # Independent file oracle even on a failed or uncertain receipt.
+            # The only file here is the newly created synthetic fixture.
+            raw = output.read_bytes() if output.is_file() else None
+            trial.evidence["save_file_oracle"] = {
+                "exists": raw is not None, "original_matches": raw == b"fixture original",
+                "expected_matches": raw == seed.encode(), "size": len(raw) if raw is not None else None,
+                "sha256": hashlib.sha256(raw).hexdigest() if raw is not None else None,
+            }
     elif case=="desktop-modal":
         import win32gui
 

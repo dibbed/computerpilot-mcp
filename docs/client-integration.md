@@ -26,6 +26,10 @@ Cursor: proposed project .cursor/mcp.json configuration (not executed):
 
 Check the installed client version and use its MCP tools list before attempting a read-only synthetic file operation. Cursor was not available on PATH in the test environment.
 
+## Application control versus client integration
+
+The desktop application being controlled and the MCP client invoking ComputerPilot are independent roles. Telegram Desktop and ChatGPT Desktop are illustrative applications, not required accounts or APIs for general computer-use acceptance. Hosted ChatGPT authentication is required only to claim that specific hosted integration works; it is not a prerequisite for generic desktop automation. See the [current Stable scope](development/INTERACTION-V012-STABLE-SCOPE.md). Existing authentication, reviewed host, and transport limitations below remain unchanged.
+
 ## Secure Tunnel HTTP identity (advanced, not yet remotely accepted)
 
 The bundled supervisor's existing stdio tunnel route does not carry HTTP Authorization headers. The upstream tunnel client documents a Streamable HTTP binding that forwards connector Authorization headers to the private HTTP MCP endpoint. An operator-managed HTTP binding can therefore use the local bearer policy instead of inferring a client identity from tunnel IDs, tool arguments or a control-plane API key. See the [upstream authentication flow](https://github.com/openai/tunnel-client/blob/master/docs/architecture.md#auth-and-data-flow-matrix).
@@ -46,4 +50,29 @@ Reproduce with a trusted, locally verified v0.0.22 executable and a clean source
 
 The test starts only loopback fixtures, uses generated credentials in disposable state, reports no tokens or endpoints, and verifies that the discovery credential is not a fallback. It must not be used to claim hosted identity, OAuth issuance, resource tenant isolation, or compatibility with every upstream build.
 
+### Interaction Preview through a local HTTP tunnel fixture
+
+The eight public interaction tools are an opt-in, browser-only preview, not a way to acquire an authenticated owner through stdio. The existing production stdio connector can remain unchanged while testing a separate loopback HTTP runtime. Enabling the preview does not grant effect approval or enable reviewed desktop/physical routes. External extensions remain disabled in authenticated mode, so do not add eight to a production count that includes extensions.
+
+Run the additional local acceptance lane with a verified tunnel-client binary and a clean source checkout:
+
+    python -m scripts.tunnel_auth_acceptance --binary PATH_TO_VERIFIED_TUNNEL_CLIENT --preview --output PATH_TO_NEW_REPORT
+
+This exercises the exact eight public preview tool names, authenticated catalogue parity before and after new connections, browser open/observe/query/find/read-plan/close, cross-owner and observer denial, missing receipt denial, and independent approval enforcement for actions and mutation plans. It uses a synthetic loopback page and requires zero synthetic effects when approval is absent. The lane creates separate disposable state, does not use a production tunnel profile or credentials, and does not qualify hosted ChatGPT authentication, approved mutation execution through that hosted connector, or production migration.
+
+The control-plane tunnel key is not a client owner credential. For hosted evaluation, configure independent per-client authorization on a separate HTTP binding, verify that the connector forwards the actual caller's credential, and refresh its catalogue only after authentication succeeds. Never use a shared owner fallback or relax local approval to expose preview tools. ChatGPT's documented user-authentication mechanism is [MCP-compatible OAuth 2.1](https://developers.openai.com/plugins/build/auth); its custom connector does not accept a customer-supplied arbitrary API key. The local bearer fixture is not an OAuth authorization server and cannot establish hosted account linking by itself.
+
+For reviewed-host evaluation, provision dedicated state and memory directories (never the live supervisor state), set a fresh nonempty MCP_RUNTIME_GENERATION_ID for each process start, and use the explicit reviewed catalog with a separate local operator console. The reviewed entrypoint rejects a missing generation instead of starting a host whose durable task bindings cannot be recorded. For example, before the reviewed launch, in a PowerShell operator console:
+
+    $env:MCP_RUNTIME_STATE_DIR = '<dedicated-state-directory>'
+    $env:MCP_RUNTIME_MEMORY_DIR = '<dedicated-memory-directory>'
+    $env:MCP_RUNTIME_GENERATION_ID = [guid]::NewGuid().ToString('N')
+
+Keep these paths exclusive to the one reviewed runtime and verify recovery is enabled before admitting tasks. This does not enable a shared owner identity or grant action approval.
+
 [Raw local identity matrix](security/evidence/2026-12-07/tunnel-local-identity-matrix.json) | [Readiness control](security/evidence/2026-12-07/tunnel-local-readiness-control.json).
+
+
+### Local Windows OCR capability
+
+Visual text grounding on Windows uses the installed 64-bit .NET Framework compiler and Windows Runtime metadata under the Windows system directories. The fixed, embedded worker is compiled in a fresh temporary directory and runs locally under native process ownership within the same OCR deadline. No additional Windows SDK, remote OCR service, account or model download is required. If the required system components or en-US OCR language capability are unavailable, grounding fails closed. OCR candidates never authorize input.

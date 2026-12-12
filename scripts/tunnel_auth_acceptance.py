@@ -11,7 +11,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -22,6 +24,16 @@ from urllib.parse import urlsplit
 import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
+PREVIEW_TOOLS = frozenset({
+    "interaction_open", "interaction_observe", "interaction_query", "interaction_find",
+    "interaction_act", "interaction_verify", "interaction_run", "interaction_close",
+})
+
+
+def verify_preview_catalog(names: list[str]) -> None:
+    interaction = [name for name in names if name.startswith("interaction_")]
+    if set(interaction) != PREVIEW_TOOLS or len(interaction) != len(PREVIEW_TOOLS):
+        raise RuntimeError("Preview catalogue must contain exactly the eight public interaction tools.")
 
 
 def fixture_environment() -> dict[str, str]:
@@ -58,8 +70,10 @@ def rpc(url: str, tokens: tuple[str, ...] = (), *, method: str = "tools/list",
         payload = json.loads(raw)
         result = payload.get("result") or {}
         denied = bool(payload.get("error") or result.get("isError"))
+        content = result.get("structuredContent") or {}
         return {"status": 200, "names": [t["name"] for t in result.get("tools", [])],
-                "denied": denied, "ok": not denied and bool(result.get("structuredContent", {}).get("ok", False))}
+                "denied": denied, "ok": not denied and bool(content.get("ok", False)),
+                "content": content}
     finally:
         client.close()
 
@@ -123,7 +137,9 @@ def wait_proxy(proxy: subprocess.Popen[bytes], connection_file: Path) -> str:
     raise RuntimeError("Local tunnel proxy did not become ready.")
 
 
-def identity_matrix(url: str, tokens: dict[str, str], owner_count: int) -> list[dict[str, Any]]:
+def identity_matrix(
+    url: str, tokens: dict[str, str], owner_count: int, *, owner_names: set[str] | None = None,
+) -> list[dict[str, Any]]:
     requests = {
         "missing": (), "invalid": (tokens["invalid"],), "owner": (tokens["owner"],),
         "observer": (tokens["observer"],), "duplicate": (tokens["owner"], tokens["observer"]),
@@ -131,6 +147,8 @@ def identity_matrix(url: str, tokens: dict[str, str], owner_count: int) -> list[
 
     def check(role: str) -> dict[str, Any]:
         result = rpc(url, requests[role])
+        if role == "owner" and owner_names is not None and set(result["names"]) != owner_names:
+            raise RuntimeError("Owner catalogue differed through the tunnel.")
         return {"role": role, "status": result["status"], "tool_count": len(result["names"]),
                 "observer_exact": result["names"] == ["server_health"], "denied": result["denied"]}
 
@@ -138,11 +156,13 @@ def identity_matrix(url: str, tokens: dict[str, str], owner_count: int) -> list[
         rows = list(pool.map(check, requests))
     by_role = {row["role"]: row for row in rows}
     for role in ("missing", "invalid", "duplicate"):
-        if not by_role[role]["denied"] or by_role[role]["tool_count"] != 0:
+        if by_role[role]["status"] != 401 or not by_role[role]["denied"] or by_role[role]["tool_count"] != 0:
             raise RuntimeError(f"Tunnel failed to reject {role} credentials.")
-    if by_role["owner"]["tool_count"] != owner_count or by_role["owner"]["status"] != 200:
+    if (by_role["owner"]["tool_count"] != owner_count or by_role["owner"]["status"] != 200
+            or by_role["owner"]["denied"]):
         raise RuntimeError("Owner catalogue differed through the tunnel.")
-    if not by_role["observer"]["observer_exact"] or by_role["observer"]["status"] != 200:
+    if (not by_role["observer"]["observer_exact"] or by_role["observer"]["status"] != 200
+            or by_role["observer"]["denied"]):
         raise RuntimeError("Observer catalogue differed through the tunnel.")
     return rows
 
@@ -159,10 +179,90 @@ def verify_calls(url: str, tokens: dict[str, str], root: Path) -> dict[str, bool
     health = rpc(url, (tokens["observer"],), method="tools/call", params={"name": "server_health", "arguments": {}})
     if not health["ok"]:
         raise RuntimeError("Observer allowed health call failed.")
-    return {"observer_mutation_denied": True, "owner_effect_verified": True, "observer_health_verified": True}
+    recovery = health.get("content", {}).get("operation_recovery") or {}
+    if recovery.get("enabled") is not True or recovery.get("pending_count") != 0 or recovery.get("uncertain_count") != 0:
+        raise RuntimeError("Fixture recovery journal is unavailable or has unresolved operations.")
+    return {"observer_mutation_denied": True, "owner_effect_verified": True, "observer_health_verified": True,
+            "recovery_enabled_and_settled": True}
 
 
-def run(binary: Path) -> dict[str, Any]:
+def verify_preview(url: str, tokens: dict[str, str]) -> dict[str, Any]:
+    """Exercise all eight public routes using a synthetic page, never self-approve."""
+    from scripts.interaction_backend_benchmark import loopback_server
+    from scripts.interaction_benchmark import Handler
+
+    Handler.events = []
+    fixture = loopback_server()
+    worker = threading.Thread(target=fixture.serve_forever, daemon=True)
+    worker.start()
+    surface: dict[str, Any] | None = None
+
+    def call(name: str, args: dict[str, Any], role: str = "owner") -> dict[str, Any]:
+        return rpc(url, (tokens[role],), method="tools/call", params={"name": name, "arguments": args})
+
+    def success(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        result = call(name, args)
+        if result["status"] != 200 or not result["ok"]:
+            raise RuntimeError(f"Preview {name} did not succeed: {result.get('content', {}).get('error', 'unknown')}")
+        return dict(result["content"])
+
+    def denied(name: str, args: dict[str, Any], error: str, role: str = "owner") -> None:
+        result = call(name, args, role)
+        if result["status"] != 200 or result["ok"] or result.get("content", {}).get("error") != error:
+            raise RuntimeError(f"Preview {name} did not return expected denial: {error}")
+
+    try:
+        verify_preview_catalog(rpc(url, (tokens["owner"],))["names"])
+        opened = success("interaction_open", {"request": {"url": f"http://127.0.0.1:{fixture.server_port}/"}})
+        surface = opened["surface"]
+        observe_args = {"surface": surface}
+        denied("interaction_observe", observe_args, "interaction_wrong_owner", "other")
+        observer = call("interaction_observe", observe_args, "observer")
+        if observer["ok"] or not observer["denied"]:
+            raise RuntimeError("Observer unexpectedly accessed interaction preview.")
+        locator = {"role": "button", "name": "Submit"}
+        plan = {"steps": [{"kind": "read", "surface": "page", "locator": locator, "output": "button"}]}
+        read = success("interaction_run", {"plan": plan, "surfaces": {"page": surface}})
+        if read["result"]["reads"] != [{"output": "button", "text": "Submit"}]:
+            raise RuntimeError("Preview read plan returned unexpected fixture data.")
+        observation = success("interaction_observe", observe_args)["observation"]
+        target_args = {"surface": surface, "snapshot_id": observation["snapshot_id"], "locator": locator}
+        page = success("interaction_query", target_args)["page"]
+        if page["total_matches"] != 1 or page["nodes"][0]["name"] != "Submit":
+            raise RuntimeError("Preview query did not locate the exact synthetic button.")
+        target = success("interaction_find", target_args)["target"]
+        request = {"request_id": uuid.uuid4().hex, "target": target, "verb": "click",
+                   "expected": {"locator": {"identifier": "result"}, "property": "text", "equals": "Verified: "}}
+        args = {"request": request}
+        denied("interaction_verify", args, "interaction_receipt_not_found")
+        denied("interaction_act", args, "interaction_approval_required")
+        mutation = {"steps": [{"kind": "act", "surface": "page", "locator": locator,
+                               "verb": "click", "expected": {"locator": {"identifier": "result"},
+                               "property": "text", "equals": {"kind": "literal", "text": "Verified: "}}}]}
+        denied("interaction_run", {"plan": mutation, "surfaces": {"page": surface}}, "interaction_approval_required")
+        if Handler.events:
+            raise RuntimeError("Unapproved action produced a synthetic effect.")
+        closed = success("interaction_close", observe_args)
+        if closed.get("closed") is not True:
+            raise RuntimeError("Preview surface did not close.")
+        surface = None
+        return {"tools_exercised": sorted(PREVIEW_TOOLS), "read_plan_verified": True,
+                "cross_owner_denied": True, "observer_denied": True, "unapproved_action_denied": True,
+                "missing_receipt_denied": True, "mutation_plan_denied": True, "effects": len(Handler.events),
+                "surface_closed": True}
+    finally:
+        try:
+            if surface is not None:
+                success("interaction_close", {"surface": surface})
+        finally:
+            fixture.shutdown()
+            fixture.server_close()
+            worker.join(timeout=5)
+            if worker.is_alive():
+                raise RuntimeError("Preview fixture worker did not stop.")
+
+
+def run(binary: Path, *, preview: bool = False) -> dict[str, Any]:
     binary = binary.resolve(strict=True)
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
@@ -170,13 +270,13 @@ def run(binary: Path) -> dict[str, Any]:
     env = fixture_environment()
     with tempfile.TemporaryDirectory(prefix="computerpilot-tunnel-acceptance-") as name:
         root = Path(name)
-        tokens = {role: secrets.token_urlsafe(32) for role in ("owner", "observer", "probe", "invalid")}
+        tokens = {role: secrets.token_urlsafe(32) for role in ("owner", "other", "observer", "probe", "invalid")}
         policy = root / "clients.json"
         entries = [
-            {"client_id": role, "role": "owner" if role == "owner" else "observer",
-             **({} if role == "owner" else {"tools": ["server_health"]}),
+            {"client_id": role, "role": "owner" if role in {"owner", "other"} else "observer",
+             **({} if role in {"owner", "other"} else {"tools": ["server_health"]}),
              "token_sha256": hashlib.sha256(tokens[role].encode()).hexdigest()}
-            for role in ("owner", "observer", "probe")
+            for role in ("owner", "other", "observer", "probe")
         ]
         policy.write_text(json.dumps({"clients": entries}), encoding="utf-8")
         with socket.socket() as sock:
@@ -187,12 +287,20 @@ def run(binary: Path) -> dict[str, Any]:
             **env, "MCP_RUNTIME_STATE_DIR": str(root / "state"), "MCP_RUNTIME_MEMORY_DIR": str(root / "memory"),
             "MCP_STATE_DIR": str(root / "tunnel"), "MCP_TOOL_PROFILE": "full", "MCP_EXTENSIONS_ENABLED": "0",
             "MCP_AUTHORITY_MODE": "split", "MCP_NATIVE_READ_BATCH_ENABLED": "0", "MCP_LSP_PERSISTENT_ENABLED": "0",
+            "MCP_RUNTIME_GENERATION_ID": uuid.uuid4().hex,
         }
+        if preview:
+            server_env["MCP_INTERACTION_PREVIEW"] = "1"
         args = [sys.executable, "main.py", "--transport", "streamable-http", "--host", "127.0.0.1",
                 "--port", str(port), "--client-auth-file", str(policy)]
         with process(args, server_env, ROOT) as server:
             wait_direct(server, url)
-            owner_count = len(rpc(url, (tokens["owner"],))["names"])
+            names = rpc(url, (tokens["owner"],))["names"]
+            owner_count = len(names)
+            if owner_count != len(set(names)):
+                raise RuntimeError("Duplicate owner tools in direct fixture.")
+            if preview:
+                verify_preview_catalog(names)
             if owner_count <= 1 or rpc(url, (tokens["observer"],))["names"] != ["server_health"]:
                 raise RuntimeError("Direct fixture authorization failed.")
             proxy_env = {
@@ -205,15 +313,16 @@ def run(binary: Path) -> dict[str, Any]:
                           "--readiness-timeout", "20s"]
             with process(proxy_args, proxy_env, root) as proxy:
                 target = wait_proxy(proxy, info)
-                rows = identity_matrix(target, tokens, owner_count)
+                rows = identity_matrix(target, tokens, owner_count, owner_names=set(names))
                 calls = verify_calls(target, tokens, root)
-                repeated = identity_matrix(target, tokens, owner_count)
+                preview_report = verify_preview(target, tokens) if preview else None
+                repeated = identity_matrix(target, tokens, owner_count, owner_names=set(names))
     return {
         "ok": True, "scope": "local in-memory tunnel proxy; not hosted acceptance",
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
         "source_commit": source, "source_dirty": False,
         "owner_tool_count": owner_count, "concurrent_identity_matrix": rows,
-        "reconnect_matrix": repeated, **calls,
+        "reconnect_matrix": repeated, "preview": preview_report, **calls,
     }
 
 
@@ -221,8 +330,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path, help="Trusted, locally verified tunnel-client executable")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--preview", action="store_true", help="Exercise the isolated browser preview routes.")
     args = parser.parse_args()
-    report = run(args.binary)
+    report = run(args.binary, preview=args.preview)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8") as out:
         json.dump(report, out, indent=2)

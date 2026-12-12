@@ -23,13 +23,14 @@ TRIAL_TESTS = (
     "tests/test_interaction_desktop_acceptance_trials.py",
     "tests/test_interaction_extended_trials.py",
     "tests/test_interaction_recovery_trials.py",
+    "tests/test_interaction_generic_trials.py",
 )
 
-# These ten cases require dedicated foreground/external application evidence.
-# A development run must not silently shrink its known 50-case coverage.
+# Seven cases still require dedicated foreground or Explorer evidence.
+# The generic real-app/client fixtures add three independently executed cases.
 DEVELOPMENT_EXCLUDED = frozenset({
     "desktop-switch", "desktop-keyboard", "desktop-hotkey", "desktop-mouse", "desktop-drag",
-    "desktop-explorer", "desktop-telegram-settings", "desktop-telegram-draft", "cross_app-chatgpt", "security-focus-steal",
+    "desktop-explorer", "security-focus-steal",
 })
 
 

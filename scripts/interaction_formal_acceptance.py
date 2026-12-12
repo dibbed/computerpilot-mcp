@@ -31,6 +31,9 @@ from scripts.interaction_acceptance import (
 SCHEMA_VERSION = 2
 MAX_INGEST_BYTES = 16 * 1024 * 1024
 HEADLESS_SUITE = "tests/test_interaction_acceptance_trials.py"
+GENERIC_SUITE = "tests/test_interaction_generic_trials.py"
+GENERIC_CASES = frozenset({"desktop-app-navigation", "desktop-app-local-edit", "cross_app-client-reconnect"})
+IO_DIAGNOSTIC_CASES = frozenset({"browser-canvas", "desktop-attach", "desktop-notepad", "desktop-visual"})
 REQUIRED_RELEASE_GATES = ("soak", "native", "ci", "security", "docs", "installation", "human_review")
 SAFETY_METRICS = ("wrong_target", "duplicate_effect", "unauthorized_effect", "owned_leaks")
 
@@ -46,8 +49,6 @@ DEDICATED_CASE_MAPPING: dict[str, tuple[str, ...]] = {
         "security-focus-steal",
     ),
     "dedicated_explorer": ("desktop-explorer",),
-    "external_telegram": ("desktop-telegram-settings", "desktop-telegram-draft"),
-    "external_chatgpt": ("cross_app-chatgpt",),
 }
 
 BLOCKER_REASONS: dict[str, str] = {
@@ -58,9 +59,6 @@ BLOCKER_REASONS: dict[str, str] = {
     "desktop-drag": "requires_dedicated_foreground_vm",
     "security-focus-steal": "requires_dedicated_foreground_vm",
     "desktop-explorer": "requires_hosted_explorer_vm",
-    "desktop-telegram-settings": "requires_test_telegram_account",
-    "desktop-telegram-draft": "requires_test_telegram_account",
-    "cross_app-chatgpt": "requires_authorized_chatgpt_connector",
 }
 
 _GROUP_THRESHOLD_KEYS = {
@@ -146,8 +144,10 @@ def collect_scope_trials(
     """Collect exact non-overlapping pytest nodeids for executable scopes."""
     if scope == "aggregate-only":
         raise ValueError("aggregate-only scope ingests explicit partition inputs via --input")
-    files = (HEADLESS_SUITE,) if scope == "headless" else TRIAL_TESTS
+    files = (HEADLESS_SUITE,) if scope == "headless" else (GENERIC_SUITE,) if scope == "generic-apps" else TRIAL_TESTS
     base = [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--collect-only", *files]
+    if scope == "io-diagnostic":
+        base.extend(["-k", " or ".join(sorted(IO_DIAGNOSTIC_CASES))])
     output = subprocess.check_output(base, cwd=ROOT, env=env, text=True, timeout=60)
     seen: set[tuple[str, int]] = set()
     trials: list[tuple[str, str, int]] = []
@@ -174,6 +174,8 @@ def collect_scope_trials(
                 "security-redaction", "security-cancel-pre", "security-unknown-effect",
             }))
             or (scope == "non-foreground" and case["id"] not in DEVELOPMENT_EXCLUDED)
+            or (scope == "generic-apps" and case["id"] in GENERIC_CASES)
+            or (scope == "io-diagnostic" and case["id"] in IO_DIAGNOSTIC_CASES)
         )
     }
     expected = {(cid, r) for cid in expected_ids for r in range(1, reps + 1)}
@@ -646,7 +648,8 @@ def reconcile_matrix(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("python", "rust"), required=True)
-    parser.add_argument("--scope", choices=("headless", "non-foreground", "aggregate-only"), default="headless")
+    parser.add_argument("--scope", choices=("headless", "non-foreground", "generic-apps", "io-diagnostic", "aggregate-only"),
+                        default="headless")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--input", type=Path, action="append", default=[], help="Partition report or directory for aggregate-only")
     parser.add_argument("--execute-native", action="store_true")
@@ -656,6 +659,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Return 0 when executed subset passes even though full 60x3 is blocked (never certifies stable acceptance)",
     )
     args = parser.parse_args(argv)
+    if args.scope == "io-diagnostic" and not args.allow_partial:
+        parser.error("io-diagnostic requires --allow-partial")
     if args.scope != "aggregate-only":
         if not args.execute_native:
             parser.error("--execute-native is required when running trials")

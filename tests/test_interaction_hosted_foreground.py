@@ -14,10 +14,10 @@ from scripts import interaction_hosted_foreground as hosted
 def test_exact_handoff_and_reject_wrong_authority(tmp_path: Path) -> None:
     nonce = "1" * 32
     directory = tmp_path / f"cp-foreground-launch-{nonce}"
-    payload = {"nonce": nonce, "source": "a" * 40, "backend": "rust", "runner_temp": str(tmp_path), "session": 1}
-    assert hosted.validate_handoff(payload, nonce, directory) == (tmp_path.resolve(), "a" * 40, "rust", 1)
+    payload = {"nonce": nonce, "source": "a" * 40, "backend": "rust", "runner_temp": str(tmp_path), "session": 1, "suite": "foreground"}
+    assert hosted.validate_handoff(payload, nonce, directory) == (tmp_path.resolve(), "a" * 40, "rust", 1, "foreground")
     for replacement in ({"nonce": "2" * 32}, {"source": "main"}, {"backend": "auto"}, {"session": 0},
-                        {"session": True}, {"runner_temp": str(tmp_path / "other")}, {"command": "unexpected"}):
+                        {"session": True}, {"runner_temp": str(tmp_path / "other")}, {"command": "unexpected"}, {"suite": "arbitrary"}):
         with pytest.raises(ValueError):
             hosted.validate_handoff({**payload, **replacement}, nonce, directory)
 
@@ -39,7 +39,7 @@ def test_worker_rejects_high_integrity_before_launch(tmp_path: Path, monkeypatch
     nonce = "2" * 32
     directory = tmp_path / f"cp-foreground-launch-{nonce}"
     directory.mkdir()
-    payload = {"nonce": nonce, "source": "a" * 40, "backend": "python", "runner_temp": str(tmp_path), "session": 1}
+    payload = {"nonce": nonce, "source": "a" * 40, "backend": "python", "runner_temp": str(tmp_path), "session": 1, "suite": "foreground"}
     (directory / "handoff.json").write_text(json.dumps(payload), encoding="utf-8")
 
     def denied(session: int) -> None:
@@ -320,7 +320,7 @@ def test_restricted_worker_checks_actual_child_before_resume_and_owns_cleanup(
     nonce = "3" * 32
     directory = tmp_path / f"cp-foreground-launch-{nonce}"
     directory.mkdir()
-    payload = {"nonce": nonce, "source": "a" * 40, "backend": "python", "runner_temp": str(tmp_path), "session": 1}
+    payload = {"nonce": nonce, "source": "a" * 40, "backend": "python", "runner_temp": str(tmp_path), "session": 1, "suite": "foreground"}
     (directory / "handoff.json").write_text(json.dumps(payload), encoding="utf-8")
     (directory / "result.json").write_text(json.dumps({
         "nonce": nonce, "source": "a" * 40, "exit_code": 0, "reason": "complete",
@@ -423,3 +423,39 @@ def test_restricted_worker_checks_actual_child_before_resume_and_owns_cleanup(
         assert "resume" not in events
         assert ("terminate-job" if failure in ("child-token", "child-defaults") else "terminate-suspended") in events
     assert all(f"close:{name}" in events for name in ("source", "reduced", "child", "thread", "job"))
+
+@pytest.mark.parametrize("suite", ["foreground", "formal", "formal-generic", "formal-io"])
+def test_worker_uses_only_fixed_qualification_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite: str,
+) -> None:
+    from scripts import interaction_acceptance
+
+    nonce = "4" * 32
+    directory = tmp_path / f"cp-foreground-launch-{nonce}"
+    directory.mkdir()
+    payload = {"nonce": nonce, "source": "a" * 40, "backend": "rust",
+               "runner_temp": str(tmp_path), "session": 1, "suite": suite}
+    (directory / "handoff.json").write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr(hosted, "require_medium_session", lambda session: None)
+    monkeypatch.setattr(interaction_acceptance, "fingerprint", lambda: {"clean": True, "head": "a" * 40})
+    seen: list[list[str]] = []
+
+    def run(args: list[str], **kwargs: Any) -> Any:
+        seen.append(args)
+        assert kwargs["timeout"] == (5400 if suite == "formal" else 1800)
+        assert kwargs["env"]["CP_SOAK_SHA"] == "a" * 40
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(hosted.subprocess, "run", run)
+    assert hosted.worker(directory, nonce) == 0
+    if suite in {"formal", "formal-generic", "formal-io"}:
+        assert seen == [[hosted.sys.executable, "-B", "-m", "scripts.interaction_formal_acceptance",
+                         "--backend", "rust", "--scope",
+                         {"formal": "non-foreground", "formal-generic": "generic-apps", "formal-io": "io-diagnostic"}[suite],
+                         "--execute-native", "--allow-partial",
+                         "--output", str(tmp_path.resolve() / "cp-interaction-formal")]]
+    else:
+        assert seen == [[hosted.sys.executable, "-B", "-m", "scripts.interaction_dedicated_acceptance",
+                         "--dedicated-github-hosted-windows", "--suite", "foreground", "--backend", "rust",
+                         "--output", str(tmp_path.resolve() / "cp-interaction-foreground")]]
+    assert json.loads((directory / "result.json").read_text(encoding="utf-8"))["exit_code"] == 0
