@@ -7,7 +7,11 @@ on:
         type: string
         required: true
       full:
-        description: Real browser regression and paired performance
+        description: Real browser regression and static checks
+        type: boolean
+        default: false
+      bench:
+        description: Run paired performance and full desktop benchmark only for explicit qualification
         type: boolean
         default: false
 permissions:
@@ -84,13 +88,13 @@ jobs:
           path: ${{ runner.temp }}/cp-fix-tests/*.xml
           if-no-files-found: warn
   paired-performance:
-    if: inputs.full
+    if: inputs.bench
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: "4137c39c31c3bb69a7cd309d97a3628431341e19"
+          ref: "8cd32fc89c93d71b067ea62ad1e647db9b2001cd"
           path: baseline
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -111,7 +115,7 @@ jobs:
           assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-paired"
           root.mkdir(exist_ok=False)
-          expected={"baseline":"4137c39c31c3bb69a7cd309d97a3628431341e19","candidate":os.environ["CP_SOURCE"]}
+          expected={"baseline":"8cd32fc89c93d71b067ea62ad1e647db9b2001cd","candidate":os.environ["CP_SOURCE"]}
           def check(name):
               assert subprocess.check_output(["git","rev-parse","HEAD"],cwd=name,text=True).strip()==expected[name]
               assert not subprocess.check_output(["git","status","--porcelain"],cwd=name,text=True).strip()
@@ -138,7 +142,7 @@ jobs:
           if-no-files-found: warn
 
   desktop-reproduction:
-    if: inputs.full
+    if: inputs.bench
     runs-on: windows-2025
     timeout-minutes: 90
     env:
