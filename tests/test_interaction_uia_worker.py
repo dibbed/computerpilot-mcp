@@ -122,11 +122,11 @@ def test_correlated_native_failure_stage_is_durable_without_replay(
                              window_handle=1, element_runtime_id=(42, 1))
     payload = b"synthetic request"
     with pytest.raises(ToolError) as error:
-        with recovery.native_uia_mutation("ui_set_value", target, interaction_request=("fixture", "diagnostic"),
+        with recovery.native_uia_mutation("ui_set_value", target, interaction_request=("fixture", "a" * 32),
                                            interaction_payload=payload):
             raise NativeUIAFailure("verify", TimeoutError("private UI contents"))
     assert error.value.code == "operation_outcome_uncertain"
-    replay = journal.interaction_replay("fixture", "diagnostic", payload)
+    replay = journal.interaction_replay("fixture", "a" * 32, payload)
     assert replay is not None and replay["state"] == "uncertain" and replay["dispatch_stage"] == "may_dispatch"
     assert replay["uncertain_reason"] == "native_uia_verify_timeout_hr_none"
     assert "private UI" not in (tmp_path / "journal.jsonl").read_text(encoding="utf-8")
@@ -165,7 +165,7 @@ def test_desktop_effect_identity_distinguishes_same_control_and_independent_orac
     monkeypatch.setattr(service, "_interaction_expected", verify)
     request = dict(verb="fill", value="fixture", expected_locator=uia.ElementLocator(automation_id="fixture"),
                    property_name="value", expected="fixture", timeout_sec=.4, bind_expected_target=bind,
-                   interaction_request=("fixture", "effect-identity"), interaction_payload=b"synthetic request")
+                   interaction_request=("fixture", "b" * 32), interaction_payload=b"synthetic request")
     def dispatch() -> None:
         service.interaction_dispatch(uia.WindowLocator(handle=1), uia.ElementLocator(automation_id="fixture"),
                                      target, **request)  # type: ignore[arg-type]
@@ -177,6 +177,6 @@ def test_desktop_effect_identity_distinguishes_same_control_and_independent_orac
     else:
         dispatch()
         assert all(item is None for item in observed)
-    replay = journal.interaction_replay("fixture", "effect-identity", b"synthetic request")
+    replay = journal.interaction_replay("fixture", "b" * 32, b"synthetic request")
     assert replay is not None and replay["state"] == ("uncertain" if bind else "succeeded")
     assert writes == ["one"]

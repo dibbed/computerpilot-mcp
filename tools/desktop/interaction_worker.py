@@ -206,7 +206,7 @@ def call_worker(call: WorkerCall, *, timeout_sec: float = _READ_TIMEOUT) -> Any:
         "Windows process or window identity changed." if code == "interaction_stale_surface"
         else "Native UIA worker rejected the operation: " + code
     )
-    raise cls(code, message, hint=diagnostic) if cls is ToolError else cls(code, message)
+    raise cls(code, message, hint=diagnostic)
 
 
 def _execute(call: WorkerCall) -> Any:
