@@ -20,6 +20,7 @@ from scripts.interaction_formal_acceptance import (
     collect_scope_trials,
     ingest_partitions,
     reconcile_matrix,
+    required_repetitions,
 )
 from scripts.interaction_formal_acceptance import main as formal_main
 
@@ -28,7 +29,7 @@ def _synthetic_record(
     case_id: str,
     repeat: int,
     *,
-    backend: str = "python",
+    backend: str = "rust",
     fp: dict[str, Any],
     wheel_sha: str | None = None,
     evidence_rel: str = "",
@@ -84,8 +85,10 @@ def _write_partition(
 ) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     records: list[dict[str, Any]] = []
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    case_specs = {case["id"]: case for case in manifest["cases"]}
     for cid in cases:
-        for rep in range(1, 4):
+        for rep in range(1, required_repetitions(manifest, case_specs[cid], backend) + 1):
             ev_path = folder / "fixtures" / f"{cid}-{rep}" / "trial.json"
             ev_path.parent.mkdir(parents=True, exist_ok=True)
             ev_path.write_text(json.dumps({"case": cid, "repeat": rep, "verdict": "passed"}), encoding="utf-8")
@@ -301,3 +304,28 @@ def test_io_diagnostic_scope_collects_only_known_failure_cases() -> None:
     assert {(cid, repeat) for _, cid, repeat in trials} == {
         (cid, repeat) for cid in expected for repeat in range(1, 4)
     }
+
+
+def test_approved_schedule_keeps_all_capabilities_and_all_safety_repeats() -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    assert sum(required_repetitions(manifest, c, "rust") for c in manifest["cases"]) == 180
+    assert sum(required_repetitions(manifest, c, "python") for c in manifest["cases"]) == 80
+    assert all(required_repetitions(manifest, c, "python") == 3 for c in manifest["cases"] if c["group"] == "security")
+    fp = {"head": "1"*40, "tree": "2"*40, "source_sha256": "3"*64,
+          "manifest_sha256": fingerprint()["manifest_sha256"], "clean": True}
+    records = [
+        {**_synthetic_record(c["id"], r, backend="python", fp=fp), "trial_verdict": "passed"}
+        for c in manifest["cases"] for r in range(1, required_repetitions(manifest, c, "python") + 1)
+    ]
+    def report(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        return reconcile_matrix(manifest, {"trial_records": rows}, scope="aggregate-only",
+                                before=fp, after=fp, backend="python")
+    complete = report(records)
+    assert complete["required_trials"] == 80 and complete["all_required_passed"]
+    assert complete["formal_trials_certified"] and not complete["formal_release_ready"]
+    assert not report(records[:-1])["formal_trials_certified"]
+    assert not report(records + [records[0]])["formal_trials_certified"]
+    assert not report(records + [{**records[0], "repeat": 2}])["formal_trials_certified"]
+    assert not report([{**records[0], "backend_requested": "rust"}, *records[1:]])["formal_trials_certified"]
+    trials = collect_scope_trials(manifest, "non-foreground", dict(os.environ), backend="python")
+    assert len(trials) == 71

@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "baseline_sha": "d645328933d242de3f3b6a22bd07224273eb32ba",
   "repetitions": 3,
   "seed": "cp-interaction-v012-fixture",
@@ -676,5 +676,15 @@
       "cleanup": "close owned resources and reset fixture state/counters",
       "status": "not_run"
     }
-  ]
+  ],
+  "backend_repetitions": {
+    "rust": {
+      "default": 3,
+      "security": 3
+    },
+    "python": {
+      "default": 1,
+      "security": 3
+    }
+  }
 }

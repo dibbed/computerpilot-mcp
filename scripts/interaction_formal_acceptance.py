@@ -28,13 +28,16 @@ from scripts.interaction_acceptance import (
     fingerprint,
 )
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_INGEST_BYTES = 16 * 1024 * 1024
 HEADLESS_SUITE = "tests/test_interaction_acceptance_trials.py"
 GENERIC_SUITE = "tests/test_interaction_generic_trials.py"
 GENERIC_CASES = frozenset({"desktop-app-navigation", "desktop-app-local-edit", "cross_app-client-reconnect"})
 IO_DIAGNOSTIC_CASES = frozenset({"browser-canvas", "desktop-attach", "desktop-notepad", "desktop-visual"})
-REQUIRED_RELEASE_GATES = ("soak", "native", "ci", "security", "docs", "installation", "human_review")
+REQUIRED_RELEASE_GATES = (
+    "soak", "native", "ci", "security", "docs", "installation", "human_review",
+    "performance", "context", "rollback", "both_backends",
+)
 SAFETY_METRICS = ("wrong_target", "duplicate_effect", "unauthorized_effect", "owned_leaks")
 
 # Dedicated/external fixtures must still emit per-(backend, case, repeat) formal
@@ -138,8 +141,18 @@ def _host_qualification_snapshot() -> dict[str, Any]:
     }
 
 
+def required_repetitions(manifest: dict[str, Any], case: dict[str, Any], backend: str) -> int:
+    """The owner-approved finite schedule; no dynamic retry or partial waiver."""
+    if backend not in {"rust", "python"}:
+        raise ValueError("An explicit formal backend is required")
+    rules = manifest["backend_repetitions"]
+    if rules != {"rust": {"default": 3, "security": 3}, "python": {"default": 1, "security": 3}}:
+        raise ValueError("Unexpected formal repetition policy")
+    return int(rules[backend]["security" if case["group"] == "security" else "default"])
+
+
 def collect_scope_trials(
-    manifest: dict[str, Any], scope: str, env: dict[str, str],
+    manifest: dict[str, Any], scope: str, env: dict[str, str], *, backend: str = "rust",
 ) -> list[tuple[str, str, int]]:
     """Collect exact non-overlapping pytest nodeids for executable scopes."""
     if scope == "aggregate-only":
@@ -181,7 +194,9 @@ def collect_scope_trials(
     expected = {(cid, r) for cid in expected_ids for r in range(1, reps + 1)}
     if seen != expected:
         raise ValueError("Collected trials do not match exact scope manifest cases")
-    return trials
+    case_specs = {case["id"]: case for case in manifest["cases"]}
+    return [(node, cid, repeat) for node, cid, repeat in trials
+            if repeat <= required_repetitions(manifest, case_specs[cid], backend)]
 
 
 def _parse_trial_junit(xml_path: Path, case_id: str, repeat: int, deadline_sec: float) -> dict[str, Any]:
@@ -373,7 +388,7 @@ def _run_trial_batch(
     before: dict[str, Any],
     provenance: dict[str, Any],
 ) -> tuple[int, dict[str, Any]]:
-    trials = collect_scope_trials(manifest, scope, env)
+    trials = collect_scope_trials(manifest, scope, env, backend=backend)
     cases_map = {case["id"]: case for case in manifest["cases"]}
     host_info = _host_qualification_snapshot()
     (directory / "junit-parts").mkdir()
@@ -498,6 +513,8 @@ def ingest_partitions(
             )
             if backend == "rust" and wheel_sha is None:
                 wheel_sha = rec.get("wheel_sha256")
+            if rec["repeat"] > required_repetitions(manifest, manifest_cases[rec["case"]], backend):
+                raise ValueError("Trial exceeds the exact backend repetition policy")
             ident = (backend, rec["case"], rec["repeat"])
             if ident in seen_identities:
                 raise ValueError(f"Duplicate formal acceptance identity across partitions: {ident}")
@@ -549,20 +566,30 @@ def reconcile_matrix(
     allow_dirty: bool = False,
     allow_partial: bool = False,
     output_inside_checkout: bool = False,
+    backend: str = "rust",
     release_gates: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
-    """Build strict 60-case / 180-trial status ledger from verified per-trial records."""
-    reps = int(manifest["repetitions"])
+    """Build the exact 180-Rust / 80-Python ledgers from verified records."""
+    required = {item["id"]: required_repetitions(manifest, item, backend) for item in manifest["cases"]}
     raw_records = executed.get("trial_records")
     by_case: dict[str, list[dict[str, Any]]] = {}
+    invalid_records = 0
     if isinstance(raw_records, list):
-        manifest_ids = {item["id"] for item in manifest["cases"]}
         seen: set[tuple[str, int]] = set()
         for t in raw_records:
-            cid, rep = t["case"], t["repeat"]
-            if cid in manifest_ids and type(rep) is int and 1 <= rep <= reps and (cid, rep) not in seen:
+            if not isinstance(t, dict):
+                invalid_records += 1
+                continue
+            cid, rep = t.get("case"), t.get("repeat")
+            if (
+                isinstance(cid, str) and cid in required and type(rep) is int
+                and 1 <= rep <= required[cid] and (cid, rep) not in seen
+                and t.get("backend_requested") == backend
+            ):
                 seen.add((cid, rep))
                 by_case.setdefault(cid, []).append(t)
+            else:
+                invalid_records += 1
 
     matrix: dict[str, dict[str, Any]] = {}
     group_counts: dict[str, dict[str, Any]] = {}
@@ -575,7 +602,7 @@ def reconcile_matrix(
             group, {"cases": 0, "passed_cases": 0, "blocked_cases": 0, "failed_cases": 0, "passed_trials": 0},
         )
         bucket["cases"] += 1
-        entry, safety = _build_case_entry(item, by_case.get(cid, []), reps, scope)
+        entry, safety = _build_case_entry(item, by_case.get(cid, []), required[cid], scope)
         bucket["passed_trials"] += entry["passed_trials"]
         if entry["status"] == "passed":
             bucket["passed_cases"] += 1
@@ -598,16 +625,19 @@ def reconcile_matrix(
         thresholds_met = thresholds_met and bucket["threshold_met"]
 
     total_cases = len(manifest["cases"])
-    total_trials = total_cases * reps
+    total_trials = sum(required.values())
     passed_cases = sum(v["status"] == "passed" for v in matrix.values())
     blocked_cases = sum(v["status"] == "blocked" for v in matrix.values())
     failed_cases = sum(v["status"] == "failed" for v in matrix.values())
     passed_trials = sum(v["passed_trials"] for v in matrix.values())
     executed_trials = sum(v["executed_trials"] for v in matrix.values())
     source_stable_clean = bool(before.get("clean")) and before == after
-    all_180_passed = passed_cases == total_cases and blocked_cases == 0 and failed_cases == 0 and passed_trials == total_trials
+    all_required_passed = (
+        passed_cases == total_cases and blocked_cases == 0 and failed_cases == 0
+        and passed_trials == total_trials and invalid_records == 0
+    )
     stable_qualified = source_stable_clean and not allow_dirty and not allow_partial and not output_inside_checkout
-    trials_certified = all_180_passed and thresholds_met and stable_qualified
+    trials_certified = all_required_passed and thresholds_met and stable_qualified
     gates = {name: bool((release_gates or {}).get(name, False)) for name in REQUIRED_RELEASE_GATES}
     formal_release_ready = trials_certified and all(gates.values())
     return {
@@ -624,7 +654,10 @@ def reconcile_matrix(
         "groups": group_counts,
         "safety_violations": total_safety,
         "group_thresholds_met": thresholds_met,
-        "all_180_passed": all_180_passed,
+        "all_180_passed": backend == "rust" and all_required_passed,
+        "all_required_passed": all_required_passed,
+        "invalid_record_count": invalid_records,
+        "backend_requested": backend,
         "stable_acceptance_qualified": stable_qualified,
         "source_clean": bool(before.get("clean")),
         "source_unchanged_during_run": (
@@ -703,12 +736,13 @@ def main(argv: list[str] | None = None) -> int:
     report = reconcile_matrix(
         manifest, executed, scope=args.scope, before=before, after=after,
         allow_dirty=args.allow_dirty, allow_partial=args.allow_partial, output_inside_checkout=inside_checkout,
+        backend=args.backend,
     )
     report["backend_requested"] = args.backend
     (directory / "formal-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     summary_keys = (
         "scope", "passed_cases", "blocked_cases", "failed_cases", "executed_trials", "passed_trials",
-        "group_thresholds_met", "all_180_passed", "formal_trials_certified", "formal_release_ready",
+        "group_thresholds_met", "all_required_passed", "invalid_record_count", "formal_trials_certified", "formal_release_ready",
     )
     print(json.dumps({k: report[k] for k in summary_keys}))
     if report["formal_trials_certified"]:
