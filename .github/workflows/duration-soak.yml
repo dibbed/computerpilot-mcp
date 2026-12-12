@@ -1,44 +1,185 @@
-name: Duration soak
+name: Final candidate supplemental qualification
 
 on:
   workflow_dispatch:
-    inputs:
-      authority_mode:
-        description: "Disposable authority layout"
-        type: choice
-        options:
-          - split
-          - unified-preview
-        default: split
-  pull_request:
-    types: [labeled]
 
 permissions:
   contents: read
 
+# This qualification-only branch must never be merged into the release branch.
+# All evidence is from the frozen source, not this workflow's commit.
+env:
+  CP_SOAK_SHA: "4137c39c31c3bb69a7cd309d97a3628431341e19"
+  MCP_EXTENSIONS_ENABLED: "0"
+  CP_RUN_PHYSICAL_INTERACTION: "0"
+  PYTHONDONTWRITEBYTECODE: "1"
+
 jobs:
-  one-hour:
-    if: github.event_name == 'workflow_dispatch' || ((github.event.label.name == 'soak-1h' || github.event.label.name == 'soak-unified-1h') && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      AUTHORITY_MODE: ${{ github.event.label.name == 'soak-unified-1h' && 'unified-preview' || inputs.authority_mode || 'split' }}
+  model-and-tokenizer:
+    runs-on: windows-2025
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-python@v7
+          ref: ${{ env.CP_SOAK_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
-      - name: Install runtime dependencies
-        run: python -m pip install -r requirements-runtime.txt
-      - name: Run actual one-hour recovery soak
-        run: python -m scripts.duration_soak --root .agent_state/hosted-duration --duration-sec 3600 --interval-sec 60 --authority-mode "$AUTHORITY_MODE"
-      - name: Retain append-only evidence even on failure
+      - name: Install isolated runner dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt -r requirements-browser.txt
+          python -m playwright install chromium
+      - name: Provision exact pinned public model artifacts
+        shell: python
+        run: |
+          import hashlib
+          import os
+          import pathlib
+          import urllib.request
+          import zipfile
+          assert os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cp-pinned-model"
+          root.mkdir(exist_ok=False)
+          def fetch(url, path, size, digest):
+              h = hashlib.sha256()
+              total = 0
+              with urllib.request.urlopen(url, timeout=120) as source, path.open("xb") as target:
+                  while chunk := source.read(1024 * 1024):
+                      total += len(chunk)
+                      assert total <= size
+                      h.update(chunk)
+                      target.write(chunk)
+              assert total == size and h.hexdigest() == digest, "Pinned artifact mismatch"
+          archive = root / "llama.zip"
+          fetch("https://github.com/ggml-org/llama.cpp/releases/download/b6500/llama-b6500-bin-win-cpu-x64.zip",
+                archive, 13992302, "73e00267e852e666a6fce2c3fb7a2603dd1934a37259f3f45c2c1b6983fa605a")
+          binaries = root / "bin"
+          binaries.mkdir()
+          with zipfile.ZipFile(archive) as z:
+              for item in z.infolist():
+                  destination = (binaries / item.filename).resolve()
+                  assert destination.is_relative_to(binaries.resolve())
+                  assert (item.external_attr >> 16) & 0o170000 != 0o120000
+              z.extractall(binaries)
+          server, = binaries.rglob("llama-server.exe")
+          assert hashlib.sha256(server.read_bytes()).hexdigest() == "62e6a5fec588ff3ea6d26a507db4373e56c850db19b39239bd30f5e7d87751cd"
+          model = root / "qwen.gguf"
+          fetch("https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+                model, 491400032, "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write(f"CP_TEST_LOCAL_MODEL_SERVER={server}\nCP_TEST_LOCAL_MODEL_WEIGHT={model}\n")
+      - name: Real model proposal and actual tokenizer evidence
+        shell: python
+        run: |
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip() == os.environ["CP_SOAK_SHA"]
+          assert not subprocess.check_output(["git","status","--porcelain"],text=True).strip()
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cp-model-evidence"
+          root.mkdir(exist_ok=False)
+          env = {k:v for k,v in os.environ.items() if not k.startswith(("MCP_","COMPUTERPILOT_"))}
+          env.update(CP_RUN_NATIVE_INTERACTION="1", CP_TEST_NATIVE_BACKEND="python",
+                     MCP_NATIVE_BACKEND="python", MCP_EXTENSIONS_ENABLED="0",
+                     MCP_RUNTIME_STATE_DIR=str(root/"state"), MCP_RUNTIME_MEMORY_DIR=str(root/"memory"))
+          subprocess.run([sys.executable,"-B","-m","pytest","-o","addopts=","-q","-p","no:cacheprovider",
+                          "tests/test_interaction_local_model_native.py","tests/test_interaction_context_native.py",
+                          "--basetemp",str(root/"fixtures"),"--junitxml",str(root/"junit.xml")],
+                         env=env,check=True,timeout=600)
+          suite = ET.parse(root/"junit.xml").getroot().find("testsuite")
+          assert suite is not None
+          assert {k:int(suite.get(k,"-1")) for k in ("tests","errors","failures","skipped")} == dict(tests=2,errors=0,failures=0,skipped=0)
+          model, = root.rglob("model-evidence.json")
+          context, = root.rglob("context-bench.json")
+          a,b = json.loads(model.read_text(encoding="utf-8")),json.loads(context.read_text(encoding="utf-8"))
+          assert a["cleanup"] and b["tokenizer"]["cleanup"] and b["token_reduction"] >= .30
+          assert not subprocess.check_output(["git","status","--porcelain"],text=True).strip()
+          print(json.dumps({"source":os.environ["CP_SOAK_SHA"],"model":a,"full_tokens":b["full_tokens"],"delta_tokens":b["delta_tokens"],"token_reduction":b["token_reduction"]}))
+      - name: Retain model and tokenizer evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: duration-soak-evidence
-          path: .agent_state/hosted-duration/duration-report.jsonl
-          include-hidden-files: true
+          name: final-model-context
+          path: |
+            ${{ runner.temp }}/cp-model-evidence/junit.xml
+            ${{ runner.temp }}/cp-model-evidence/**/model-evidence.json
+            ${{ runner.temp }}/cp-model-evidence/**/context-bench.json
+          if-no-files-found: warn
+
+  performance:
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CP_SOAK_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install isolated runner dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt -r requirements-browser.txt "maturin==1.16.0"
+          python -m playwright install chromium
+      - name: Build exact native backend
+        shell: python
+        run: |
+          import os, sys, pathlib, subprocess, hashlib, json
+          subprocess.run(["rustup","toolchain","install","1.100.1","--profile","minimal"],check=True)
+          os.environ["RUSTUP_TOOLCHAIN"]="1.100.1"
+          os.environ["SOURCE_DATE_EPOCH"]=subprocess.check_output(["git","show","-s","--format=%ct","HEAD"],text=True).strip()
+          output=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-bench-wheel"
+          subprocess.run([sys.executable,"-m","maturin","build","--release","--locked","--manifest-path","native/Cargo.toml","--out",str(output)],check=True)
+          wheel,=output.glob("*.whl")
+          subprocess.run([sys.executable,"-m","pip","--isolated","install","--no-index","--no-deps",str(wheel)],check=True)
+          (output/"wheel.json").write_text(json.dumps({"source":os.environ["CP_SOAK_SHA"],"sha256":hashlib.sha256(wheel.read_bytes()).hexdigest()}))
+      - name: Equal workload legacy and backend comparisons
+        shell: python
+        run: |
+          import os,sys,pathlib,subprocess
+          assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==os.environ["CP_SOAK_SHA"]
+          assert not subprocess.check_output(["git","status","--porcelain"],text=True).strip()
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-perf"
+          root.mkdir(exist_ok=False)
+          commands=[["scripts.interaction_benchmark","--repetitions","30","--output",str(root/"legacy-vs-unified.json")]]
+          for workload in ("browser","desktop"):
+              commands.append(["scripts.interaction_backend_benchmark","--execute-native","--workload",workload,"--repetitions","30","--output",str(root/workload)])
+          for command in commands:
+              subprocess.run([sys.executable,"-B","-m",*command],check=True,timeout=2400)
+          assert not subprocess.check_output(["git","status","--porcelain"],text=True).strip()
+      - name: Retain performance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: final-performance
+          path: |
+            ${{ runner.temp }}/cp-perf/legacy-vs-unified.json
+            ${{ runner.temp }}/cp-perf/**/report.json
+            ${{ runner.temp }}/cp-perf/**/pairs.jsonl
+            ${{ runner.temp }}/cp-perf/**/failure.json
+            ${{ runner.temp }}/cp-bench-wheel/wheel.json
+          if-no-files-found: warn
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CP_SOAK_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -B -m scripts.audit_locked_dependencies --lock uv.lock --output "${RUNNER_TEMP}/cp-final-osv.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: final-dependency-audit
+          path: ${{ runner.temp }}/cp-final-osv.json
           if-no-files-found: warn
