@@ -84,7 +84,11 @@ def _observations(cid: str, seed: str) -> dict[str, Any]:
         steps = [{"label": label, "stage": "complete", "verdict": "passed", "replay_unchanged": True,
                   "revision_before": i, "revision_after": i + 1, "effect_sha256": hashlib.sha256(value.encode()).hexdigest()}
                  for i, (label, _, _, value) in enumerate(KEYBOARD_STEPS)]
-        return {"oracles": formal._DEDICATED_ORACLES[cid], "keyboard_steps": steps if cid == "desktop-keyboard" else []}
+        results = {"desktop-drag": b"drag-verified\r\n", "desktop-hotkey": b"", "desktop-mouse": b"",
+                   "desktop-keyboard": b"6\n"}
+        hashes = [hashlib.sha256(results[cid]).hexdigest()] if cid in results else []
+        return {"oracles": formal._DEDICATED_ORACLES[cid], "effect_hashes": hashes,
+                "keyboard_steps": steps if cid == "desktop-keyboard" else []}
     if cid.startswith("browser-"):
         return {"events": _browser_events(cid, seed), "visits": ["/", "/next", "/child", "/download"]}
     events: dict[str, list[Any]] = {
@@ -92,13 +96,35 @@ def _observations(cid: str, seed: str) -> dict[str, Any]:
     }
     if cid in {"cross_app-desktop-to-browser", "cross_app-rerender", "cross_app-goal", "cross_app-pause-resume"}:
         events[cid] = [["/apply", f"Applied[1]: {seed}"]]
+    contents = {
+        "desktop-invoke": "", "desktop-select": "select:Second fixture\n", "desktop-toggle": "toggle:True\n",
+        "desktop-expand": "expand:Fixture parent\n", "desktop-scroll": "scroll:forward\n",
+        "desktop-modal": "confirmed\n", "desktop-visual": "hit\n", "desktop-app-navigation": "settings\n",
+        "desktop-app-local-edit": f"edit:{seed}\nedit:\n", "cross_app-reconnect": "1\n",
+        "security-crash-post": "toggle:True\n",
+    }.get(cid, seed + "\n" if cid.startswith("cross_app-") else seed)
     return {
         "events": events.get(cid, []), "owned_window": {"pid": 42, "created": 1.5, "handle": 52, "session": 1},
         "attached_control": "Apply fixture", "observed_text": "Waiting",
-        "artifact_sha256": hashlib.sha256(seed.encode()).hexdigest(), "effect_count": 1, "worker_crash_count": 1,
+        "artifact_sha256": hashlib.sha256(contents.encode()).hexdigest(), "effect_count": 1, "worker_crash_count": 1,
         "outcome": "uncertain", "receipt_digest": "a" * 64, "workflow_id": "fixture",
         "direct_python": True, "cli_adapter": True, "reconnect_verified": True, "approval_count": 4,
     }
+
+
+@pytest.mark.parametrize("case", [
+    "desktop-set", "desktop-toggle", "desktop-drag", "desktop-keyboard", "desktop-mouse", "desktop-switch",
+    "security-crash-post", "cross_app-client-reconnect", "cross_app-reconnect",
+])
+def test_effect_requires_exact_fixture_bytes(case: str) -> None:
+    evidence = {"seed": "fixture", **_observations(case, "fixture")}
+    assert formal._effect_verified(case, evidence)
+    wrong = hashlib.sha256(b"unrelated file").hexdigest()
+    if case in formal._DEDICATED_ORACLES:
+        evidence["effect_hashes"] = [wrong]
+    else:
+        evidence["artifact_sha256"] = wrong
+    assert not formal._effect_verified(case, evidence)
 
 
 def _write_partition(

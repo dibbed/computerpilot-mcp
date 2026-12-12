@@ -506,12 +506,42 @@ def _browser_events(case: str, seed: str) -> list[list[str]]:
     return expected.get(case.removeprefix("browser-"), [])
 
 
+def _dedicated_effect_verified(case: str, evidence: dict[str, Any]) -> bool:
+    if evidence.get("oracles") != _DEDICATED_ORACLES[case]:
+        return False
+    hashes = evidence.get("effect_hashes")
+    if case == "desktop-keyboard":
+        steps = evidence.get("keyboard_steps")
+        if not _keyboard_verified(steps):
+            return False
+        # The fixture persists its final revision, LF and the empty edit field.
+        content = f"{steps[-1]['revision_after']}\n"
+    elif case == "desktop-drag":
+        content = "drag-verified\r\n"
+    elif case in {"desktop-hotkey", "desktop-mouse"}:
+        content = ""
+    else:
+        return hashes == []
+    return hashes == [hashlib.sha256(content.encode()).hexdigest()]
+
+
+def _file_effect_verified(case: str, seed: str, digest: Any) -> bool:
+    # These are the external fixture's bytes, independent of the action receipt.
+    expected = {
+        "desktop-set": seed, "desktop-invoke": "", "desktop-select": "select:Second fixture\n",
+        "desktop-toggle": "toggle:True\n", "desktop-expand": "expand:Fixture parent\n",
+        "desktop-scroll": "scroll:forward\n", "desktop-modal": "confirmed\n",
+        "desktop-visual": "hit\n", "desktop-notepad": seed, "desktop-app-navigation": "settings\n",
+        "desktop-app-local-edit": f"edit:{seed}\nedit:\n", "security-crash-post": "toggle:True\n",
+        "cross_app-reconnect": "1\n",
+    }.get(case, f"{seed}\n" if case.startswith("cross_app-") else None)
+    return expected is not None and digest == hashlib.sha256(expected.encode()).hexdigest()
+
+
 def _effect_verified(case: str, evidence: dict[str, Any]) -> bool:
     """Recheck the fixture's external observations independently of its verdict."""
     if case in _DEDICATED_ORACLES:
-        return evidence.get("oracles") == _DEDICATED_ORACLES[case] and (
-            case != "desktop-keyboard" or _keyboard_verified(evidence.get("keyboard_steps"))
-        )
+        return _dedicated_effect_verified(case, evidence)
     seed = evidence.get("seed")
     events = evidence.get("events")
     if case.startswith("browser-"):
@@ -535,7 +565,7 @@ def _effect_verified(case: str, evidence: dict[str, Any]) -> bool:
         return events == ([["/click", ""]] if case == "security-unknown-effect" else [])
     if case == "cross_app-browser-recipe":
         return events == [["/apply", seed]]
-    if not re.fullmatch(r"[a-f0-9]{64}", str(evidence.get("artifact_sha256"))):
+    if not isinstance(seed, str) or not _file_effect_verified(case, seed, evidence.get("artifact_sha256")):
         return False
     if case == "security-crash-post":
         return evidence.get("effect_count") == 1 and evidence.get("worker_crash_count") == 1 and evidence.get("outcome") == "uncertain"
@@ -547,7 +577,7 @@ def _effect_verified(case: str, evidence: dict[str, Any]) -> bool:
     if case.startswith("cross_app-"):
         return events == ([] if case in {"cross_app-browser-to-desktop", "cross_app-tab-window", "cross_app-desktop-recipe"}
                           else [["/apply", f"Applied[1]: {seed}"]])
-    return case != "desktop-notepad" or evidence["artifact_sha256"] == hashlib.sha256(str(seed).encode()).hexdigest()
+    return True
 
 
 def _validate_bound_trial_evidence(
