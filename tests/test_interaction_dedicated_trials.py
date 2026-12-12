@@ -1,19 +1,26 @@
 """Formal dedicated evidence using existing real, independently checked fixtures."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib
 import json
 import os
-import subprocess
-import sys
 import time
-import xml.etree.ElementTree as ET
+import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import psutil
 import pytest
+
+from core.interaction.actions import ActionRequest, Expectation, Verb
+from core.interaction.engine import InteractionEngine
+from core.interaction.models import DesktopLaunch, Locator, SurfaceRef
+from core.interaction.native import native_engine
+from core.recovery import OPERATION_RECOVERY
+from core.recovery_models import NativeUIATarget
 
 CASES = (
     "desktop-switch", "desktop-keyboard", "desktop-hotkey", "desktop-mouse",
@@ -31,87 +38,139 @@ def _child_generations() -> set[tuple[int, float]]:
     return result
 
 
-KEYBOARD_STEPS = (("type", "physical_type"), ("paste", "physical_paste"), ("backspace", "physical_press"))
+KEYBOARD_TEXT = "fixture text فارسی‌ \U0001f600"
+KEYBOARD_STEPS: tuple[tuple[str, Verb, str | None, str], ...] = (
+    ("type", "physical_type", KEYBOARD_TEXT, KEYBOARD_TEXT),
+    ("reset_after_type", "clear", None, ""),
+    ("paste", "physical_paste", KEYBOARD_TEXT, KEYBOARD_TEXT),
+    ("reset_after_paste", "clear", None, ""),
+    ("seed_backspace", "physical_type", "X", "X"),
+    ("backspace", "physical_press", "Backspace", ""),
+)
 
 
-def _validate_keyboard_subtrial(xml: Path, nodeid: str, log: str, backend: str) -> None:
-    from scripts.interaction_dedicated_acceptance import check_junit
-    from scripts.interaction_formal_acceptance import parse_preflight_backend
-
-    if parse_preflight_backend(log) != backend:
-        raise ValueError("Keyboard subtrial backend mismatch")
-    check_junit(xml, 1)
-    testcase, = ET.parse(xml).getroot().findall(".//testcase")
-    file, name = nodeid.split("::", 1)
-    if (testcase.get("classname"), testcase.get("name")) != (file[:-3].replace("/", "."), name):
-        raise ValueError("Keyboard subtrial identity mismatch")
+def _keyboard_state(path: Path) -> tuple[int, str]:
+    with path.open("rb") as stream:
+        raw = stream.read(1025)
+    revision, separator, value = raw.decode("utf-8-sig").partition("\n")
+    if len(raw) > 1024 or not separator or not revision.isascii() or not revision.isdecimal():
+        raise ValueError("Invalid independent keyboard state")
+    return int(revision), value
 
 
-def _run_keyboard_subtrial(
-    folder: Path, nodeid: str, deadline: float, receipt: dict[str, Any],
-) -> None:
-    from core.process_ownership import spawn_owned_process
-    from scripts.interaction_dedicated_acceptance import ROOT
+def _verify_keyboard_effect(
+    previous: tuple[int, str], current: tuple[int, str], expected: str, replayed: tuple[int, str],
+) -> dict[str, Any]:
+    if previous[1] == expected or current[0] <= previous[0] or current[1] != expected or replayed != current:
+        raise ValueError("Independent keyboard effect or no-replay verification failed")
+    return {"revision_before": previous[0], "revision_after": current[0],
+            "effect_sha256": hashlib.sha256(current[1].encode("utf-8")).hexdigest(), "replay_unchanged": True}
 
-    folder.mkdir(exist_ok=False)
-    xml = folder / "junit.xml"
-    log_path = folder / "pytest.log"
-    if time.monotonic() >= deadline:
-        raise TimeoutError("Keyboard formal trial deadline expired")
-    with log_path.open("xb") as log:
-        proc = spawn_owned_process(
-            [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", "-r", "s",
-             "-o", "log_cli=true", "--log-cli-level=WARNING", nodeid, f"--basetemp={folder / 'fixtures'}", f"--junitxml={xml}"],
-            cwd=ROOT, env=dict(os.environ), stdin=subprocess.DEVNULL, stdout=log,
-            stderr=subprocess.STDOUT, creationflags=0, require_native=True,
-        )
-        try:
-            receipt["stage"] = "wait"
-            receipt["exit_code"] = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
-        finally:
-            proc.close_ownership()
-            receipt["cleanup"] = proc.poll() is not None
-    receipt["stage"] = "verify"
-    if not receipt["cleanup"] or receipt["exit_code"] != 0:
-        raise RuntimeError("Keyboard subtrial failed or cleanup is incomplete")
-    if log_path.stat().st_size > 1_048_576 or not xml.is_file() or xml.stat().st_size > 16 * 1024 * 1024:
-        raise ValueError("Missing or oversized keyboard subtrial evidence")
-    raw = log_path.read_bytes()
-    receipt["log_sha256"] = hashlib.sha256(raw).hexdigest()
-    receipt["junit_sha256"] = hashlib.sha256(xml.read_bytes()).hexdigest()
+
+def _require_empty_clipboard(handle: int) -> None:
+    import win32clipboard
+
     try:
-        _validate_keyboard_subtrial(xml, nodeid, raw.decode("utf-8", errors="replace"),
-                                    os.environ["CP_TEST_NATIVE_BACKEND"])
-    except ValueError:
-        skipped = ET.parse(xml).getroot().find(".//testcase/skipped")
-        if skipped is not None:
-            message = skipped.get("message", "")
-            # Only fixed synthetic fixture reasons, not arbitrary UI values.
-            receipt["skip_reason"] = (
-                "foreground_guard" if message.startswith("Owned fixture not safely foreground:")
-                else "clipboard_guard" if "clipboard" in message.lower() else "other"
-            )
-        raise
+        win32clipboard.OpenClipboard(handle)
+    except OSError:
+        pytest.skip("Clipboard is not available")
+    try:
+        if win32clipboard.EnumClipboardFormats(0):
+            pytest.skip("Existing clipboard content is not touched")
+    finally:
+        win32clipboard.CloseClipboard()
+
+
+async def _keyboard_action(
+    engine: InteractionEngine, ref: SurfaceRef, state: Path, deadline: float,
+    verb: Verb, value: str | None, expected: str, receipt: dict[str, Any],
+) -> None:
+    from tools.desktop.interaction_physical import require_edit_scope
+
+    locator = Locator(role="textbox", name="Fixture input")
+    previous = _keyboard_state(state)
+    if previous[1] == expected:
+        raise ValueError("Keyboard step must start with a distinct value")
+    receipt["stage"] = "prepare"
+    snapshot = await engine.observe("fixture", ref)
+    target = await engine.find("fixture", ref, snapshot.snapshot_id, locator)
+    prepared = engine._surfaces[ref.surface_id].prepared
+    assert prepared is not None and isinstance(prepared[2], NativeUIATarget)
+    if verb != "clear":
+        # Read-only preflight on every physical input, followed by the
+        # unchanged runtime's own authorization and dispatch barriers.
+        require_edit_scope(prepared[2])
+    if verb == "physical_paste":
+        assert prepared[2].window_handle is not None
+        _require_empty_clipboard(prepared[2].window_handle)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Keyboard formal trial deadline expired")
+    request = ActionRequest(
+        request_id=uuid.uuid4().hex, target=target, verb=verb, value=value,
+        expected=Expectation(locator=locator, property="value", equals=expected),
+        timeout_sec=min(15.0, remaining),
+    )
+    receipt["stage"] = "action"
+    await engine.approve("fixture", request)
+    result = await engine.act("fixture", request)
+    assert result.outcome == "verified", result
+    receipt["stage"] = "oracle"
+    current = _keyboard_state(state)
+    if current[0] <= previous[0] or current[1] != expected:
+        raise ValueError("Independent keyboard effect was not observed")
+    # Replay only an already verified request ID and prove that the external
+    # fixture's change counter and content do not change a second time.
+    assert await engine.act("fixture", request) == result
+    receipt.update(_verify_keyboard_effect(previous, current, expected, _keyboard_state(state)))
     if time.monotonic() > deadline:
         raise TimeoutError("Keyboard formal trial deadline expired")
     receipt.update(stage="complete", verdict="passed")
 
 
+async def _run_keyboard_steps(
+    execute: Callable[[Verb, str | None, str, dict[str, Any]], Awaitable[None]],
+    receipts: list[dict[str, Any]],
+) -> None:
+    for label, verb, value, expected in KEYBOARD_STEPS:
+        receipt: dict[str, Any] = {"label": label, "verb": verb, "stage": "start", "verdict": "failed"}
+        receipts.append(receipt)
+        await execute(verb, value, expected, receipt)
+        if receipt["verdict"] != "passed":
+            raise ValueError("Keyboard step did not complete")
+
+
 def _keyboard(
     root: Path, repeat: int, deadline: float, receipts: list[dict[str, Any]],
 ) -> list[str]:
-    # The previously qualified foreground suite gives every physical operation
-    # a fresh pytest process. Match that isolation, without changing focus
-    # guards, the formal case identity, or the overall acceptance deadline.
-    for label, verb in KEYBOARD_STEPS:
-        nodeid = f"tests/test_interaction_physical_native.py::test_real_owned_physical_edit[{label}-r{repeat}]"
-        receipt: dict[str, Any] = {
-            "nodeid": nodeid, "verb": verb, "stage": "launch", "verdict": "failed",
-            "cleanup": False, "exit_code": None,
-        }
-        receipts.append(receipt)
-        _run_keyboard_subtrial(root / f"keyboard-{label}", nodeid, deadline, receipt)
-    return [verb for _, verb in KEYBOARD_STEPS]
+    # The hosted failure was a non-foreground replacement window after the
+    # first physical edit. Keep one owned fixture for this one formal trial;
+    # every edit/reset still has an independent external oracle and replay check.
+    windows = importlib.import_module("test_interaction_window_drag_native")
+    executable = windows.compile_fixture(root, "interaction_winforms.cs")
+    state = root / "effect-keyboard-state.txt"
+    title = f"CP formal keyboard {repeat} " + uuid.uuid4().hex
+    OPERATION_RECOVERY.configure(root / "recovery.jsonl", uuid.uuid4().hex)
+
+    async def exercise() -> None:
+        async with native_engine(allow_physical_pilot=True) as engine:
+            ref = await engine.open("fixture", DesktopLaunch(
+                executable=str(executable), argv=(title, str(root / "effect.txt"), str(state)),
+                window_title=title,
+            ))
+            if _keyboard_state(state) != (0, ""):
+                raise ValueError("Keyboard fixture was not independently reset")
+
+            async def execute(verb: Verb, value: str | None, expected: str, receipt: dict[str, Any]) -> None:
+                await _keyboard_action(engine, ref, state, deadline, verb, value, expected, receipt)
+
+            await _run_keyboard_steps(execute, receipts)
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        OPERATION_RECOVERY.configure(None, None)
+    return ["physical_type", "physical_paste", "physical_press"]
 
 
 def _foreground(
@@ -128,7 +187,7 @@ def _foreground(
         return ["exact_single_drop_event"]
     if case == "desktop-keyboard":
         receipts: list[dict[str, Any]] = []
-        evidence["keyboard_subtrials"] = receipts
+        evidence["keyboard_steps"] = receipts
         return _keyboard(root, repeat, deadline, receipts)
     steps = {
         "desktop-hotkey": [("physical_hotkey", "Ctrl+Z", "")],
@@ -194,40 +253,36 @@ def test_independent_dedicated_trial(case: str, repeat: int, tmp_path: Path, mon
         (tmp_path / "trial.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
 
 
-@pytest.mark.parametrize("failure", [None, "skipped", "identity", "backend"])
-def test_keyboard_subtrial_evidence_rejects_nonpasses(tmp_path: Path, failure: str | None) -> None:
-    nodeid = "tests/test_interaction_physical_native.py::test_real_owned_physical_edit[type-r1]"
-    xml = tmp_path / "junit.xml"
-    suite = ET.Element("testsuites")
-    group = ET.SubElement(suite, "testsuite", tests="1", errors="0", failures="0",
-                          skipped="1" if failure == "skipped" else "0")
-    case = ET.SubElement(group, "testcase", classname="tests.test_interaction_physical_native",
-                         name="wrong" if failure == "identity" else "test_real_owned_physical_edit[type-r1]",
-                         time="1")
-    if failure == "skipped":
-        ET.SubElement(case, "skipped")
-    ET.ElementTree(suite).write(xml)
-    log = 'Native test backend preflight: {"selected": "python"}'
-    backend = "rust" if failure == "backend" else "python"
+@pytest.mark.parametrize("failure", [None, "stale_revision", "wrong_value", "replayed_effect", "already_true"])
+def test_keyboard_independent_effect_rejects_invalid_evidence(failure: str | None) -> None:
+    previous = (1, "X") if failure == "already_true" else (1, "")
+    current = (1, "X") if failure == "stale_revision" else (2, "wrong" if failure == "wrong_value" else "X")
+    replayed = (3, "X") if failure == "replayed_effect" else current
     if failure is None:
-        _validate_keyboard_subtrial(xml, nodeid, log, backend)
+        assert _verify_keyboard_effect(previous, current, "X", replayed)["replay_unchanged"] is True
     else:
         with pytest.raises(ValueError):
-            _validate_keyboard_subtrial(xml, nodeid, log, backend)
+            _verify_keyboard_effect(previous, current, "X", replayed)
 
 
-def test_keyboard_subtrial_sequence_stops_on_first_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-
-    def fail_second(folder: Path, nodeid: str, deadline: float, receipt: dict[str, Any]) -> None:
-        calls.append(nodeid)
-        if len(calls) == 2:
-            raise RuntimeError("synthetic subtrial failure")
-        receipt.update(verdict="passed", cleanup=True)
-
-    monkeypatch.setattr(sys.modules[__name__], "_run_keyboard_subtrial", fail_second)
+def test_keyboard_sequence_stops_on_first_failure() -> None:
     receipts: list[dict[str, Any]] = []
-    with pytest.raises(RuntimeError, match="synthetic subtrial failure"):
-        _keyboard(tmp_path, 2, time.monotonic() + 60, receipts)
-    assert [node.split("[")[1] for node in calls] == ["type-r2]", "paste-r2]"]
-    assert [receipt["verdict"] for receipt in receipts] == ["passed", "failed"]
+
+    async def fail_paste(verb: Verb, value: str | None, expected: str, receipt: dict[str, Any]) -> None:
+        if verb == "physical_paste":
+            raise RuntimeError("synthetic paste failure")
+        receipt["verdict"] = "passed"
+
+    with pytest.raises(RuntimeError, match="synthetic paste failure"):
+        asyncio.run(_run_keyboard_steps(fail_paste, receipts))
+    assert [receipt["label"] for receipt in receipts] == ["type", "reset_after_type", "paste"]
+    assert [receipt["verdict"] for receipt in receipts] == ["passed", "passed", "failed"]
+
+
+def test_keyboard_state_is_read_from_external_file(tmp_path: Path) -> None:
+    state = tmp_path / "state.txt"
+    state.write_bytes(("7\n" + KEYBOARD_TEXT).encode("utf-8"))
+    assert _keyboard_state(state) == (7, KEYBOARD_TEXT)
+    state.write_bytes(b"invalid")
+    with pytest.raises(ValueError):
+        _keyboard_state(state)

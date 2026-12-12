@@ -302,6 +302,8 @@ def _run_one_trial(
     case_id = str(case_spec["id"])
     deadline = float(case_spec["deadline_sec"])
     base = [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q"]
+    if case_id == "desktop-keyboard":
+        base.extend(["-r", "s", "-o", "log_cli=true", "--log-cli-level=WARNING"])
     xml = directory / "junit-parts" / f"{index:03d}.xml"
     log_path = directory / "junit-parts" / f"{index:03d}.log"
     fixture_dir = directory / "fixtures" / f"{index:03d}"

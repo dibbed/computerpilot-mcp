@@ -229,8 +229,6 @@ jobs:
             ${{ runner.temp }}/cp-interaction-formal/junit-parts/*.xml
             ${{ runner.temp }}/cp-interaction-formal/junit-parts/*.log
             ${{ runner.temp }}/cp-interaction-formal/fixtures/**/trial.json
-            ${{ runner.temp }}/cp-interaction-formal/fixtures/**/keyboard-*/junit.xml
-            ${{ runner.temp }}/cp-interaction-formal/fixtures/**/keyboard-*/pytest.log
             ${{ runner.temp }}/cp-soak-wheel.json
             ${{ runner.temp }}/cp-foreground-launch-*/result.json
             ${{ runner.temp }}/cp-foreground-launch-*/worker.log
