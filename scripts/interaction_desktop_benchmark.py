@@ -115,7 +115,8 @@ def legacy(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any]:
 
 
 async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any]:
-    from core.interaction.actions import ActionRequest, Expectation
+    from core.errors import ToolError
+    from core.interaction.actions import ActionReceipt, ActionRequest, Expectation
     from core.interaction.models import DesktopLaunch, Locator
     from core.interaction.native import native_engine
     from core.recovery import OPERATION_RECOVERY
@@ -127,13 +128,37 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
 
     def measured(call: Any, **kw: Any) -> Any:
         start = time.perf_counter()
+        code = None
         try:
             return original(call, **kw)
+        except ToolError as exc:
+            code = exc.code if exc.code.isascii() and exc.code.replace("_", "").isalnum() and len(exc.code) <= 100 else "unclassified"
+            raise
         finally:
-            calls.append({"kind": call.kind, "wall_ms": (time.perf_counter() - start) * 1000})
+            calls.append({"kind": call.kind, "wall_ms": (time.perf_counter() - start) * 1000, "error": code})
 
     interaction_worker.call_worker = measured
     output = root / "effect.txt"
+
+    def report_failure(request: ActionRequest, receipt: ActionReceipt) -> None:
+        if receipt.outcome == "verified":
+            return
+        durable = None
+        try:
+            replay = OPERATION_RECOVERY.interaction_replay(
+                "benchmark", request.request_id, request.model_dump_json().encode(),
+            )
+            if replay is not None:
+                durable = {k: replay.get(k) for k in ("state", "dispatch_stage", "known_result", "uncertain_reason")}
+        except ToolError:
+            durable = {"state": "unavailable"}
+        # Bounded synthetic fixture evidence only. Do not retry an uncertain
+        # operation or emit request values, raw journal records or credentials.
+        print("CP_DESKTOP_FAILURE=" + json.dumps({
+            "verb": request.verb, "receipt": receipt.outcome, "retry_allowed": receipt.retry_allowed,
+            "durable": durable, "calls": calls, "effect_exists": output.is_file(),
+        }), flush=True)
+
     OPERATION_RECOVERY.configure(root / "recovery.jsonl", uuid.uuid4().hex)
     try:
         async with native_engine() as engine:
@@ -158,6 +183,7 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
             )
             await engine.approve("benchmark", request)
             first = await engine.act("benchmark", request)
+            report_failure(request, first)
             assert first.outcome == "verified", first
             snapshot2 = await engine.observe("benchmark", ref)
             target = await engine.find("benchmark", ref, snapshot2.snapshot_id, Locator(role="button", name="Apply fixture"))
@@ -170,6 +196,7 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
             )
             await engine.approve("benchmark", request)
             second = await engine.act("benchmark", request)
+            report_failure(request, second)
             assert second.outcome == "verified", second
             assert output.read_text(encoding="utf-8-sig") == seed
             acted = time.perf_counter()
