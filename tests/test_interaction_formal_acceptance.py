@@ -292,3 +292,12 @@ def test_generic_cases_are_executable_and_vendor_independent() -> None:
     focused = collect_scope_trials(manifest, "generic-apps", {**os.environ, "CP_RUN_NATIVE_INTERACTION": "1"})
     assert len(focused) == 9
     assert {(cid, rep) for _, cid, rep in focused} == {(cid, rep) for cid in replacements for rep in range(1, 4)}
+
+def test_io_diagnostic_scope_collects_only_known_failure_cases() -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    trials = collect_scope_trials(manifest, "io-diagnostic", {**os.environ, "CP_RUN_NATIVE_INTERACTION": "1"})
+    expected = {"browser-canvas", "desktop-attach", "desktop-notepad", "desktop-visual"}
+    assert len(trials) == 12
+    assert {(cid, repeat) for _, cid, repeat in trials} == {
+        (cid, repeat) for cid in expected for repeat in range(1, 4)
+    }
