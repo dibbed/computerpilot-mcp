@@ -1007,7 +1007,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--performance-evidence", type=Path, help="Same-host ABBA report directory, aggregate-only")
     parser.add_argument("--context-evidence", type=Path, help="Exact-source pinned tokenizer report, aggregate-only")
     parser.add_argument("--peer-input", type=Path, action="append", default=[], help="Other backend partition, aggregate-only")
-    parser.add_argument("--release-evidence", type=Path, help="Exact-source GitHub workflow and independent review IDs")
+    parser.add_argument("--release-evidence", type=Path, help="Exact-source GitHub workflow run IDs")
     parser.add_argument("--require-release-ready", action="store_true", help="Exit nonzero until every release gate passes")
     parser.add_argument("--execute-native", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true", help="Allow pre-commit dirty checkout audit without certifying release")

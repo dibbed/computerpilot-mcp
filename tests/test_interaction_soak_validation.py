@@ -34,7 +34,7 @@ def test_soak_evidence_validation_does_not_authorize_release() -> None:
     assert report["verified_actions"] == 800
     assert report["max_heartbeat_gap_seconds"] == 10
     assert report["release_approved"] is False
-    assert report["independent_review_required"] is True
+    assert report["independent_review_required"] is False
 
 
 @pytest.mark.parametrize("defect", [

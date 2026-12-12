@@ -1,7 +1,8 @@
 """Read-only, exact-source GitHub evidence for the v0.12 release decision.
 
 Workflow success is machine evidence, not independent human sign-off or owner
-publication authorization. No local boolean attestation can satisfy a gate.
+publication authorization. Under the owner-amended v0.12 policy, human sign-off
+is not a prerequisite. No local boolean attestation can satisfy a gate.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ REPO = "dibbed/computerpilot-mcp"
 MAX_API_BYTES = 16 * 1024 * 1024
 API = Callable[[str], Any]
 REQUIRED_RELEASE_GATES = (
-    "soak", "native", "ci", "security", "docs", "installation", "human_review",
+    "soak", "native", "ci", "security", "installation",
     "performance", "context", "rollback", "both_backends",
 )
 
@@ -325,61 +326,11 @@ def _verify_run(
         _check_archive(key, name, files, run_id, sha, digests)
 
 
-_REVIEW_KEYS = ("human_review", "docs", "rollback", "soak_resources")
-
-
-def _review_attestations(
-    config: Any, sha: str, runs: dict[str, int], fetch: API,
-) -> dict[str, bool]:
-    result = dict.fromkeys(_REVIEW_KEYS, False)
-    if config is None:
-        return result
-    if not isinstance(config, dict) or set(config) != {"pr", "review_id"}:
-        raise ValueError("Independent review evidence requires PR and review IDs")
-    base = f"repos/{REPO}/pulls/{_positive_id(config['pr'])}"
-    pr = fetch(base)
-    if (not isinstance(pr, dict) or (pr.get("head") or {}).get("sha") != sha
-            or ((pr.get("head") or {}).get("repo") or {}).get("full_name") != REPO):
-        raise ValueError("Independent review PR is not bound to the exact candidate")
-    review_id = _positive_id(config["review_id"])
-    reviews = fetch(f"{base}/reviews?per_page=100")
-    if not isinstance(reviews, list) or len(reviews) >= 100 or not all(isinstance(row, dict) for row in reviews):
-        raise ValueError("Incomplete independent review history")
-    matches = [row for row in reviews if row.get("id") == review_id]
-    if len(matches) != 1:
-        raise ValueError("Independent review not found")
-    review = matches[0]
-    user = review.get("user") or {}
-    login = user.get("login")
-    if (review.get("state") != "APPROVED" or review.get("commit_id") != sha
-            or review.get("author_association") not in {"OWNER", "MEMBER", "COLLABORATOR"}
-            or user.get("type") != "User" or not isinstance(login, str) or not login
-            or login.casefold().endswith("[bot]") or login.casefold() == str((pr.get("user") or {}).get("login", "")).casefold()):
-        raise ValueError("Review is stale, non-independent or not an authorized approval")
-    if any((row.get("user") or {}).get("login") == login and row.get("id", 0) > review_id
-           and row.get("state") in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"} for row in reviews):
-        raise ValueError("Independent approval has been superseded")
-    lines = str(review.get("body") or "").splitlines()
-    if f"ComputerPilot-v0.12.0-qualification: {sha}" not in lines:
-        raise ValueError("Independent approval lacks the explicit qualification scope")
-    for name in _REVIEW_KEYS:
-        prefix = f"{name}: approved "
-        links = [line[len(prefix):] for line in lines if line.startswith(prefix)]
-        if len(links) != 1 or not re.fullmatch(r"https://[^\s]+", links[0]):
-            continue
-        if name == "soak_resources":
-            expected = f"https://github.com/{REPO}/actions/runs/{runs.get('soak', 0)}"
-            if links[0] != expected:
-                continue
-        result[name] = True
-    return result
-
-
 def validate_release_evidence(
     evidence: Any, sha: str, *, input_digests: set[str] | None = None, fetch: API = _github_api,
     verified_attempts: dict[str, int] | None = None,
 ) -> dict[str, bool]:
-    if (not isinstance(evidence, dict) or set(evidence) - {"source_sha", "runs", "review"}
+    if (not isinstance(evidence, dict) or set(evidence) != {"source_sha", "runs"}
             or evidence.get("source_sha") != sha or not re.fullmatch(r"[a-f0-9]{40}", sha)):
         raise ValueError("Release evidence is not bound to the exact candidate")
     raw_runs = evidence.get("runs")
@@ -392,27 +343,24 @@ def validate_release_evidence(
     expected = 6 * int("formal" in runs) + 2 * int("measurements" in runs)
     if len(digests) != expected or digests != (input_digests or set()):
         raise ValueError("Local inputs differ from the raw artifacts of the verified GitHub runs")
-    review = _review_attestations(evidence.get("review"), sha, runs, fetch)
     return {
         "ci": "ci" in runs,
         "native": "native" in runs,
         "installation": {"pypi", "mcpb", "platform", "packaging"} <= runs.keys(),
         "security": "measurements" in runs and "native" in runs,
-        "soak": "soak" in runs and review["soak_resources"],
-        "docs": review["docs"],
-        "human_review": review["human_review"],
-        "rollback": "platform" in runs and review["rollback"],
+        "soak": "soak" in runs,
+        "rollback": "platform" in runs,
         "formal_run": "formal" in runs,
         "measurements_run": "measurements" in runs,
     }
 
 
 def require_publication_evidence(sha: str, run_id: int, *, fetch: API = _github_api) -> None:
-    """Require the exact hosted, independently reviewed aggregate before publication."""
+    """Require the exact hosted, authenticated aggregate before publication."""
     if not re.fullmatch(r"[a-f0-9]{40}", sha):
         raise ValueError("Invalid publication source")
     run_id = _positive_id(run_id)
-    spec = WorkflowRequirement(_INTERACTION, frozenset({"verify-evidence"}), ("reviewed-inputs-attempt-{attempt}",))
+    spec = WorkflowRequirement(_INTERACTION, frozenset({"verify-evidence"}), ("authenticated-inputs-attempt-{attempt}",))
     archives = dict(_verified_archives("publication", spec, run_id, sha, fetch, events=("workflow_dispatch",)))
     raw = _member(next(iter(archives.values())), "formal-report.json")
     report = json.loads(raw)
@@ -436,8 +384,8 @@ def require_publication_evidence(sha: str, run_id: int, *, fetch: API = _github_
         raise ValueError("Missing authenticated aggregate inputs")
     evidence = executed.get("external_release_evidence")
     if (not isinstance(evidence, dict) or not isinstance(evidence.get("runs"), dict)
-            or set(evidence["runs"]) != set(WORKFLOWS) or "review" not in evidence):
-        raise ValueError("Publication requires all nine runs and independent review")
+            or set(evidence["runs"]) != set(WORKFLOWS) or set(evidence) != {"source_sha", "runs"}):
+        raise ValueError("Publication requires all nine authenticated runs")
     digests = executed.get("external_input_digests")
     attempts = executed.get("external_run_attempts")
     if (not isinstance(digests, list) or len(digests) != 8
@@ -449,7 +397,7 @@ def require_publication_evidence(sha: str, run_id: int, *, fetch: API = _github_
     verified = validate_release_evidence(evidence, sha, input_digests=set(digests),
                                          fetch=fetch, verified_attempts=current_attempts)
     if not all(verified.values()) or current_attempts != attempts:
-        raise ValueError("Publication evidence or independent approval changed since aggregation")
+        raise ValueError("Publication evidence changed since aggregation")
 
 
 def main() -> int:

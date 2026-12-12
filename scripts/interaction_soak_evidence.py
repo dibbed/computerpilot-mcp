@@ -72,7 +72,7 @@ def validate(rows: list[dict[str, Any]], *, source_sha: str, backend: str, hours
     return {"scope": "structural_continuity_and_recorded_resource_evidence_only",
             "source": source, "backend": backend, "duration_seconds": duration, "cycles": len(cycles),
             "verified_actions": 4 * len(cycles), "max_heartbeat_gap_seconds": max(gaps),
-            "resources": trend, "independent_review_required": True, "release_approved": False}
+            "resources": trend, "independent_review_required": False, "release_approved": False}
 
 
 def main() -> int:

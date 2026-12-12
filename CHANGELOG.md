@@ -7,6 +7,10 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+### 2026-12-13
+
+- Record the owner's explicit v0.12.0 policy amendment: independent human sign-off is optional; all nine exact-source machine workflows, authenticated raw evidence and current attempts, owner-only publication and main-push checks remain required. Do not represent an absent review as approval.
+
 ### 2026-12-12
 
 The repair branch uses v0.12.0 package metadata for validation. Publication and live upgrades remain pending.

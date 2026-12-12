@@ -155,30 +155,26 @@ def _fixture() -> tuple[dict[str, Any], dict[str, Any], set[str]]:
             artifacts.append({"id": artifact_id, "name": name, "expired": False, "size_in_bytes": len(data_zip),
                               "digest": "sha256:" + hashlib.sha256(data_zip).hexdigest(), "workflow_run": {"id": run_id, "head_sha": SHA}})
         responses[f"{base}/artifacts?per_page=100"] = {"total_count": len(artifacts), "artifacts": artifacts}
-    pr = f"repos/{REPO}/pulls/123"
-    responses[pr] = {"head": {"sha": SHA, "repo": {"full_name": REPO}}, "user": {"login": "implementer"}}
-    body = "\n".join([f"ComputerPilot-v0.12.0-qualification: {SHA}",
-                      "human_review: approved https://example.invalid/audit",
-                      "docs: approved https://example.invalid/docs",
-                      "rollback: approved https://example.invalid/rehearsal",
-                      f"soak_resources: approved https://github.com/{REPO}/actions/runs/{data['runs']['soak']}"])
-    responses[f"{pr}/reviews?per_page=100"] = [{"id": 9, "commit_id": SHA, "state": "APPROVED",
-                                              "user": {"login": "independent-reviewer", "type": "User"},
-                                              "author_association": "COLLABORATOR", "body": body}]
     return data, responses, inputs
 
 
-def test_machine_runs_do_not_substitute_for_independent_review() -> None:
+def test_all_authenticated_machine_runs_qualify_without_review() -> None:
     data, api, inputs = _fixture()
     result = validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
-    assert result["formal_run"] and result["measurements_run"]
-    assert result["ci"] and result["native"] and result["installation"] and result["security"]
-    assert not any(result[key] for key in ("soak", "docs", "rollback", "human_review"))
-    data["review"] = {"pr": 123, "review_id": 9}
-    assert all(validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs).values())
+    assert all(result.values())
+    assert result["soak"] and result["rollback"]
+    assert "human_review" not in result and "docs" not in result
 
 
-@pytest.mark.parametrize("attack", ["stale", "wrong_workflow", "missing_job", "expired_artifact", "self_review", "stale_review"])
+def test_missing_soak_or_platform_evidence_cannot_qualify() -> None:
+    data, api, inputs = _fixture()
+    data["runs"].pop("soak")
+    data["runs"].pop("platform")
+    result = validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
+    assert not result["soak"] and not result["rollback"] and not result["installation"]
+
+
+@pytest.mark.parametrize("attack", ["stale", "wrong_workflow", "missing_job", "expired_artifact"])
 def test_external_evidence_rejects_wrong_identity_or_missing_proof(attack: str) -> None:
     data, api, inputs = _fixture()
     base = f"repos/{REPO}/actions/runs/{data['runs']['formal']}"
@@ -192,28 +188,17 @@ def test_external_evidence_rejects_wrong_identity_or_missing_proof(attack: str) 
         rows["total_count"] -= 1
     elif attack == "expired_artifact":
         api[f"{base}/artifacts?per_page=100"]["artifacts"][0]["expired"] = True
-    else:
-        data["review"] = {"pr": 123, "review_id": 9}
-        review = api[f"repos/{REPO}/pulls/123/reviews?per_page=100"][0]
-        if attack == "self_review":
-            review["user"]["login"] = "implementer"
-        else:
-            review["commit_id"] = "b" * 40
     with pytest.raises(ValueError):
         validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
 
 
-def test_caller_cannot_supply_a_boolean_or_unbound_review() -> None:
+@pytest.mark.parametrize(("key", "value"), [("human_review", True), ("review", {"pr": 123, "review_id": 9}),
+                                               ("soak", True), ("rollback", True)])
+def test_caller_cannot_supply_attestations_in_place_of_authenticated_evidence(key: str, value: Any) -> None:
     data, api, inputs = _fixture()
-    data["human_review"] = True
+    data[key] = value
     with pytest.raises(ValueError):
         validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
-    del data["human_review"]
-    data["review"] = {"pr": 123, "review_id": 9}
-    review = api[f"repos/{REPO}/pulls/123/reviews?per_page=100"][0]
-    review["body"] = f"ComputerPilot-v0.12.0-qualification: {SHA}\nsoak_resources: approved https://example.invalid"
-    result = validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
-    assert not result["soak"] and not result["human_review"] and not result["rollback"]
 
 
 @pytest.mark.parametrize("defect", [
@@ -260,7 +245,6 @@ def _publication_fixture() -> tuple[dict[str, Any], dict[str, Any], set[str], in
     from scripts.interaction_formal_acceptance import REQUIRED_RELEASE_GATES
 
     data, api, inputs = _fixture()
-    data["review"] = {"pr": 123, "review_id": 9}
     run_id = 90
     base = f"repos/{REPO}/actions/runs/{run_id}"
     api[base] = {"id": run_id, "head_sha": SHA, "path": ".github/workflows/interaction-soak.yml",
@@ -289,12 +273,12 @@ def _publication_archive(api: dict[str, Any], run_id: int, report: dict[str, Any
     raw = stream.getvalue()
     api[f"repos/{REPO}/actions/artifacts/{artifact_id}/zip"] = raw
     api[f"{base}/artifacts?per_page=100"] = {"total_count": 1, "artifacts": [
-        {"id": artifact_id, "name": "reviewed-inputs-attempt-1", "expired": False,
+        {"id": artifact_id, "name": "authenticated-inputs-attempt-1", "expired": False,
          "size_in_bytes": len(raw), "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
          "workflow_run": {"id": run_id, "head_sha": SHA}}]}
 
 
-def test_publication_requires_completed_reviewed_aggregate() -> None:
+def test_publication_requires_completed_authenticated_aggregate_without_review() -> None:
     from scripts.interaction_release_gates import require_publication_evidence
 
     _, api, _, run_id = _publication_fixture()
@@ -302,7 +286,7 @@ def test_publication_requires_completed_reviewed_aggregate() -> None:
 
 
 @pytest.mark.parametrize("defect", [
-    "machine_only", "false_gate", "mixed_source", "wrong_job", "wrong_event", "stale_review",
+    "not_ready", "false_gate", "mixed_source", "wrong_job", "wrong_event", "fabricated_review",
     "missing_run", "wrong_input_digest", "changed_attempt", "missing_report",
 ])
 def test_publication_rejects_unqualified_or_changed_evidence(defect: str) -> None:
@@ -310,9 +294,8 @@ def test_publication_rejects_unqualified_or_changed_evidence(defect: str) -> Non
 
     report, api, _, run_id = _publication_fixture()
     base = f"repos/{REPO}/actions/runs/{run_id}"
-    if defect == "machine_only":
+    if defect == "not_ready":
         report["formal_release_ready"] = False
-        report["executed"]["external_release_evidence"].pop("review")
     elif defect == "false_gate":
         report["release_gates"]["soak"] = False
     elif defect == "mixed_source":
@@ -321,8 +304,8 @@ def test_publication_rejects_unqualified_or_changed_evidence(defect: str) -> Non
         api[f"{base}/attempts/1/jobs?per_page=100"]["jobs"][0]["name"] = "aggregate-formal"
     elif defect == "wrong_event":
         api[base]["event"] = "push"
-    elif defect == "stale_review":
-        api[f"repos/{REPO}/pulls/123/reviews?per_page=100"][0]["state"] = "DISMISSED"
+    elif defect == "fabricated_review":
+        report["executed"]["external_release_evidence"]["review"] = {"pr": 123, "review_id": 9}
     elif defect == "missing_run":
         report["executed"]["external_release_evidence"]["runs"].pop("soak")
     elif defect == "wrong_input_digest":

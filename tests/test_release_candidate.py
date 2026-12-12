@@ -90,7 +90,7 @@ def test_v012_stable_requires_explicit_publication_dispatch() -> None:
 
 def test_v012_publication_workflow_checks_evidence_before_release() -> None:
     workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-    gate = workflow.index("- name: Require independently approved v0.12.0 exact-source qualification")
+    gate = workflow.index("- name: Require authenticated v0.12.0 exact-source qualification")
     publish = workflow.index("- name: Publish GitHub release")
     assert gate < publish < workflow.index("gh release create")
     assert "steps.release.outputs.version == '0.12.0'" in workflow[gate:publish]

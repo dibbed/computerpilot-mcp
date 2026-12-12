@@ -270,7 +270,7 @@ def test_disjoint_partition_aggregation_and_adversarial_rejection(tmp_path: Path
         "formal_trials_certified"
     ] is False
 
-    # Only when ALL 7 external/sibling release gates are attested does formal_release_ready flip True
+    # Only when all required external/sibling gates pass does formal_release_ready flip True
     gates = dict.fromkeys(REQUIRED_RELEASE_GATES, True)
     assert reconcile_matrix(
         manifest, ingested, scope="aggregate-only", before=fp, after=fp, release_gates=gates,

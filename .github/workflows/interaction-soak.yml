@@ -550,7 +550,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -595,16 +594,15 @@ jobs:
                       command.extend(["--performance-evidence", str(directory)])
                   else:
                       command.extend(["--context-evidence", str(next(directory.rglob("context-bench.json")))])
-          if "review" in request:
-              command.append("--require-release-ready")
+          command.append("--require-release-ready")
           subprocess.run(command, check=True, timeout=900)
           result = _read_bounded_json(root / "report/formal-report.json")
           gates = result["release_gates"]
-          assert all(gates[k] for k in ("ci","native","installation","security","context","performance","both_backends"))
+          assert result["formal_release_ready"] is True and all(gates.values())
           print(json.dumps({"gates": gates, "formal_release_ready": result["formal_release_ready"]}))
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: reviewed-inputs-attempt-${{ github.run_attempt }}
+          name: authenticated-inputs-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/qualification/report/formal-report.json
           if-no-files-found: error

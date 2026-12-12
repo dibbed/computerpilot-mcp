@@ -1,6 +1,6 @@
 # ComputerPilot v0.12.0: bounded Stable completion plan
 
-Status: implementation in progress; not a release certificate.
+Status: implementation in progress; not a release certificate. Owner policy amendment (2026-12-13): independent human review is optional for v0.12.0; no such review is claimed. Mandatory automated evidence and explicit owner publication authorization remain.
 Baseline repair: `8cd32fc89c93d71b067ea62ad1e647db9b2001cd`.
 Owner's direction: complete the agreed seven-phase plan, stop expanding scope, run development qualification on disposable CI runners, never on the personal workstation. Automatic upgrades must not promote an unqualified repair branch. Publication remains a separate explicit authorization.
 
@@ -15,7 +15,7 @@ flowchart TD
     E --> F{All required gates pass?}
     F -->|Verified blocking defect| G[Targeted fix and new exact SHA]
     G --> E
-    F -->|Yes| H[Independent review and owner publication approval]
+    F -->|Yes| H[Owner publication approval; disclose review limitations]
     H --> I[Publish and clean install / rollback]
     I --> J[Qualified PC upgrade and short health check]
     J --> K[Stop v0.12 development]
@@ -27,7 +27,7 @@ The executable schedule requires 260 formal executions. Rust runs all 60 cases t
 
 Compare the same secure workflow under same-host ABBA with 30 measured executions per source, a fixed fixture, pinned software and verified effects. The ceilings are 425 ms p50 and 525 ms p95. Relative regressions against 8cd32fc on that host must stay at or below 5% p50 and 10% p95. Legacy timings are informational. Require at least 30% actual observation-context token reduction.
 
-Require one-hour continuous 200-cycle soak for each supported mode in the final qualification, with raw RSS/handle/thread evidence, explicit resource-growth review and zero owned leaks. Defer continuous 24/72-hour reliability qualification until dedicated infrastructure and duration-proportional workload exist. Do not equate one-hour success with leak freedom. Document only actually qualified DPI/display scope; unqualified physical routes must be disabled/fail closed where appropriate, not advertised as verified. Retain independent human security review until explicitly amended separately by owner; AI analysis without an independent review of the code is not sign-off.
+Require one-hour continuous 200-cycle soak for each supported mode in the final qualification, with raw RSS/handle/thread evidence, recorded resource-growth analysis and zero owned leaks. Defer continuous 24/72-hour reliability qualification until dedicated infrastructure and duration-proportional workload exist. Do not equate one-hour success with leak freedom. Document only actually qualified DPI/display scope; unqualified physical routes must be disabled/fail closed where appropriate, not advertised as verified. The owner explicitly amended the independent human review requirement on 2026-12-13. AI analysis is not independent human sign-off; disclose its absence and retain the mandatory machine gates.
 
 ## Work packages and stop conditions
 
@@ -38,7 +38,7 @@ Require one-hour continuous 200-cycle soak for each supported mode in the final 
 | 3 Performance | At most one optional Playwright verification read-batching experiment | Compare equal security paths; preserve all visibility/identity/deadline/sensitivity semantics; adopt only if safe and measured improvement, otherwise defer |
 | 4 Formal | Existing runner; seven foreground/Explorer cases, fresh process and independent effect/reset/cleanup evidence | All seven capabilities on both backends, exact scheduled repetitions, no invented conversions from dedicated JUnit totals |
 | 5 Freeze | One clean candidate with final release version metadata | No optional code changes; only demonstrated functional/safety/installation blockers trigger new SHA |
-| 6 Qualify | Same-SHA CI/native, approved formal matrix, paired performance, actual tokenizer, soak/resource review, security, clean installation and compatible rollback | All required evidence verified and bound to SHA; no passing claim from historical results; missing evidence blocks |
+| 6 Qualify | Same-SHA CI/native, approved formal matrix, paired performance, actual tokenizer, soak/resource evidence, security, clean installation and compatible rollback | All required evidence verified and bound to SHA; no passing claim from historical results; missing evidence blocks |
 | 7 Release | Explicit owner authorization, publish exact tested artifact, protected-state backup and upgrade | Published hashes verified, installed version and MCP/tunnel health verified, rollback available; stop |
 
 ## Explicitly out of scope before Stable
@@ -59,8 +59,7 @@ No prior-source success can substitute for this candidate.
 
 The aggregate CLI accepts --release-evidence pointing to a JSON object with
 source_sha, runs (numeric GitHub run IDs keyed by ci, native, platform, packaging,
-pypi, mcpb, formal, soak, measurements), and optionally review (numeric pr and
-review_id). Use --require-release-ready to require every gate rather than only
+pypi, mcpb, formal, soak, measurements), only. Use --require-release-ready to require every gate rather than only
 formal trial certification. The verifier reads GitHub directly with read-only
 gh API requests and checks official repository, exact source, workflow path,
 complete successful required jobs and required nonexpired artifacts. Raw
@@ -72,9 +71,7 @@ line endings. The verifier compares the bytes it parsed with the SHA-256
 digests of authenticated run archives and rechecks their raw members.
 It recomputes both soak summaries from the events and inspects CI JUnit,
 native wheel parity and reproducibility, package manifests, installation
-reports and the Windows and Linux backup/restore proofs. Without a review,
-the job checks the automated gates only and leaves release readiness false.
-With a review the job requires every gate. It cannot publish a release. The report retains the eight parsed input digests and the exact attempts of all nine authenticated workflows. The v0.12.0 Stable publisher requires an explicit owner dispatch on `main` with the reviewed candidate SHA and this fully approved verification run ID, revalidates the report and its underlying evidence, and refuses stale attempts or revoked approval. A commit subject alone cannot publish v0.12.0. Preserve the exact qualified SHA when promoting to `main`; any changed SHA must be requalified. Existing main-push validation and native-wheel provenance remain required.
+reports and the Windows and Linux backup/restore proofs. The job requires every automated release gate. Human review is optional and is not represented as a passing gate. It cannot publish a release. The report retains the eight parsed input digests and the exact attempts of all nine authenticated workflows. The v0.12.0 Stable publisher requires an explicit owner dispatch on `main` with the qualified candidate SHA and this successful authenticated verification run ID, revalidates the report and its underlying evidence, and refuses stale attempts or incomplete evidence. A commit subject alone cannot publish v0.12.0. Preserve the exact qualified SHA when promoting to `main`; any changed SHA must be requalified. Existing main-push validation and native-wheel provenance remain required.
 
 Platform validation creates a synthetic completed job and workflow using the
 v0.11.0 source at `144788c0b6691177ff2ecba8a25e5f542d57210c`. It hashes the
@@ -83,22 +80,17 @@ restores the original bytes into a fresh directory and reopens them under the
 previous runtime. The rehearsal covers these stores and synthetic outputs.
 It does not cover live state, credentials or in-place downgrades.
 
-Independent human review remains required. An authorized independent reviewer
-outside the implementation session should approve the exact candidate PR and
-include the following explicit scope and actual evidence links in the review
-body (replace all placeholders; never use this example as evidence):
+## Owner-amended v0.12.0 publication policy (2026-12-13)
 
-    ComputerPilot-v0.12.0-qualification: <exact SHA>
-    human_review: approved <independent security audit HTTPS link>
-    docs: approved <reviewed documentation HTTPS link>
-    rollback: approved <actual disposable rollback rehearsal HTTPS link>
-    soak_resources: approved <exact GitHub Actions soak run URL>
-
-GitHub review identity is checked for current approval, exact commit and an
-authorized account distinct from the PR author; that is an attestation of the
-reviewer's human judgment, not automated proof of the audit or the referenced
-rehearsal. Reviewers must actually inspect the evidence and be independent.
-Soak continuity alone does not establish acceptable resource growth. Do not
-approve rollback without exercising a compatible backup/restore procedure on
-disposable state. No review or publication approval is created by the automation.
-Explicit owner permission to publish/upgrade remains separate.
+The owner explicitly removed the independent human review prerequisite.
+Manual documentation, soak resource and rollback attestations are no longer
+required. They are not reported as approved. The automated security,
+continuity, raw resource evidence, disposable rollback, installation, formal
+matrix, performance, context and native/CI gates remain mandatory, with all
+nine runs bound to the exact candidate and their current attempts.
+Known resource-growth and documentation limitations must remain visible.
+One-hour soak success does not establish leak freedom. The existing
+synthetic rollback does not cover live state or in-place downgrade.
+Explicit owner-only publication dispatch and exact-source main-push validation
+remain mandatory; neither qualification nor this amendment authorizes an
+unverified release. This amendment applies to v0.12.0, not other release policies.

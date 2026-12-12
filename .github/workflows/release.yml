@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: Exact independently reviewed v0.12.0 SHA already on main
+        description: Exact authenticated v0.12.0 SHA already on main
         type: string
         required: true
       verification_run:
@@ -157,7 +157,7 @@ jobs:
           notes="docs/V${VERSION}-RELEASE-NOTES.md"
           test -s "$notes"
 
-      - name: Require independently approved v0.12.0 exact-source qualification
+      - name: Require authenticated v0.12.0 exact-source qualification
         if: steps.release.outputs.publish == 'true' && steps.release.outputs.version == '0.12.0'
         shell: bash
         env:
