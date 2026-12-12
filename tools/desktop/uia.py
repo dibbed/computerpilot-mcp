@@ -13,7 +13,7 @@ from typing import Any, Protocol, TypeVar, cast
 
 import psutil
 
-from core.errors import ToolError
+from core.errors import NativeUIAFailure, ToolError
 from core.interaction.engine import NotDispatched
 from core.recovery import OPERATION_RECOVERY, native_uia_mutation
 from core.recovery_models import NativeUIATarget
@@ -821,7 +821,7 @@ class UIAutomationService:
         *, verb: str, value: str | None, expected_locator: ElementLocator,
         property_name: str, expected: str, timeout_sec: float,
         interaction_request: tuple[str, str] | None = None,
-        interaction_payload: bytes | None = None,
+        interaction_payload: bytes | None = None, bind_expected_target: bool = False,
     ) -> None:
         """Revalidate native identity, dispatch once, and verify in the same COM apartment."""
         if not OPERATION_RECOVERY.enabled:
@@ -831,7 +831,12 @@ class UIAutomationService:
             guarded = verb in {"focus", "scroll"}
             if guarded:
                 self._check_view_action(window, expected_locator, prepared, verb, property_name, expected)
-            if self._interaction_expected(window, expected_locator, property_name, expected, identity=prepared if guarded else None):
+            elif bind_expected_target:
+                _, expected_identity = self._interaction_target(window, expected_locator)
+                if expected_identity != prepared:
+                    raise NotDispatched("interaction_stale_target", "Expected UIA control identity changed.")
+            identity = prepared if guarded or bind_expected_target else None
+            if self._interaction_expected(window, expected_locator, property_name, expected, identity=identity):
                 raise NotDispatched("interaction_expectation_already_true", "Expected state is already true.")
             element, current = self._interaction_target(window, locator, allow_offscreen_scroll=verb == "scroll")
             if current != prepared:
@@ -844,31 +849,38 @@ class UIAutomationService:
             with native_uia_mutation(
                 operation, current, interaction_request=interaction_request, interaction_payload=interaction_payload,
             ):
-                if verb == "focus":
-                    try:
-                        self._require_foreground(window)
-                    except NotDispatched as exc:
-                        raise RuntimeError("Foreground changed at the dispatch barrier.") from exc
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("Action budget expired at the dispatch barrier.")
-                acknowledged = perform()
-                if guarded and acknowledged is False:
-                    raise RuntimeError("The native UIA provider did not acknowledge the effect.")
-                consecutive = 0
-                while time.monotonic() < deadline:
+                stage = "dispatch"
+                try:
                     if verb == "focus":
                         try:
                             self._require_foreground(window)
                         except NotDispatched as exc:
-                            raise RuntimeError("Foreground changed during focus verification.") from exc
-                    matched = self._interaction_expected(
-                        window, expected_locator, property_name, expected, identity=prepared if guarded else None,
-                    )
-                    consecutive = consecutive + 1 if matched else 0
-                    if consecutive >= 2:
-                        return
-                    time.sleep(.05)
-                raise TimeoutError("Expected UIA transition was not observed.")
+                            raise RuntimeError("Foreground changed at the dispatch barrier.") from exc
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Action budget expired at the dispatch barrier.")
+                    acknowledged = perform()
+                    stage = "verify"
+                    if guarded and acknowledged is False:
+                        raise RuntimeError("The native UIA provider did not acknowledge the effect.")
+                    consecutive = 0
+                    while time.monotonic() < deadline:
+                        if verb == "focus":
+                            try:
+                                self._require_foreground(window)
+                            except NotDispatched as exc:
+                                raise RuntimeError("Foreground changed during focus verification.") from exc
+                        matched = self._interaction_expected(
+                            window, expected_locator, property_name, expected, identity=identity,
+                        )
+                        consecutive = consecutive + 1 if matched else 0
+                        if consecutive >= 2:
+                            return
+                        time.sleep(.05)
+                    raise TimeoutError("Expected UIA transition was not observed.")
+                except Exception as exc:
+                    if isinstance(exc, ToolError) and exc.code == "process_cleanup_incomplete":
+                        raise
+                    raise NativeUIAFailure(stage, exc) from None
 
     def _recovery_target(self, element: Any, values: dict[str, Any]) -> NativeUIATarget:
         pid = values.get("_window_pid") or None

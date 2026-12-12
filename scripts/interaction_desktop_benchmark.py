@@ -115,7 +115,7 @@ def legacy(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any]:
 
 
 async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any]:
-    from core.errors import ToolError
+    from core.errors import ToolError, valid_native_uia_diagnostic
     from core.interaction.actions import ActionReceipt, ActionRequest, Expectation
     from core.interaction.models import DesktopLaunch, Locator
     from core.interaction.native import native_engine
@@ -129,13 +129,16 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
     def measured(call: Any, **kw: Any) -> Any:
         start = time.perf_counter()
         code = None
+        diagnostic = None
         try:
             return original(call, **kw)
         except ToolError as exc:
             code = exc.code if exc.code.isascii() and exc.code.replace("_", "").isalnum() and len(exc.code) <= 100 else "unclassified"
+            diagnostic = exc.hint if valid_native_uia_diagnostic(exc.hint) else None
             raise
         finally:
-            calls.append({"kind": call.kind, "wall_ms": (time.perf_counter() - start) * 1000, "error": code})
+            calls.append({"kind": call.kind, "wall_ms": (time.perf_counter() - start) * 1000,
+                          "error": code, "diagnostic": diagnostic})
 
     interaction_worker.call_worker = measured
     output = root / "effect.txt"

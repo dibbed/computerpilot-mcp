@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal, cast
 
 from pydantic import Field, TypeAdapter, ValidationError
 
-from core.errors import ToolError
+from core.errors import NativeUIAFailure, ToolError, valid_native_uia_diagnostic
 from core.interaction.actions import ActionReceipt, ActionRequest, Expectation
 from core.interaction.engine import NotDispatched
 from core.interaction.models import Contract, DesktopAttach, ExplorerAttach, UINode
@@ -168,9 +168,12 @@ def call_worker(call: WorkerCall, *, timeout_sec: float = _READ_TIMEOUT) -> Any:
         try:
             stdout, _ = proc.process.communicate(payload, timeout=max(0.001, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            raise ToolError("interaction_uia_worker_timeout", "Owned UIA worker exceeded its deadline.") from None
+            raise ToolError("interaction_uia_worker_timeout", "Owned UIA worker exceeded its deadline.",
+                            hint="native_uia_worker_timeout_hr_none") from None
         if proc.returncode != 0:
-            raise ToolError("interaction_uia_worker_failed", "Owned UIA worker exited without a valid result.")
+            code = proc.returncode
+            diagnostic = f"native_uia_worker_exit_{code & 0xffffffff:08x}" if type(code) is int else None
+            raise ToolError("interaction_uia_worker_failed", "Owned UIA worker exited without a valid result.", hint=diagnostic)
         if len(stdout) > _MAX_RESPONSE or time.monotonic() >= deadline:
             raise ToolError("interaction_uia_worker_timeout", "UIA worker response exceeded the execution budget.")
     finally:
@@ -186,7 +189,10 @@ def call_worker(call: WorkerCall, *, timeout_sec: float = _READ_TIMEOUT) -> Any:
             raise ValueError
         if reply.get("ok") is True and set(reply) == {"ok", "value"}:
             return reply["value"]
-        if set(reply) != {"ok", "code", "not_dispatched"} or reply["ok"] is not False:
+        if set(reply) not in ({"ok", "code", "not_dispatched"}, {"ok", "code", "not_dispatched", "diagnostic"}) or reply["ok"] is not False:
+            raise ValueError
+        diagnostic = reply.get("diagnostic")
+        if "diagnostic" in reply and not valid_native_uia_diagnostic(diagnostic):
             raise ValueError
         code = reply["code"]
         if not isinstance(code, str) or not code.isascii() or not code.replace("_", "").isalnum() or len(code) > 100:
@@ -200,7 +206,7 @@ def call_worker(call: WorkerCall, *, timeout_sec: float = _READ_TIMEOUT) -> Any:
         "Windows process or window identity changed." if code == "interaction_stale_surface"
         else "Native UIA worker rejected the operation: " + code
     )
-    raise cls(code, message)
+    raise cls(code, message, hint=diagnostic) if cls is ToolError else cls(code, message)
 
 
 def _execute(call: WorkerCall) -> Any:
@@ -264,9 +270,12 @@ def main() -> int:
             value = _execute(call)
         reply = {"ok": True, "value": value}
     except ToolError as exc:
-        reply = {"ok": False, "code": exc.code, "not_dispatched": isinstance(exc, NotDispatched)}
-    except Exception:
-        reply = {"ok": False, "code": "interaction_uia_worker_failed", "not_dispatched": False}
+        diagnostic = exc.hint if valid_native_uia_diagnostic(exc.hint) else NativeUIAFailure("worker", exc).diagnostic
+        reply = {"ok": False, "code": exc.code, "not_dispatched": isinstance(exc, NotDispatched),
+                 "diagnostic": diagnostic}
+    except Exception as exc:
+        failure = NativeUIAFailure("worker", exc)
+        reply = {"ok": False, "code": failure.code, "not_dispatched": False, "diagnostic": failure.diagnostic}
     encoded = json.dumps(reply, ensure_ascii=False, allow_nan=False).encode("utf-8")
     if len(encoded) > _MAX_RESPONSE:
         return 2

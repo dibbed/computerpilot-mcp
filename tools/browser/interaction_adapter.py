@@ -88,38 +88,55 @@ async def _ancestors_match(locator: Any, ancestors: tuple[str, ...] | None, time
     return isinstance(actual, list) and tuple(actual) == ancestors
 
 
-async def _matches_expected(page: Any, expected: Expectation, timeout_ms: int, held: Any = None) -> bool:
+async def _matches_held_expected(page: Any, expected: Expectation, held: Any) -> bool:
+    """Verify on the exact held input, not a locator that can migrate to a clone."""
     locator = _locator(page, expected.locator)
-    if held is None:
-        count = await locator.count()
-        if count > 1:
-            raise NotDispatched("interaction_ambiguous_expectation", "Expected state locator is ambiguous.")
-        if count == 0 or not await locator.is_visible():
-            return False
-        if not await _ancestors_match(locator, expected.locator.ancestors, timeout_ms):
-            return False
+    probe = await locator.evaluate_all(
+        "(elements, held) => [elements.length, elements.length === 1 && "
+        "elements[0] === held && held.isConnected, (" + ANCESTOR_IDS_JS + ")(held)]", held,
+    )
+    if not isinstance(probe, list) or len(probe) != 3 or type(probe[0]) is not int:
+        raise NotDispatched("interaction_stale_target", "Expected control identity could not be established.")
+    if probe[0] > 1:
+        raise NotDispatched("interaction_ambiguous_expectation", "Expected state locator is ambiguous.")
+    if probe[0] != 1 or probe[1] is not True:
+        raise NotDispatched("interaction_stale_target", "Expected control no longer refers to the approved element.")
+    if expected.locator.ancestors is not None and (
+        not isinstance(probe[2], list) or tuple(probe[2]) != expected.locator.ancestors
+    ):
+        raise NotDispatched("interaction_stale_target", "Expected control ancestry changed.")
+    if not await held.is_visible():
+        return False
+    # ElementHandle read methods differ from Locator: get_attribute and
+    # is_checked take no timeout keyword. The enclosing wait_for bounds this
+    # whole probe; use the existing Playwright read semantics.
+    kind = await held.get_attribute("type")
+    if expected.property == "value":
+        if kind == "password":
+            raise NotDispatched("interaction_sensitive_value", "Password verification is not available.")
+        actual = await held.input_value()
+    elif expected.property == "checked":
+        if kind not in {"checkbox", "radio"}:
+            raise NotDispatched("interaction_expectation_unsupported", "Checked state requires a native checkbox or radio.")
+        actual = "true" if await held.is_checked() else "false"
     else:
-        # A same-control value/checked predicate cannot migrate to a clone.
-        # Verify exact locator cardinality, held node identity and ancestry in
-        # one read. Read the actual property on the held element, not a locator
-        # that could re-resolve to a replacement between protocol calls.
-        probe = await asyncio.wait_for(locator.evaluate_all(
-            "(elements, held) => [elements.length, elements.length === 1 && "
-            "elements[0] === held && held.isConnected, (" + ANCESTOR_IDS_JS + ")(held)]", held,
-        ), timeout=timeout_ms / 1000)
-        if not isinstance(probe, list) or len(probe) != 3 or type(probe[0]) is not int:
-            raise NotDispatched("interaction_stale_target", "Expected control identity could not be established.")
-        if probe[0] > 1:
-            raise NotDispatched("interaction_ambiguous_expectation", "Expected state locator is ambiguous.")
-        if probe[0] != 1 or probe[1] is not True:
-            raise NotDispatched("interaction_stale_target", "Expected control no longer refers to the approved element.")
-        if expected.locator.ancestors is not None and (
-            not isinstance(probe[2], list) or tuple(probe[2]) != expected.locator.ancestors
-        ):
-            raise NotDispatched("interaction_stale_target", "Expected control ancestry changed.")
-        if not await held.is_visible():
-            return False
-        locator = held
+        raise NotDispatched("interaction_expectation_unsupported", "Unsupported held-control predicate.")
+    if not await held.evaluate("(el) => el.isConnected"):
+        raise NotDispatched("interaction_stale_target", "Expected control was detached during verification.")
+    return bool(actual == expected.equals)
+
+
+async def _matches_expected(page: Any, expected: Expectation, timeout_ms: int, held: Any = None) -> bool:
+    if held is not None:
+        return await asyncio.wait_for(_matches_held_expected(page, expected, held), timeout=timeout_ms / 1000)
+    locator = _locator(page, expected.locator)
+    count = await locator.count()
+    if count > 1:
+        raise NotDispatched("interaction_ambiguous_expectation", "Expected state locator is ambiguous.")
+    if count == 0 or not await locator.is_visible():
+        return False
+    if not await _ancestors_match(locator, expected.locator.ancestors, timeout_ms):
+        return False
     if expected.property == "value":
         if await locator.get_attribute("type", timeout=timeout_ms) == "password":
             raise NotDispatched("interaction_sensitive_value", "Password verification is not available.")
@@ -154,10 +171,6 @@ async def _matches_expected(page: Any, expected: Expectation, timeout_ms: int, h
         actual = "true" if in_view else "false"
     else:
         raise NotDispatched("interaction_expectation_unsupported", "Unsupported browser state predicate.")
-    if held is not None and not await asyncio.wait_for(
-        held.evaluate("(el) => el.isConnected"), timeout=timeout_ms / 1000,
-    ):
-        raise NotDispatched("interaction_stale_target", "Expected control was detached during verification.")
     return bool(actual == expected.equals)
 
 

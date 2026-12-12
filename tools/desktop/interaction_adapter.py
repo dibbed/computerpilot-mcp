@@ -564,12 +564,17 @@ class DesktopInteractionDriver:
                 interaction_payload=request.model_dump_json().encode("utf-8"),
             )
             return
+        same_control_property = {
+            "fill": "value", "clear": "value", "select": "selected", "toggle": "checked",
+            "expand": "expanded", "collapse": "expanded",
+        }.get(request.verb)
         self.service.interaction_dispatch(
             window,
             locator,
             prepared,
             verb="fill" if request.verb == "clear" else request.verb,
             value="" if request.verb == "clear" else request.value,
+            bind_expected_target=request.expected.property == same_control_property and request.expected.locator.matches(node),
             expected_locator=_element(request.expected.locator),
             property_name=request.expected.property,
             expected=request.expected.equals,

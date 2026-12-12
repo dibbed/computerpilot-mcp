@@ -131,3 +131,52 @@ def test_correlated_native_failure_stage_is_durable_without_replay(
     assert replay["uncertain_reason"] == "native_uia_verify_timeout_hr_none"
     assert "private UI" not in (tmp_path / "journal.jsonl").read_text(encoding="utf-8")
     assert "private UI" not in str(error.value)
+
+
+@pytest.mark.parametrize("bind", [True, False])
+def test_desktop_effect_identity_distinguishes_same_control_and_independent_oracle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bind: bool,
+) -> None:
+    from contextlib import nullcontext
+
+    from core import recovery
+    from core.recovery_models import NativeUIATarget
+    from tools.desktop import uia
+
+    journal = recovery.OperationRecoveryJournal()
+    journal.configure(tmp_path / "journal.jsonl", "fixture")
+    monkeypatch.setattr(recovery, "OPERATION_RECOVERY", journal)
+    monkeypatch.setattr(uia, "OPERATION_RECOVERY", journal)
+    monkeypatch.setattr(uia, "desktop_input_admission", lambda **kwargs: nullcontext())
+    target = NativeUIATarget(pid=os.getpid(), process_created=psutil.Process().create_time(),
+                             window_handle=1, element_runtime_id=(42, 1))
+    service = uia.UIAutomationService(backend=object())  # type: ignore[arg-type]
+    writes: list[str] = []
+    observed: list[NativeUIATarget | None] = []
+    monkeypatch.setattr(service, "_interaction_target", lambda *args, **kwargs: (object(), target))
+    monkeypatch.setattr(service, "_interaction_pattern_action", lambda *args: ("ui_set_value", lambda: writes.append("one")))
+
+    def verify(*args: Any, identity: NativeUIATarget | None = None) -> bool:
+        observed.append(identity)
+        # An independently named oracle can legitimately show the effect.
+        # A same-control oracle must reject a replacement runtime ID.
+        return bool(writes) and identity is None
+
+    monkeypatch.setattr(service, "_interaction_expected", verify)
+    request = dict(verb="fill", value="fixture", expected_locator=uia.ElementLocator(automation_id="fixture"),
+                   property_name="value", expected="fixture", timeout_sec=.4, bind_expected_target=bind,
+                   interaction_request=("fixture", "effect-identity"), interaction_payload=b"synthetic request")
+    def dispatch() -> None:
+        service.interaction_dispatch(uia.WindowLocator(handle=1), uia.ElementLocator(automation_id="fixture"),
+                                     target, **request)  # type: ignore[arg-type]
+    if bind:
+        with pytest.raises(ToolError) as error:
+            dispatch()
+        assert error.value.code == "operation_outcome_uncertain"
+        assert all(item == target for item in observed)
+    else:
+        dispatch()
+        assert all(item is None for item in observed)
+    replay = journal.interaction_replay("fixture", "effect-identity", b"synthetic request")
+    assert replay is not None and replay["state"] == ("uncertain" if bind else "succeeded")
+    assert writes == ["one"]

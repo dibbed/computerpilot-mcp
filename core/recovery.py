@@ -22,7 +22,7 @@ from typing import Any, Literal, TypeVar
 
 import psutil
 
-from core.errors import ToolError
+from core.errors import NativeUIAFailure, ToolError
 from core.file_lock import exclusive_file_lock
 from core.interaction_identity import action_digest, journal_key, key_id
 from core.recovery_models import (
@@ -2473,7 +2473,10 @@ def native_uia_mutation(
             except BaseException as exc:
                 if owned or dispatched:
                     try:
-                        OPERATION_RECOVERY.finish(handle, known_result="raised")
+                        if dispatched and handle is not None and handle.interaction_protocol == 2 and isinstance(exc, NativeUIAFailure):
+                            OPERATION_RECOVERY.mark_uncertain(handle, exc.diagnostic)
+                        else:
+                            OPERATION_RECOVERY.finish(handle, known_result="raised")
                     except Exception:
                         pass  # A durable may_dispatch checkpoint remains unresolved if storage fails.
                 if isinstance(exc, ToolError) and exc.code == "process_cleanup_incomplete":
@@ -2481,7 +2484,7 @@ def native_uia_mutation(
                 if dispatched and handle is not None and isinstance(exc, Exception):
                     raise ToolError(
                         "operation_outcome_uncertain", "The UIA effect may have completed; do not replay it.",
-                        hint=f"Inspect recovery operation {handle.operation_id}.",
+                        hint=exc.diagnostic if isinstance(exc, NativeUIAFailure) else f"Inspect recovery operation {handle.operation_id}.",
                     ) from None
                 raise
 
