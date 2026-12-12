@@ -75,6 +75,38 @@ def _save_command(hwnd: int) -> int:
     return int(command)
 
 
+def _process_image(pid: int) -> str:
+    """Read the exact Win32 image path without NT-device path conversion."""
+    api = _windows_dll("kernel32")
+    api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    api.OpenProcess.restype = wintypes.HANDLE
+    api.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+    ]
+    api.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    api.CloseHandle.argtypes = [wintypes.HANDLE]
+    api.CloseHandle.restype = wintypes.BOOL
+    winerror = getattr(ctypes, "WinError", None)
+    last_error = getattr(ctypes, "get_last_error", None)
+    if winerror is None or last_error is None:
+        raise OSError("Windows process query API unavailable.")
+    handle = api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        raise winerror(last_error())
+    try:
+        # Windows extended path bound, including the terminating NUL.
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buffer))
+        if not api.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            raise winerror(last_error())
+        if not 0 < size.value < len(buffer) or len(buffer.value) != size.value:
+            raise OSError("Invalid process image path length.")
+        return buffer.value
+    finally:
+        if not api.CloseHandle(handle):
+            raise winerror(last_error())
+
+
 def _identity(target: NativeUIATarget) -> Path:
     import win32gui
     import win32process
@@ -93,11 +125,12 @@ def _identity(target: NativeUIATarget) -> Path:
         if created != target.process_created:
             raise NotDispatched("interaction_save_scope", "Exact classic Notepad process identity is required.")
         stage = "process_exe"
-        actual_exe = Path(process.exe()).resolve(strict=True)
+        actual_exe = Path(_process_image(target.pid)).resolve(strict=True)
         stage = "window"
         if (
             actual_exe != exe or len(argv) != 2 or not win32gui.IsWindow(target.window_handle)
             or win32process.GetWindowThreadProcessId(target.window_handle)[1] != target.pid
+            or psutil.Process(target.pid).create_time() != target.process_created
         ):
             raise NotDispatched("interaction_save_scope", "Exact classic Notepad process identity is required.")
         stage = "path"

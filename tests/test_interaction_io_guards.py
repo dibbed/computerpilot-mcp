@@ -114,6 +114,7 @@ def test_save_identity_preserves_exact_failure_boundary(
         create_time=fail if stage == "creation_time" else lambda: 10.0,
     )
     monkeypatch.setattr(notepad.psutil, "Process", lambda pid: process)
+    monkeypatch.setattr(notepad, "_process_image", lambda pid: process.exe())
     monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(IsWindow=lambda h: True,
                         GetWindowText=lambda h: "fixture.txt - Notepad"))
     monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(GetWindowThreadProcessId=lambda h: (1, 10)))
@@ -125,3 +126,51 @@ def test_save_identity_preserves_exact_failure_boundary(
     assert "private diagnostic" not in str(exc.value)
     if stage != "system_exe":
         assert exc.value.code.endswith("_win299")
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native process image API")
+def test_native_process_image_matches_real_executable() -> None:
+    import os
+
+    import psutil
+
+    assert Path(notepad._process_image(os.getpid())).resolve(strict=True) == Path(psutil.Process().exe()).resolve(strict=True)
+
+
+def test_native_image_query_uses_limited_rights_and_closes_handle(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    opened: list[tuple[int, bool, int]] = []
+    closed: list[int] = []
+
+    class Function:
+        def __init__(self, func: Any) -> None:
+            self.func = func
+
+        def __call__(self, *args: Any) -> Any:
+            return self.func(*args)
+
+    def open_process(rights: int, inherit: bool, pid: int) -> int:
+        opened.append((rights, inherit, pid))
+        return 42
+
+    def query(handle: int, flags: int, buffer: Any, size: Any) -> bool:
+        assert handle == 42 and flags == 0
+        buffer.value = r"C:\\Windows\\System32\\notepad.exe"
+        size._obj.value = len(buffer.value)
+        return True
+
+    def close(handle: int) -> bool:
+        closed.append(handle)
+        return True
+
+    api = SimpleNamespace(OpenProcess=Function(open_process), QueryFullProcessImageNameW=Function(query),
+                          CloseHandle=Function(close))
+    monkeypatch.setattr(notepad, "_windows_dll", lambda name: api)
+    assert notepad._process_image(10) == r"C:\\Windows\\System32\\notepad.exe"
+    assert opened == [(0x1000, False, 10)] and closed == [42]
+    api.QueryFullProcessImageNameW = Function(lambda *args: False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    monkeypatch.setattr(ctypes, "WinError", lambda code: OSError(code, "synthetic"), raising=False)
+    with pytest.raises(OSError):
+        notepad._process_image(10)
+    assert closed == [42, 42]

@@ -44,3 +44,22 @@ A synthetic OCR comparison uses the same fixed PNG, 15-second budget and native 
 Local changed-source native suite: Python 23/23, Rust 23/23, no skips. Guard/deadline group 19/19, Ruff, mypy and complexity budget passed. Existing pytest cache_dir configuration warning remains. No host configuration or production runtime was changed.
 
 Review of raw 964ef7a soak samples by 50-cycle quarters: final quarter root RSS slopes +6.63 MB/hour Python and +6.43 MB/hour Rust; handle slopes +5.67/hour and +12.00/hour. Root threads were approximately flat in the final quarter. These shorter window slopes differ from the full post-warmup estimates and still do not prove a plateau. Separate browser and desktop workloads before attributing growth to a particular subsystem.
+
+
+## Third follow-up: Win32 image path and managed OCR stream
+
+Hosted d446a3e run 48957361596: Python baseline 6/12, reduced worker 3/12. Each reduced-worker Notepad save failed at interaction_save_identity_process_exe_win3 before dispatch, with unchanged independent file bytes. Rust's apartment diagnostic exceeded the outer 100-second probe timeout before collecting its full matrix. Both COM apartments showed timeouts at native stream construction; changing apartment alone is not a supported fix.
+
+The direct Win32 QueryFullProcessImageNameW API returns a Win32 path using PROCESS_QUERY_LIMITED_INFORMATION (0x1000), avoiding psutil's native-device-path conversion. The replacement still resolves the path strictly and checks the exact system executable, command line, HWND and process creation time, including a fresh creation-time read after the image query. No fallback to a weaker identity, new permission or approval bypass. Hosted confirmation remains required because the preceding failure code could also involve strict path resolution. Reference: https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew.
+
+Compared public implementations: PowerToys AdvancedPaste OcrHelpers uses SoftwareBitmap and WinRT recognition; PsOCRCapture uses the managed WindowsRuntimeStreamExtensions.AsRandomAccessStream adapter. Official adapter reference: https://learn.microsoft.com/en-us/dotnet/api/system.io.windowsruntimestreamextensions.asrandomaccessstream?view=netframework-4.8 . The synthetic comparison retains STA, the existing worker, native job ownership, decoder, output matching and 15-second deadline. WinRT/managed/managed/WinRT local times 0.375/0.375/0.344/0.344s; four exact matches, no truncation. No production OCR implementation change. The outer hosted experiment timeout is 180s so cleanup overhead can be recorded; this is not an increase to any individual action or OCR budget.
+
+Local new regression: both native image tests failed before implementation, then 13/13 guard tests passed. Real native suite 25/25 per backend, zero failures or skips; Ruff, mypy and complexity budget passed. Existing pytest cache_dir configuration warning remains.
+
+Separate short resource diagnostic on d446a3e: Browser completed 20 cycles, root handles 263 at cycles 5/10/15/20, 255 after shutdown, no remaining child generations. Desktop diagnostic stopped at cycle 5 after a click precondition was already true and the independent synthetic file matched. The engine correctly rejected dispatch (interaction_expectation_already_true); the source of the preceding effect is not established. Do not retry or credit the failed run as successful. A separate non-activating owned fixture diagnostic on the changed worktree (source used for this commit) completed all 20 new cycles with exactly one recorded click each, no remaining child generations. Root handles at cycles 5/10/15/20 were 262/272/272/274; after GC and shutdown they remained 274. Root RSS was 79,126,528 bytes at cycle 5 and 79,953,920 at cycle 20. This isolates short-term resource growth to the desktop diagnostic but does not establish a leak or prove that focus caused the earlier effect. The modified fixture and results are local diagnostic evidence, not formal soak or exact-clean-SHA qualification. No personal window contents or external application accounts were involved.
+
+Sources for architectural comparison, not vendored implementations:
+- https://github.com/microsoft/PowerToys/blob/main/src/modules/AdvancedPaste/AdvancedPaste/Helpers/OcrHelpers.cs
+- https://github.com/daijro/PsOCRCapture/blob/main/PsOCRCapture.ps1
+- https://github.com/FlaUI/FlaUI
+- https://github.com/pywinauto/pywinauto

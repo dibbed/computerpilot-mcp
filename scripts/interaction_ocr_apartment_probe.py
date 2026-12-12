@@ -1,6 +1,7 @@
 """Synthetic, read-only OCR apartment comparison; not a release qualification."""
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import os
@@ -15,7 +16,7 @@ from core.errors import ToolError
 from core.interaction import vision
 
 
-def run() -> list[dict[str, Any]]:
+def run(compare_stream: bool = False) -> list[dict[str, Any]]:
     if os.name != "nt":
         raise RuntimeError("The synthetic OCR probe requires Windows.")
     image = Image.new("RGB", (600, 180), "white")
@@ -28,13 +29,29 @@ def run() -> list[dict[str, Any]]:
     original = vision.spawn_owned_process
     rows: list[dict[str, Any]] = []
     # ABBA order reduces simple warm-up/order confounding. Each worker is fresh.
-    for apartment in ("Sta", "Mta", "Mta", "Sta"):
-        def launch(command: Any, *, mode: str = apartment, **kwargs: Any) -> Any:
-            return original([command[0], "-" + mode, *command[1:]], **kwargs)
+    modes = ("winrt", "managed", "managed", "winrt") if compare_stream else ("Sta", "Mta", "Mta", "Sta")
+    baseline = vision._OCR_SCRIPT
+    managed = baseline
+    if compare_stream:
+        start = baseline.index("Stage 'stream'")
+        end = baseline.index("Stage 'decode'", start)
+        # Compare Microsoft's managed MemoryStream adapter without writing an image
+        # to disk. Keep the same decoder, engine, bounds, timeout and job ownership.
+        managed = baseline[:start] + (
+            "Stage 'stream'\n"
+            "$memory=[System.IO.MemoryStream]::new($bytes,$false)\n"
+            "$stream=[System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($memory)\n"
+            "$stream.Seek(0)\n"
+        ) + baseline[end:]
+        managed = managed.replace("$stream.Dispose()", "$stream.Dispose()\n$memory.Dispose()")
+    for mode in modes:
+        def launch(command: Any, *, apartment: str = "Sta" if compare_stream else mode, **kwargs: Any) -> Any:
+            return original([command[0], "-" + apartment, *command[1:]], **kwargs)
 
         started = time.monotonic()
-        row: dict[str, Any] = {"apartment": apartment, "iteration": len(rows) + 1}
-        with patch.object(vision, "spawn_owned_process", launch):
+        row: dict[str, Any] = {"stream" if compare_stream else "apartment": mode, "iteration": len(rows) + 1}
+        script = managed if mode == "managed" else baseline
+        with patch.object(vision, "spawn_owned_process", launch), patch.object(vision, "_OCR_SCRIPT", script):
             try:
                 matches, truncated = vision.WindowsOCR._recognize(png, crop, "APPLY FIXTURE", 15)
                 row.update(ok=len(matches) == 1 and not truncated, matches=len(matches), truncated=truncated)
@@ -50,4 +67,6 @@ def run() -> list[dict[str, Any]]:
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-stream", action="store_true")
+    run(parser.parse_args().compare_stream)
