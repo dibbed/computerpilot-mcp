@@ -350,7 +350,7 @@ def test_measurement_gates_require_exact_source_and_recompute_raw_values(tmp_pat
         "performance": False, "context": False,
     }
     source = {"baseline": manifest["performance_baseline_sha"], "candidate": before["head"]}
-    summary = {"source": source, "run_id": "1", "runner_os": "Windows",
+    summary: dict[str, Any] = {"source": source, "run_id": "1", "runner_os": "Windows",
                "order": ["baseline", "candidate", "candidate", "baseline"], "reports": {}}
     for index, name in enumerate(summary["order"]):
         report = {"scope": "same_checkout_legacy_vs_unified_browser_only", "source_sha": source[name],
