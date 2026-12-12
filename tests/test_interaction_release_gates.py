@@ -1,6 +1,10 @@
 """External gate verification must fail closed on stale or incomplete evidence."""
 from __future__ import annotations
 
+import hashlib
+import io
+import json
+import zipfile
 from typing import Any
 
 import pytest
@@ -10,9 +14,87 @@ from scripts.interaction_release_gates import REPO, WORKFLOWS, validate_release_
 SHA = "a" * 40
 
 
-def _fixture() -> tuple[dict[str, Any], dict[str, Any]]:
+def _raw_files(key: str, name: str, run_id: int, inputs: set[str]) -> dict[str, bytes]:
+    if key == "native":
+        parity = b'{"runtime_opt_in_verified":true,"verification":{"span_cases":10}}'
+        return {"native-acceptance.json": json.dumps({"source_commit": SHA, "output_parity": True}).encode(),
+                "native-parity-311.json": parity, "native-parity-312.json": parity}
+    if key in {"pypi", "mcpb"}:
+        wheel = key == "pypi"
+        report = {"ok": True, "source_commit": SHA, "wheel_sha256" if wheel else "sha256": hashlib.sha256(b"package").hexdigest()}
+        return {"package.whl" if wheel else "package.mcpb": b"package",
+                "verification.json" if wheel else "bundle-verification.json": json.dumps(report).encode()}
+    if key == "soak":
+        from test_interaction_soak_validation import rows
+
+        from scripts.interaction_continuous_soak import resource_summary
+        from scripts.interaction_soak_evidence import validate
+
+        records = rows()
+        records[0]["resource_schema"] = records[-1]["resource_schema"] = 2
+        backend = name.split("-")[2]
+        if backend == "python":
+            records[-1]["backend"] = {"mode": "python", "state": "disabled", "selected": "python"}
+        for row in records[1:-1]:
+            row.update(root_rss_bytes=500, root_handles=10, root_cpu_seconds=0.0)
+        records[-1]["resources"] = resource_summary([r for r in records if r["kind"] == "cycle"],
+                                                    [r for r in records if r["kind"] == "heartbeat"])
+        events = b"\n".join(json.dumps(r).encode() for r in records)
+        result = validate(records, source_sha=SHA, backend=backend, hours=1)
+        result["events_sha256"] = hashlib.sha256(events).hexdigest()
+        return {"events.jsonl": events, "validation.json": json.dumps(result).encode()}
+    if key == "formal":
+        formal: dict[str, Any] = {"before": {"head": SHA}, "source_clean": True, "source_unchanged_during_run": True}
+        if "aggregate" in name:
+            formal.update(formal_trials_certified=True, passed_trials=180, release_gates={"both_backends": True})
+            return {"formal-report.json": json.dumps(formal).encode()}
+        scope = "dedicated-foreground" if "foreground" in name else "dedicated-explorer" if "explorer" in name else "non-foreground"
+        digest = hashlib.sha256(b"observed").hexdigest()
+        formal.update(scope=scope, backend_requested="python" if "python" in name else "rust", executed={"trial_records": [{
+            "log_path": "000.log", "evidence_path": "trial.json", "log_sha256": digest, "junit_sha256": digest, "evidence_sha256": digest,
+        }]})
+        raw = json.dumps(formal).encode()
+        inputs.add(hashlib.sha256(raw).hexdigest())
+        return {"cp-interaction-formal/" + k: v for k, v in
+                {"formal-report.json": raw, "000.log": b"observed", "000.xml": b"observed", "trial.json": b"observed"}.items()}
+    if "paired-performance" in name:
+        files = {f"{i}-{source}.json": b"sample" for i, source in enumerate(("baseline", "candidate", "candidate", "baseline"))}
+        files["summary.json"] = json.dumps({"run_id": str(run_id), "reports": {
+            k: hashlib.sha256(v).hexdigest() for k, v in files.items()}}).encode()
+        inputs.add(hashlib.sha256(files["summary.json"]).hexdigest())
+        return files
+    if "model-context" in name:
+        inputs.add(hashlib.sha256(b"context").hexdigest())
+        return {"fixtures/context-bench.json": b"context", "fixtures/model-evidence.json": b'{"cleanup":true}',
+                "junit.xml": b'<testsuites><testsuite tests="2" errors="0" failures="0" skipped="0">'
+                             b'<testcase/><testcase/></testsuite></testsuites>'}
+    if "desktop-reproduction" in name:
+        return _desktop_files()
+    return {"cp-final-osv.json": b'{"package_count":1,"results":[{"advisory_ids":[]}]}'}
+
+
+def _desktop_files() -> dict[str, bytes]:
+    from scripts.interaction_backend_benchmark import pair_order
+
+    pairs = []
+    for i in range(31):
+        seed = f"cp-pair-{i:03d}"
+        record: dict[str, Any] = {"index": i, "warmup_pair": i == 0, "order": pair_order(i)}
+        for mode in pair_order(i):
+            item = {"effect_verified": True, "cleanup": True, "effect_value": seed, "total_ms": 3, "open_observe_ms": 1,
+                    "act_verify_ms": 1, "snapshot_bytes": 4, "peak_sampled_tree_rss_bytes": 1000, "sampled_tree_cpu_sec": 1,
+                    "event_loop_lag_p95_ms": 1}
+            status = {"selected": mode, "mode": mode, "state": "active" if mode == "rust" else "disabled"}
+            record[mode] = {"seed": seed, "backend": status, "invocations": [item, item]}
+        pairs.append(record)
+    report = {"source": {"head": SHA}, "source_stable": True, "workload": "desktop", "samples": pairs}
+    return {"report.json": json.dumps(report).encode(), "pairs.jsonl": b"\n".join(json.dumps(r).encode() for r in pairs)}
+
+
+def _fixture() -> tuple[dict[str, Any], dict[str, Any], set[str]]:
     data: dict[str, Any] = {"source_sha": SHA, "runs": {key: index for index, key in enumerate(WORKFLOWS, 1)}}
     responses: dict[str, Any] = {}
+    inputs: set[str] = set()
     for key, run_id in data["runs"].items():
         spec = WORKFLOWS[key]
         base = f"repos/{REPO}/actions/runs/{run_id}"
@@ -21,7 +103,17 @@ def _fixture() -> tuple[dict[str, Any], dict[str, Any]]:
                            "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO}}
         jobs = [{"name": name, "status": "completed", "conclusion": "success"} for name in sorted(spec.jobs)]
         responses[f"{base}/attempts/1/jobs?per_page=100"] = {"total_count": len(jobs), "jobs": jobs}
-        artifacts = [{"name": name.format(attempt=1), "expired": False, "size_in_bytes": 100} for name in spec.artifacts]
+        artifacts = []
+        for i, template in enumerate(spec.artifacts):
+            name, artifact_id = template.format(attempt=1), run_id * 100 + i
+            stream = io.BytesIO()
+            with zipfile.ZipFile(stream, "w") as archive:
+                for path, content in _raw_files(key, name, run_id, inputs).items():
+                    archive.writestr(path, content)
+            data_zip = stream.getvalue()
+            responses[f"repos/{REPO}/actions/artifacts/{artifact_id}/zip"] = data_zip
+            artifacts.append({"id": artifact_id, "name": name, "expired": False, "size_in_bytes": len(data_zip),
+                              "digest": "sha256:" + hashlib.sha256(data_zip).hexdigest(), "workflow_run": {"id": run_id, "head_sha": SHA}})
         responses[f"{base}/artifacts?per_page=100"] = {"total_count": len(artifacts), "artifacts": artifacts}
     pr = f"repos/{REPO}/pulls/123"
     responses[pr] = {"head": {"sha": SHA, "repo": {"full_name": REPO}}, "user": {"login": "implementer"}}
@@ -33,22 +125,22 @@ def _fixture() -> tuple[dict[str, Any], dict[str, Any]]:
     responses[f"{pr}/reviews?per_page=100"] = [{"id": 9, "commit_id": SHA, "state": "APPROVED",
                                               "user": {"login": "independent-reviewer", "type": "User"},
                                               "author_association": "COLLABORATOR", "body": body}]
-    return data, responses
+    return data, responses, inputs
 
 
 def test_machine_runs_do_not_substitute_for_independent_review() -> None:
-    data, api = _fixture()
-    result = validate_release_evidence(data, SHA, fetch=api.__getitem__)
+    data, api, inputs = _fixture()
+    result = validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
     assert result["formal_run"] and result["measurements_run"]
     assert result["ci"] and result["native"] and result["installation"] and result["security"]
     assert not any(result[key] for key in ("soak", "docs", "rollback", "human_review"))
     data["review"] = {"pr": 123, "review_id": 9}
-    assert all(validate_release_evidence(data, SHA, fetch=api.__getitem__).values())
+    assert all(validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs).values())
 
 
 @pytest.mark.parametrize("attack", ["stale", "wrong_workflow", "missing_job", "expired_artifact", "self_review", "stale_review"])
 def test_external_evidence_rejects_wrong_identity_or_missing_proof(attack: str) -> None:
-    data, api = _fixture()
+    data, api, inputs = _fixture()
     base = f"repos/{REPO}/actions/runs/{data['runs']['formal']}"
     if attack == "stale":
         api[base]["head_sha"] = "b" * 40
@@ -68,17 +160,49 @@ def test_external_evidence_rejects_wrong_identity_or_missing_proof(attack: str) 
         else:
             review["commit_id"] = "b" * 40
     with pytest.raises(ValueError):
-        validate_release_evidence(data, SHA, fetch=api.__getitem__)
+        validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
 
 
 def test_caller_cannot_supply_a_boolean_or_unbound_review() -> None:
-    data, api = _fixture()
+    data, api, inputs = _fixture()
     data["human_review"] = True
     with pytest.raises(ValueError):
-        validate_release_evidence(data, SHA, fetch=api.__getitem__)
+        validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
     del data["human_review"]
     data["review"] = {"pr": 123, "review_id": 9}
     review = api[f"repos/{REPO}/pulls/123/reviews?per_page=100"][0]
     review["body"] = f"ComputerPilot-v0.12.0-qualification: {SHA}\nsoak_resources: approved https://example.invalid"
-    result = validate_release_evidence(data, SHA, fetch=api.__getitem__)
+    result = validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
     assert not result["soak"] and not result["human_review"] and not result["rollback"]
+
+
+@pytest.mark.parametrize("defect", ["metadata_only", "substituted_context", "wrong_origin", "zip_digest", "missing_raw", "soak"])
+def test_release_requires_raw_evidence_from_the_selected_runs(defect: str) -> None:
+    data, api, inputs = _fixture()
+    key = "soak" if defect == "soak" else "formal"
+    run = data["runs"][key]
+    row = api[f"repos/{REPO}/actions/runs/{run}/artifacts?per_page=100"]["artifacts"][0]
+    path = f"repos/{REPO}/actions/artifacts/{row['id']}/zip"
+    if defect == "metadata_only":
+        inputs.clear()
+    elif defect == "substituted_context":
+        inputs.remove(hashlib.sha256(b"context").hexdigest())
+        inputs.add("1" * 64)
+    elif defect == "wrong_origin":
+        row["workflow_run"]["id"] += 1
+    elif defect == "zip_digest":
+        api[path] = api[path][:-1] + b"!"
+    else:
+        stream = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(api[path])) as original, zipfile.ZipFile(stream, "w") as changed:
+            for member in original.namelist():
+                if member.endswith("000.xml"):
+                    continue
+                content = original.read(member)
+                if member == "events.jsonl":
+                    content = content.replace(b'"cleanup": true', b'"cleanup": false')
+                changed.writestr(member, content)
+        api[path] = stream.getvalue()
+        row.update(size_in_bytes=len(api[path]), digest="sha256:" + hashlib.sha256(api[path]).hexdigest())
+    with pytest.raises(ValueError):
+        validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)

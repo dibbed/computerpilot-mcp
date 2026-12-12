@@ -63,9 +63,9 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _inventory(archive: zipfile.ZipFile) -> set[str]:
+def archive_inventory(archive: zipfile.ZipFile, *, max_members: int = MAX_MEMBERS) -> set[str]:
     members = archive.infolist()
-    _require(len(members) <= MAX_MEMBERS, "Too many archive members")
+    _require(len(members) <= max_members, "Too many archive members")
     _require(sum(info.file_size for info in members) <= MAX_UNCOMPRESSED_BYTES, "Archive exceeds expansion limit")
     names: set[str] = set()
     folded: set[str] = set()
@@ -129,7 +129,7 @@ def _wheel_metadata(data: bytes, filename: str, target: str, version: str) -> No
     tags = {f"cp311-abi3-{part}" for part in platforms}
     info = f"computerpilot_native-{version}.dist-info"
     with zipfile.ZipFile(io.BytesIO(data)) as wheel:
-        names = _inventory(wheel)
+        names = archive_inventory(wheel)
         extension = "computerpilot_native.pyd" if target.startswith("windows-") else "computerpilot_native.abi3.so"
         required = {
             f"{info}/METADATA", f"{info}/WHEEL", f"{info}/RECORD",
@@ -226,7 +226,7 @@ def inspect_acceptance_payload(archive_bytes: bytes, *, target: str, native_vers
              "Artifact digest or size mismatch")
     try:
         with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-            names = _inventory(archive)
+            names = archive_inventory(archive)
             first = sorted(n for n in names if n.startswith("native/dist/first/") and n.endswith(".whl"))
             second = sorted(n for n in names if n.startswith("native/dist/second/") and n.endswith(".whl"))
             _require(len(first) == len(second) == 1, "Expected two independent wheel builds")

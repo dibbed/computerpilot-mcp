@@ -5,12 +5,18 @@ publication authorization. No local boolean attestation can satisfy a gate.
 """
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import re
 import subprocess
+import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+from scripts.native_wheel_artifact import archive_inventory
 
 REPO = "dibbed/computerpilot-mcp"
 MAX_API_BYTES = 16 * 1024 * 1024
@@ -74,7 +80,7 @@ def _github_api(path: str) -> Any:
     )
     if not 0 < len(result.stdout) <= MAX_API_BYTES:
         raise ValueError("GitHub evidence response exceeds inspection budget")
-    return json.loads(result.stdout)
+    return result.stdout if path.endswith("/zip") else json.loads(result.stdout)
 
 
 def _positive_id(value: Any) -> int:
@@ -93,7 +99,136 @@ def _complete_rows(data: Any, key: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _verify_run(key: str, run_id: int, sha: str, fetch: API) -> None:
+def _download(row: dict[str, Any], run_id: int, sha: str, fetch: API) -> dict[str, bytes]:
+    size, origin = row.get("size_in_bytes"), row.get("workflow_run")
+    if (type(size) is not int or not 0 < size <= MAX_API_BYTES or not isinstance(origin, dict)
+            or origin.get("id") != run_id or origin.get("head_sha") != sha):
+        raise ValueError("Invalid archive size or originating run")
+    artifact_id = _positive_id(row.get("id"))
+    data = fetch(f"repos/{REPO}/actions/artifacts/{artifact_id}/zip")
+    if (not isinstance(data, bytes) or len(data) != size
+            or row.get("digest") != "sha256:" + hashlib.sha256(data).hexdigest()):
+        raise ValueError("GitHub artifact size or SHA-256 mismatch")
+    # No extraction. The largest partition contains 159 trials, with XML, log,
+    # fixture and sometimes pytest's identical 'current' alias for each.
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        names = archive_inventory(archive, max_members=1024)
+        return {name: archive.read(name) for name in names}
+
+
+def _member(files: dict[str, bytes], basename: str) -> bytes:
+    matches = [data for path, data in files.items() if path.split("/")[-1] == basename]
+    if len(matches) != 1 or not matches[0]:
+        raise ValueError(f"Missing, empty or ambiguous artifact member: {basename}")
+    return matches[0]
+
+
+def _formal_archive(files: dict[str, bytes], name: str, sha: str, digests: set[str]) -> None:
+    raw = _member(files, "formal-report.json")
+    report = json.loads(raw)
+    if (report.get("before", {}).get("head") != sha or report.get("source_clean") is not True
+            or report.get("source_unchanged_during_run") is not True):
+        raise ValueError("Formal archive source mismatch")
+    if name.startswith("interaction-formal-aggregate-"):
+        if (report.get("formal_trials_certified") is not True or report.get("passed_trials") != 180
+                or report.get("release_gates", {}).get("both_backends") is not True):
+            raise ValueError("Formal aggregate did not certify both backends")
+        return
+    backend = report.get("backend_requested")
+    suite = {"non-foreground": "formal", "dedicated-foreground": "formal-foreground",
+             "dedicated-explorer": "formal-explorer"}.get(report.get("scope"))
+    rows = report["executed"]["trial_records"]
+    if not name.startswith(f"interaction-{suite}-{backend}-attempt-") or not rows:
+        raise ValueError("Formal artifact scope or backend mismatch")
+    for row in rows:
+        log = row["log_path"]
+        for path, digest in ((log, row["log_sha256"]), (log.removesuffix(".log") + ".xml", row["junit_sha256"]),
+                             (row["evidence_path"], row["evidence_sha256"])):
+            data = files.get("cp-interaction-formal/" + path)
+            if not data or hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("Missing or mismatched raw GitHub trial evidence")
+    digests.add(hashlib.sha256(raw).hexdigest())
+
+
+def _soak_archive(files: dict[str, bytes], name: str, sha: str) -> None:
+    from scripts.interaction_soak_evidence import validate
+
+    raw = _member(files, "events.jsonl")
+    rows = [json.loads(line) for line in raw.splitlines()]
+    backend = name.split("-")[2]
+    result = validate(rows, source_sha=sha, backend=backend, hours=1)
+    result["events_sha256"] = hashlib.sha256(raw).hexdigest()
+    if rows[0].get("resource_schema") != 2 or result != json.loads(_member(files, "validation.json")):
+        raise ValueError("Raw soak evidence differs from validation")
+
+
+def _measurements(files: dict[str, bytes], name: str, run_id: int, sha: str, digests: set[str]) -> None:
+    if name.startswith("interaction-paired-performance-"):
+        raw = _member(files, "summary.json")
+        summary = json.loads(raw)
+        if summary.get("run_id") != str(run_id):
+            raise ValueError("Performance evidence belongs to another run")
+        for i, label in enumerate(("baseline", "candidate", "candidate", "baseline")):
+            path = f"{i}-{label}.json"
+            if hashlib.sha256(_member(files, path)).hexdigest() != summary["reports"].get(path):
+                raise ValueError("GitHub ABBA report mismatch")
+        digests.add(hashlib.sha256(raw).hexdigest())
+    elif name.startswith("interaction-model-context-"):
+        suite = ET.fromstring(_member(files, "junit.xml")).find("testsuite")
+        if (suite is None or suite.get("tests") != "2" or len(suite.findall("testcase")) != 2
+                or any(suite.get(k) != "0" for k in ("skipped", "errors", "failures"))):
+            raise ValueError("Incomplete model/tokenizer test run")
+        # Upload may include the same file via pytest's 'current' link.
+        contexts = {v for k, v in files.items() if k.endswith("/context-bench.json")}
+        models = {v for k, v in files.items() if k.endswith("/model-evidence.json")}
+        if len(contexts) != 1 or len(models) != 1 or json.loads(models.pop()).get("cleanup") is not True:
+            raise ValueError("Missing or inconsistent model/tokenizer evidence")
+        digests.add(hashlib.sha256(contexts.pop()).hexdigest())
+    elif name.startswith("interaction-desktop-reproduction-"):
+        from scripts.interaction_backend_benchmark import pair_order, validate_member
+
+        report = json.loads(_member(files, "report.json"))
+        pairs = [json.loads(line) for line in _member(files, "pairs.jsonl").splitlines()]
+        if (report["source"]["head"] != sha or report["source_stable"] is not True or report["workload"] != "desktop"
+                or report["samples"] != pairs or len(pairs) != 31):
+            raise ValueError("Desktop benchmark evidence mismatch")
+        for i, pair in enumerate(pairs):
+            if pair["index"] != i or pair["order"] != list(pair_order(i)) or pair["warmup_pair"] is not (i == 0):
+                raise ValueError("Invalid desktop pair order or warmup")
+            for backend in _BACKENDS:
+                validate_member(pair[backend], backend, f"cp-pair-{i:03d}")
+    else:
+        audit = json.loads(_member(files, "cp-final-osv.json"))
+        if (not audit["results"] or len(audit["results"]) != audit["package_count"]
+                or any(row["advisory_ids"] != [] for row in audit["results"])):
+            raise ValueError("Incomplete or unsuccessful dependency evidence")
+
+
+def _check_archive(key: str, name: str, files: dict[str, bytes], run_id: int, sha: str, digests: set[str]) -> None:
+    if key == "formal":
+        _formal_archive(files, name, sha, digests)
+    elif key == "measurements":
+        _measurements(files, name, run_id, sha, digests)
+    elif key == "soak":
+        _soak_archive(files, name, sha)
+    elif key == "native":
+        report = json.loads(_member(files, "native-acceptance.json"))
+        if report.get("source_commit") != sha or report.get("output_parity") is not True:
+            raise ValueError("Native acceptance source or parity mismatch")
+        for version in ("311", "312"):
+            parity = json.loads(_member(files, f"native-parity-{version}.json"))
+            if parity.get("runtime_opt_in_verified") is not True or not parity.get("verification"):
+                raise ValueError("Native differential evidence missing")
+    elif key in {"pypi", "mcpb"}:
+        wheel = key == "pypi"
+        report = json.loads(_member(files, "verification.json" if wheel else "bundle-verification.json"))
+        packages = [v for k, v in files.items() if k.endswith(".whl" if wheel else ".mcpb")]
+        if (report.get("source_commit") != sha or report.get("ok") is not True or len(packages) != 1
+                or report.get("wheel_sha256" if wheel else "sha256") != hashlib.sha256(packages[0]).hexdigest()):
+            raise ValueError("Installation report is not bound to the exact package")
+
+
+def _verify_run(key: str, run_id: int, sha: str, fetch: API, digests: set[str]) -> None:
     spec = WORKFLOWS[key]
     base = f"repos/{REPO}/actions/runs/{run_id}"
     run = fetch(base)
@@ -117,6 +252,11 @@ def _verify_run(key: str, run_id: int, sha: str, fetch: API) -> None:
             if (len(matches) != 1 or matches[0].get("expired") is not False
                     or not isinstance(matches[0].get("size_in_bytes"), int) or matches[0]["size_in_bytes"] <= 0):
                 raise ValueError(f"{key}: missing, expired or duplicate artifact: {name}")
+            files = _download(matches[0], run_id, sha, fetch)
+            _check_archive(key, name, files, run_id, sha, digests)
+    latest = fetch(base)
+    if latest.get("run_attempt") != attempt or latest.get("status") != "completed" or latest.get("conclusion") != "success":
+        raise ValueError(f"{key}: run changed while inspecting evidence")
 
 
 _REVIEW_KEYS = ("human_review", "docs", "rollback", "soak_resources")
@@ -169,7 +309,9 @@ def _review_attestations(
     return result
 
 
-def validate_release_evidence(evidence: Any, sha: str, *, fetch: API = _github_api) -> dict[str, bool]:
+def validate_release_evidence(
+    evidence: Any, sha: str, *, input_digests: set[str] | None = None, fetch: API = _github_api,
+) -> dict[str, bool]:
     if (not isinstance(evidence, dict) or set(evidence) - {"source_sha", "runs", "review"}
             or evidence.get("source_sha") != sha or not re.fullmatch(r"[a-f0-9]{40}", sha)):
         raise ValueError("Release evidence is not bound to the exact candidate")
@@ -177,8 +319,12 @@ def validate_release_evidence(evidence: Any, sha: str, *, fetch: API = _github_a
     if not isinstance(raw_runs, dict) or set(raw_runs) - WORKFLOWS.keys():
         raise ValueError("Unknown or invalid release workflow evidence")
     runs = {key: _positive_id(value) for key, value in raw_runs.items()}
+    digests: set[str] = set()
     for key, run_id in runs.items():
-        _verify_run(key, run_id, sha, fetch)
+        _verify_run(key, run_id, sha, fetch, digests)
+    expected = 6 * int("formal" in runs) + 2 * int("measurements" in runs)
+    if len(digests) != expected or digests != (input_digests or set()):
+        raise ValueError("Local inputs differ from the raw artifacts of the verified GitHub runs")
     review = _review_attestations(evidence.get("review"), sha, runs, fetch)
     return {
         "ci": "ci" in runs,

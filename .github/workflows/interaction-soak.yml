@@ -447,6 +447,7 @@ jobs:
           context, = root.rglob("context-bench.json")
           a,b = json.loads(model.read_text(encoding="utf-8")),json.loads(context.read_text(encoding="utf-8"))
           assert a["cleanup"] and b["tokenizer"]["cleanup"] and b["token_reduction"] >= .30
+          sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
           from scripts.interaction_formal_acceptance import validate_measurement_evidence
           manifest = json.loads(pathlib.Path("docs/development/interaction-v012-acceptance.json").read_text(encoding="utf-8"))
           assert validate_measurement_evidence(manifest, {"head": os.environ["CP_SOAK_SHA"]},

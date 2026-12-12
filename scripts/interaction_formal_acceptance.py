@@ -87,14 +87,19 @@ def _unique_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def _read_bounded_json(path: Path) -> Any:
+def _read_bounded_json(path: Path, *, digests: set[str] | None = None) -> Any:
     if not path.is_file():
         raise ValueError(f"Missing evidence file: {path}")
     size = path.stat().st_size
     if size <= 0 or size > MAX_INGEST_BYTES:
         raise ValueError(f"Evidence file outside 1..{MAX_INGEST_BYTES} bytes: {path}")
-    raw = path.read_text(encoding="utf-8")
-    return json.loads(raw, object_pairs_hook=_unique_object_pairs)
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_INGEST_BYTES + 1)
+    if len(raw) != size:
+        raise ValueError("Evidence changed while being read")
+    if digests is not None:
+        digests.add(hashlib.sha256(raw).hexdigest())
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object_pairs)
 
 
 def _probe_child_provenance(backend: str, env: dict[str, str]) -> dict[str, Any]:
@@ -646,12 +651,11 @@ def validate_trial_record(
     return rec
 
 
-def _resolve_partition_input(path: Path) -> tuple[dict[str, Any], Path]:
+def _resolve_partition_input(path: Path, digests: set[str] | None) -> tuple[dict[str, Any], Path]:
     resolved = path.resolve()
     if resolved.is_dir():
-        report_file = resolved / "formal-report.json"
-        return dict(_read_bounded_json(report_file)), resolved
-    return dict(_read_bounded_json(resolved)), resolved.parent
+        resolved /= "formal-report.json"
+    return dict(_read_bounded_json(resolved, digests=digests)), resolved.parent
 
 
 def ingest_partitions(
@@ -661,6 +665,7 @@ def ingest_partitions(
     backend: str,
     before: dict[str, Any],
     allow_dirty: bool,
+    digests: set[str] | None = None,
 ) -> dict[str, Any]:
     if not inputs:
         raise ValueError("aggregate-only requires at least one explicit --input partition report or directory")
@@ -670,7 +675,7 @@ def ingest_partitions(
     records: list[dict[str, Any]] = []
     wheel_sha: str | None = None
     for src in inputs:
-        part, part_dir = _resolve_partition_input(src)
+        part, part_dir = _resolve_partition_input(src, digests)
         if part.get("schema_version") != SCHEMA_VERSION:
             raise ValueError(f"Partition schema_version must be {SCHEMA_VERSION}: {src}")
         if part.get("backend_requested") != backend:
@@ -863,12 +868,13 @@ def reconcile_matrix(
 def validate_measurement_evidence(
     manifest: dict[str, Any], before: dict[str, Any], *,
     performance_directory: Path | None, context_path: Path | None,
+    digests: set[str] | None = None,
 ) -> dict[str, bool]:
     """Recompute release measurements from raw evidence; absent data never passes."""
     thresholds = manifest["thresholds"]
     result = {"performance": False, "context": False}
     if performance_directory is not None:
-        attestation = _read_bounded_json(performance_directory / "summary.json")
+        attestation = _read_bounded_json(performance_directory / "summary.json", digests=digests)
         expected = {"baseline": manifest["performance_baseline_sha"], "candidate": before["head"]}
         if (attestation.get("source") != expected or attestation.get("order") != ["baseline", "candidate", "candidate", "baseline"]
                 or not isinstance(attestation.get("run_id"), str) or not attestation["run_id"].isdigit()
@@ -906,7 +912,7 @@ def validate_measurement_evidence(
             and p95["candidate"] <= p95["baseline"] * (1 + thresholds["secure_p95_max_regression"])
         )
     if context_path is not None:
-        evidence = _read_bounded_json(context_path)
+        evidence = _read_bounded_json(context_path, digests=digests)
         tokenizer = evidence.get("tokenizer", {})
         if (evidence.get("source_sha") != before["head"] or tokenizer.get("cleanup") is not True
                 or tokenizer.get("model_sha256") != "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
@@ -931,22 +937,25 @@ def validate_measurement_evidence(
 def _aggregate_inputs(
     args: argparse.Namespace, manifest: dict[str, Any], before: dict[str, Any], inside_checkout: bool,
 ) -> tuple[dict[str, Any], dict[str, bool]]:
+    # Bind the actual bytes parsed here, including both backends, to the run archives.
+    digests: set[str] = set()
     gates = validate_measurement_evidence(
-        manifest, before, performance_directory=args.performance_evidence, context_path=args.context_evidence,
+        manifest, before, performance_directory=args.performance_evidence, context_path=args.context_evidence, digests=digests,
     )
     if args.peer_input:
         peer_backend = "python" if args.backend == "rust" else "rust"
-        peer = ingest_partitions(args.peer_input, manifest, backend=peer_backend, before=before, allow_dirty=args.allow_dirty)
+        peer = ingest_partitions(args.peer_input, manifest, backend=peer_backend, before=before,
+                                 allow_dirty=args.allow_dirty, digests=digests)
         peer_report = reconcile_matrix(manifest, peer, scope="aggregate-only", before=before, after=fingerprint(),
                                        backend=peer_backend, allow_dirty=args.allow_dirty, allow_partial=args.allow_partial,
                                        output_inside_checkout=inside_checkout)
         gates["both_backends"] = peer_report["formal_trials_certified"] is True
-    executed = ingest_partitions(args.input, manifest, backend=args.backend, before=before, allow_dirty=args.allow_dirty)
+    executed = ingest_partitions(args.input, manifest, backend=args.backend, before=before, allow_dirty=args.allow_dirty, digests=digests)
     if args.release_evidence is not None:
         from scripts.interaction_release_gates import validate_release_evidence
 
         evidence = _read_bounded_json(args.release_evidence)
-        external = validate_release_evidence(evidence, before["head"])
+        external = validate_release_evidence(evidence, before["head"], input_digests=digests)
         gates["both_backends"] = gates.get("both_backends", False) and external.pop("formal_run")
         measured = external.pop("measurements_run")
         for name in ("performance", "context"):
