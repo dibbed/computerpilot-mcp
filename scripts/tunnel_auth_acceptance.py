@@ -179,7 +179,11 @@ def verify_calls(url: str, tokens: dict[str, str], root: Path) -> dict[str, bool
     health = rpc(url, (tokens["observer"],), method="tools/call", params={"name": "server_health", "arguments": {}})
     if not health["ok"]:
         raise RuntimeError("Observer allowed health call failed.")
-    return {"observer_mutation_denied": True, "owner_effect_verified": True, "observer_health_verified": True}
+    recovery = health.get("content", {}).get("operation_recovery") or {}
+    if recovery.get("enabled") is not True or recovery.get("pending_count") != 0 or recovery.get("uncertain_count") != 0:
+        raise RuntimeError("Fixture recovery journal is unavailable or has unresolved operations.")
+    return {"observer_mutation_denied": True, "owner_effect_verified": True, "observer_health_verified": True,
+            "recovery_enabled_and_settled": True}
 
 
 def verify_preview(url: str, tokens: dict[str, str]) -> dict[str, Any]:
@@ -283,6 +287,7 @@ def run(binary: Path, *, preview: bool = False) -> dict[str, Any]:
             **env, "MCP_RUNTIME_STATE_DIR": str(root / "state"), "MCP_RUNTIME_MEMORY_DIR": str(root / "memory"),
             "MCP_STATE_DIR": str(root / "tunnel"), "MCP_TOOL_PROFILE": "full", "MCP_EXTENSIONS_ENABLED": "0",
             "MCP_AUTHORITY_MODE": "split", "MCP_NATIVE_READ_BATCH_ENABLED": "0", "MCP_LSP_PERSISTENT_ENABLED": "0",
+            "MCP_RUNTIME_GENERATION_ID": uuid.uuid4().hex,
         }
         if preview:
             server_env["MCP_INTERACTION_PREVIEW"] = "1"

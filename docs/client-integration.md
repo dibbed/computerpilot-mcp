@@ -56,6 +56,14 @@ Run the additional local acceptance lane with a verified tunnel-client binary an
 
 This exercises the exact eight public preview tool names, authenticated catalogue parity before and after new connections, browser open/observe/query/find/read-plan/close, cross-owner and observer denial, missing receipt denial, and independent approval enforcement for actions and mutation plans. It uses a synthetic loopback page and requires zero synthetic effects when approval is absent. The lane creates separate disposable state, does not use a production tunnel profile or credentials, and does not qualify hosted ChatGPT authentication, approved mutation execution through that hosted connector, or production migration.
 
-The control-plane tunnel key is not a client owner credential. For hosted evaluation, configure independent per-client authorization on a separate HTTP binding, verify that the connector forwards the actual caller's credential, and refresh its catalogue only after authentication succeeds. Never use a shared owner fallback or relax local approval to expose preview tools.
+The control-plane tunnel key is not a client owner credential. For hosted evaluation, configure independent per-client authorization on a separate HTTP binding, verify that the connector forwards the actual caller's credential, and refresh its catalogue only after authentication succeeds. Never use a shared owner fallback or relax local approval to expose preview tools. ChatGPT's documented user-authentication mechanism is [MCP-compatible OAuth 2.1](https://developers.openai.com/plugins/build/auth); its custom connector does not accept a customer-supplied arbitrary API key. The local bearer fixture is not an OAuth authorization server and cannot establish hosted account linking by itself.
+
+For reviewed-host evaluation, provision dedicated state and memory directories (never the live supervisor state), set a fresh nonempty MCP_RUNTIME_GENERATION_ID for each process start, and use the explicit reviewed catalog with a separate local operator console. The reviewed entrypoint rejects a missing generation instead of starting a host whose durable task bindings cannot be recorded. For example, before the reviewed launch, in a PowerShell operator console:
+
+    $env:MCP_RUNTIME_STATE_DIR = '<dedicated-state-directory>'
+    $env:MCP_RUNTIME_MEMORY_DIR = '<dedicated-memory-directory>'
+    $env:MCP_RUNTIME_GENERATION_ID = [guid]::NewGuid().ToString('N')
+
+Keep these paths exclusive to the one reviewed runtime and verify recovery is enabled before admitting tasks. This does not enable a shared owner identity or grant action approval.
 
 [Raw local identity matrix](security/evidence/2026-12-07/tunnel-local-identity-matrix.json) | [Readiness control](security/evidence/2026-12-07/tunnel-local-readiness-control.json).

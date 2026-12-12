@@ -184,3 +184,30 @@ def test_policy_rejects_linked_credentials(tmp_path: Path) -> None:
         pytest.skip("Symlink creation unavailable")
     with pytest.raises(ValueError, match="Invalid client authorization configuration"):
         ClientAuthPolicy.load(link)
+
+@pytest.mark.parametrize("generation", [None, "", "   "])
+def test_reviewed_host_rejects_missing_recovery_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generation: str | None,
+) -> None:
+    from dataclasses import replace
+
+    import main
+
+    policy = tmp_path / "clients.json"
+    policy.write_text(json.dumps({"clients": [_entry("owner", "A" * 43, "owner")]}), encoding="utf-8")
+    monkeypatch.setattr(main, "SETTINGS", replace(main.SETTINGS, interaction_preview_enabled=True, extensions_enabled=False))
+    if generation is None:
+        monkeypatch.delenv("MCP_RUNTIME_GENERATION_ID", raising=False)
+    else:
+        monkeypatch.setenv("MCP_RUNTIME_GENERATION_ID", generation)
+
+    def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Missing durable recovery must be rejected before reviewed host startup.")
+
+    monkeypatch.setattr(main, "ensure_runtime_dirs", unexpected)
+    from tools.interaction.reviewed_host import ReviewedHostCatalog
+    monkeypatch.setattr(ReviewedHostCatalog, "load", unexpected)
+    with pytest.raises(SystemExit) as exc:
+        main.main(["--transport", "streamable-http", "--client-auth-file", str(policy),
+                   "--reviewed-interaction-host-file", str(tmp_path / "reviewed.json"), "--check"])
+    assert exc.value.code == 2

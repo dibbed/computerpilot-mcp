@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -82,3 +83,27 @@ def test_matrix_rejects_same_count_wrong_owner_catalogue(monkeypatch: pytest.Mon
     with pytest.raises(RuntimeError, match="Owner catalogue"):
         acceptance.identity_matrix("http://127.0.0.1:1234/mcp", tokens, 2,
                                    owner_names={"server_health", "create_file"})
+
+@pytest.mark.parametrize("recovery", [
+    {},
+    {"enabled": False, "pending_count": 0, "uncertain_count": 0},
+    {"enabled": True, "pending_count": 1, "uncertain_count": 0},
+    {"enabled": True, "pending_count": 0, "uncertain_count": 1},
+])
+def test_fixture_rejects_missing_or_unsettled_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recovery: dict[str, Any],
+) -> None:
+    tokens = {"owner": "owner", "observer": "observer"}
+
+    def rpc(url: str, tokens: tuple[str, ...] = (), **kwargs: Any) -> dict[str, Any]:
+        args = kwargs["params"]
+        if args["name"] == "server_health":
+            return {"ok": True, "content": {"operation_recovery": recovery}}
+        if tokens == ("observer",):
+            return {"denied": True, "ok": False}
+        (tmp_path / "synthetic.txt").write_text("synthetic fixture", encoding="utf-8")
+        return {"ok": True}
+
+    monkeypatch.setattr(acceptance, "rpc", rpc)
+    with pytest.raises(RuntimeError, match="recovery journal"):
+        acceptance.verify_calls("http://127.0.0.1:1234/mcp", tokens, tmp_path)

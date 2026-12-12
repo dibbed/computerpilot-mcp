@@ -84,6 +84,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.reviewed_interaction_host_file is not None:
         if policy is None or args.transport != "streamable-http" or not SETTINGS.interaction_preview_enabled:
             parser.error("Reviewed interaction host requires authenticated loopback HTTP and explicit interaction preview.")
+        if not os.environ.get("MCP_RUNTIME_GENERATION_ID", "").strip():
+            parser.error("Reviewed interaction host requires durable recovery in a dedicated state directory.")
         if not args.check and (not sys.stdin.isatty() or not sys.stderr.isatty()):
             parser.error("Reviewed interaction host requires a separate local operator console.")
         from tools.interaction.reviewed_host import ConsoleReview, ReviewedHost, ReviewedHostCatalog
