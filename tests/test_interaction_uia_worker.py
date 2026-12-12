@@ -81,3 +81,53 @@ def test_worker_refuses_invalid_native_selector(monkeypatch: pytest.MonkeyPatch,
     with pytest.raises(ToolError) as exc:
         worker._environment(mutation=False)
     assert exc.value.code == "interaction_uia_backend_invalid"
+
+
+def test_worker_failure_protocol_keeps_only_bounded_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import json
+    from types import SimpleNamespace
+
+    class ProviderFailure(Exception):
+        hresult = -2147467259
+
+    call = worker.VerifyCall(window=DesktopAttach(pid=1, process_created=1.0, handle=1, session_id=1))
+    output = io.BytesIO()
+    monkeypatch.setattr(worker.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(call.model_dump_json().encode())))
+    monkeypatch.setattr(worker.sys, "stdout", SimpleNamespace(buffer=output))
+
+    def fail(_call: Any) -> Any:
+        raise ProviderFailure("private UI text, input and paths")
+
+    monkeypatch.setattr(worker, "_execute", fail)
+    assert worker.main() == 0
+    reply = json.loads(output.getvalue())
+    assert reply["ok"] is False and reply["not_dispatched"] is False
+    assert reply["code"] == "interaction_uia_worker_failed"
+    assert reply["diagnostic"] == "native_uia_worker_other_hr_80004005"
+    assert b"private" not in output.getvalue()
+
+
+def test_correlated_native_failure_stage_is_durable_without_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import recovery
+    from core.errors import NativeUIAFailure
+    from core.recovery_models import NativeUIATarget
+
+    journal = recovery.OperationRecoveryJournal()
+    journal.configure(tmp_path / "journal.jsonl", "fixture")
+    monkeypatch.setattr(recovery, "OPERATION_RECOVERY", journal)
+    target = NativeUIATarget(pid=os.getpid(), process_created=psutil.Process().create_time(),
+                             window_handle=1, element_runtime_id=(42, 1))
+    payload = b"synthetic request"
+    with pytest.raises(ToolError) as error:
+        with recovery.native_uia_mutation("ui_set_value", target, interaction_request=("fixture", "diagnostic"),
+                                           interaction_payload=payload):
+            raise NativeUIAFailure("verify", TimeoutError("private UI contents"))
+    assert error.value.code == "operation_outcome_uncertain"
+    replay = journal.interaction_replay("fixture", "diagnostic", payload)
+    assert replay is not None and replay["state"] == "uncertain" and replay["dispatch_stage"] == "may_dispatch"
+    assert replay["uncertain_reason"] == "native_uia_verify_timeout_hr_none"
+    assert "private UI" not in (tmp_path / "journal.jsonl").read_text(encoding="utf-8")
+    assert "private UI" not in str(error.value)
