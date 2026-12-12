@@ -9,11 +9,14 @@
     "cross_app": 0.85,
     "safety": 1,
     "context_reduction": 0.3,
-    "max_legacy_latency_regression": 0.1,
     "wrong_target": 0,
     "duplicate_effect": 0,
     "unauthorized_effect": 0,
-    "owned_leaks": 0
+    "owned_leaks": 0,
+    "secure_p50_ms": 425,
+    "secure_p95_ms": 525,
+    "secure_p50_max_regression": 0.05,
+    "secure_p95_max_regression": 0.1
   },
   "cases": [
     {
@@ -686,5 +689,6 @@
       "default": 1,
       "security": 3
     }
-  }
+  },
+  "performance_baseline_sha": "8cd32fc89c93d71b067ea62ad1e647db9b2001cd"
 }

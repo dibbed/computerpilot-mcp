@@ -168,7 +168,7 @@ def test_desktop_effect_identity_distinguishes_same_control_and_independent_orac
                    interaction_request=("fixture", "b" * 32), interaction_payload=b"synthetic request")
     def dispatch() -> None:
         service.interaction_dispatch(uia.WindowLocator(handle=1), uia.ElementLocator(automation_id="fixture"),
-                                     target, **request)  # type: ignore[arg-type]
+                                     target, **request)
     if bind:
         with pytest.raises(ToolError) as error:
             dispatch()

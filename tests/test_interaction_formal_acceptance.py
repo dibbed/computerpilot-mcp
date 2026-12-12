@@ -21,6 +21,7 @@ from scripts.interaction_formal_acceptance import (
     ingest_partitions,
     reconcile_matrix,
     required_repetitions,
+    validate_measurement_evidence,
 )
 from scripts.interaction_formal_acceptance import main as formal_main
 
@@ -324,8 +325,8 @@ def test_approved_schedule_keeps_all_capabilities_and_all_safety_repeats() -> No
     assert complete["required_trials"] == 80 and complete["all_required_passed"]
     assert complete["formal_trials_certified"] and not complete["formal_release_ready"]
     assert not report(records[:-1])["formal_trials_certified"]
-    assert not report(records + [records[0]])["formal_trials_certified"]
-    assert not report(records + [{**records[0], "repeat": 2}])["formal_trials_certified"]
+    assert not report([*records, records[0]])["formal_trials_certified"]
+    assert not report([*records, {**records[0], "repeat": 2}])["formal_trials_certified"]
     assert not report([{**records[0], "backend_requested": "rust"}, *records[1:]])["formal_trials_certified"]
     trials = collect_scope_trials(manifest, "non-foreground", dict(os.environ), backend="python")
     assert len(trials) == 71
@@ -340,3 +341,43 @@ def test_dedicated_formal_scopes_collect_all_seven_capabilities() -> None:
         assert {cid for _, cid, _ in fg} == {"desktop-switch", "desktop-keyboard", "desktop-hotkey",
                                              "desktop-mouse", "desktop-drag", "security-focus-steal"}
         assert {cid for _, cid, _ in ex} == {"desktop-explorer"}
+
+
+def test_measurement_gates_require_exact_source_and_recompute_raw_values(tmp_path: Path) -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    before = {"head": "a" * 40}
+    assert validate_measurement_evidence(manifest, before, performance_directory=None, context_path=None) == {
+        "performance": False, "context": False,
+    }
+    source = {"baseline": manifest["performance_baseline_sha"], "candidate": before["head"]}
+    summary = {"source": source, "run_id": "1", "runner_os": "Windows",
+               "order": ["baseline", "candidate", "candidate", "baseline"], "reports": {}}
+    for index, name in enumerate(summary["order"]):
+        report = {"scope": "same_checkout_legacy_vs_unified_browser_only", "source_sha": source[name],
+                  "repetitions": 15, "script_sha256": "b" * 64, "samples": {"unified": [
+                      {"pair": i, "warmup": i == 0, "effect_verified": True,
+                       "total_ms": 400 if name == "baseline" else 410} for i in range(16)
+                  ]}}
+        path = tmp_path / f"{index}-{name}.json"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        summary["reports"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (tmp_path / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    context = tmp_path / "context.json"
+    data = {"source_sha": before["head"], "tokenizer": {
+        "cleanup": True, "model_sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+        "server_sha256": "62e6a5fec588ff3ea6d26a507db4373e56c850db19b39239bd30f5e7d87751cd"},
+        "token_samples": [[100, 25]] * 31, "full_tokens": 3100, "delta_tokens": 775, "token_reduction": .75}
+    context.write_text(json.dumps(data), encoding="utf-8")
+    assert validate_measurement_evidence(manifest, before, performance_directory=tmp_path, context_path=context) == {
+        "performance": True, "context": True,
+    }
+    data.update(token_samples=[[100, 90]] * 31, delta_tokens=2790, token_reduction=.1)
+    context.write_text(json.dumps(data), encoding="utf-8")
+    assert not validate_measurement_evidence(manifest, before, performance_directory=None, context_path=context)["context"]
+    data["source_sha"] = "c" * 40
+    context.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="provenance"):
+        validate_measurement_evidence(manifest, before, performance_directory=None, context_path=context)
+    (tmp_path / "0-baseline.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        validate_measurement_evidence(manifest, before, performance_directory=tmp_path, context_path=None)

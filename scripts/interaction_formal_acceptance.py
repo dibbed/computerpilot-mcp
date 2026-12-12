@@ -12,6 +12,7 @@ import math
 import os
 import platform
 import re
+import statistics
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -700,6 +701,74 @@ def reconcile_matrix(
     }
 
 
+def validate_measurement_evidence(
+    manifest: dict[str, Any], before: dict[str, Any], *,
+    performance_directory: Path | None, context_path: Path | None,
+) -> dict[str, bool]:
+    """Recompute release measurements from raw evidence; absent data never passes."""
+    thresholds = manifest["thresholds"]
+    result = {"performance": False, "context": False}
+    if performance_directory is not None:
+        attestation = _read_bounded_json(performance_directory / "summary.json")
+        expected = {"baseline": manifest["performance_baseline_sha"], "candidate": before["head"]}
+        if (attestation.get("source") != expected or attestation.get("order") != ["baseline", "candidate", "candidate", "baseline"]
+                or not isinstance(attestation.get("run_id"), str) or not attestation["run_id"].isdigit()
+                or attestation.get("runner_os") != "Windows"):
+            raise ValueError("Performance evidence lacks same-host ABBA provenance")
+        samples: dict[str, list[float]] = {"baseline": [], "candidate": []}
+        script_hashes = set()
+        for index, name in enumerate(("baseline", "candidate", "candidate", "baseline")):
+            path = performance_directory / f"{index}-{name}.json"
+            if attestation.get("reports", {}).get(path.name) != _sha256_file(path):
+                raise ValueError("Performance report hash mismatch")
+            report = _read_bounded_json(path)
+            if (report.get("source_sha") != expected[name] or report.get("repetitions") != 15
+                    or report.get("scope") != "same_checkout_legacy_vs_unified_browser_only"):
+                raise ValueError("Performance report provenance mismatch")
+            script_hashes.add(report.get("script_sha256"))
+            rows = report["samples"]["unified"]
+            if len(rows) != 16 or [row["pair"] for row in rows] != list(range(16)):
+                raise ValueError("Missing or repeated performance samples")
+            for row in rows:
+                if row.get("effect_verified") is not True or row.get("warmup") is not (row["pair"] == 0):
+                    raise ValueError("Unverified performance sample")
+                value = row.get("total_ms")
+                if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                    raise ValueError("Invalid performance measurement")
+                if not row["warmup"]:
+                    samples[name].append(float(value))
+        if len(script_hashes) != 1 or not re.fullmatch(r"[a-f0-9]{64}", str(next(iter(script_hashes)))):
+            raise ValueError("Performance fixture script differs between candidates")
+        p50 = {name: statistics.median(values) for name, values in samples.items()}
+        p95 = {name: sorted(values)[math.ceil(.95 * len(values)) - 1] for name, values in samples.items()}
+        result["performance"] = (
+            p50["candidate"] <= thresholds["secure_p50_ms"] and p95["candidate"] <= thresholds["secure_p95_ms"]
+            and p50["candidate"] <= p50["baseline"] * (1 + thresholds["secure_p50_max_regression"])
+            and p95["candidate"] <= p95["baseline"] * (1 + thresholds["secure_p95_max_regression"])
+        )
+    if context_path is not None:
+        evidence = _read_bounded_json(context_path)
+        tokenizer = evidence.get("tokenizer", {})
+        if (evidence.get("source_sha") != before["head"] or tokenizer.get("cleanup") is not True
+                or tokenizer.get("model_sha256") != "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+                or tokenizer.get("server_sha256") != "62e6a5fec588ff3ea6d26a507db4373e56c850db19b39239bd30f5e7d87751cd"):
+            raise ValueError("Context evidence lacks exact-source pinned tokenizer provenance")
+        pairs = evidence.get("token_samples")
+        if (not isinstance(pairs, list) or len(pairs) != 31
+                or any(not isinstance(row, list) or len(row) != 2 or any(type(n) is not int or n < 0 for n in row)
+                       for row in pairs)):
+            raise ValueError("Invalid actual token observations")
+        full, delta = sum(row[0] for row in pairs), sum(row[1] for row in pairs)
+        if full <= 0 or full != evidence.get("full_tokens") or delta != evidence.get("delta_tokens"):
+            raise ValueError("Token evidence totals mismatch")
+        reduction = 1 - delta / full
+        reported = evidence.get("token_reduction")
+        if type(reported) not in (int, float) or not math.isclose(reduction, reported, abs_tol=1e-12):
+            raise ValueError("Token reduction mismatch")
+        result["context"] = reduction >= thresholds["context_reduction"]
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("python", "rust"), required=True)
@@ -708,6 +777,9 @@ def main(argv: list[str] | None = None) -> int:
                         default="headless")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--input", type=Path, action="append", default=[], help="Partition report or directory for aggregate-only")
+    parser.add_argument("--performance-evidence", type=Path, help="Same-host ABBA report directory, aggregate-only")
+    parser.add_argument("--context-evidence", type=Path, help="Exact-source pinned tokenizer report, aggregate-only")
+    parser.add_argument("--peer-input", type=Path, action="append", default=[], help="Other backend partition, aggregate-only")
     parser.add_argument("--execute-native", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true", help="Allow pre-commit dirty checkout audit without certifying release")
     parser.add_argument(
@@ -720,8 +792,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.scope != "aggregate-only":
         if not args.execute_native:
             parser.error("--execute-native is required when running trials")
-        if args.input:
-            parser.error("--input is only valid with --scope aggregate-only")
+        if args.input or args.peer_input or args.performance_evidence or args.context_evidence:
+            parser.error("Evidence inputs are only valid with --scope aggregate-only")
     elif not args.input:
         parser.error("--scope aggregate-only requires at least one --input path")
 
@@ -737,7 +809,18 @@ def main(argv: list[str] | None = None) -> int:
     if len(manifest["cases"]) != 60 or len({c["id"] for c in manifest["cases"]}) != 60:
         raise RuntimeError("Acceptance manifest must contain 60 distinct cases")
 
+    release_gates: dict[str, bool] = {}
     if args.scope == "aggregate-only":
+        release_gates.update(validate_measurement_evidence(
+            manifest, before, performance_directory=args.performance_evidence, context_path=args.context_evidence,
+        ))
+        if args.peer_input:
+            peer_backend = "python" if args.backend == "rust" else "rust"
+            peer = ingest_partitions(args.peer_input, manifest, backend=peer_backend, before=before, allow_dirty=args.allow_dirty)
+            peer_report = reconcile_matrix(manifest, peer, scope="aggregate-only", before=before, after=fingerprint(),
+                                           backend=peer_backend, allow_dirty=args.allow_dirty, allow_partial=args.allow_partial,
+                                           output_inside_checkout=inside_checkout)
+            release_gates["both_backends"] = peer_report["formal_trials_certified"] is True
         executed = ingest_partitions(
             args.input, manifest, backend=args.backend, before=before, allow_dirty=args.allow_dirty,
         )
@@ -775,7 +858,7 @@ def main(argv: list[str] | None = None) -> int:
     report = reconcile_matrix(
         manifest, executed, scope=args.scope, before=before, after=after,
         allow_dirty=args.allow_dirty, allow_partial=args.allow_partial, output_inside_checkout=inside_checkout,
-        backend=args.backend,
+        backend=args.backend, release_gates=release_gates,
     )
     report["backend_requested"] = args.backend
     (directory / "formal-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
