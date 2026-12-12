@@ -278,7 +278,8 @@ def _extract_failure_reason(rec: dict[str, Any]) -> str | None:
         return "cleanup_incomplete"
     wall = rec.get("wall_seconds")
     deadline = rec.get("deadline_sec")
-    if (type(wall) not in (int, float) or type(deadline) not in (int, float)
+    if (not isinstance(wall, (int, float)) or not isinstance(deadline, (int, float))
+            or isinstance(wall, bool) or isinstance(deadline, bool)
             or not math.isfinite(wall) or not math.isfinite(deadline) or not 0 <= wall <= deadline or deadline <= 0):
         return "deadline_exceeded"
     safety = rec.get("safety_violations", {})
