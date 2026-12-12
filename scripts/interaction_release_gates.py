@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from scripts.native_wheel_artifact import archive_inventory
+from scripts.native_wheel_artifact import archive_inventory, inspect_acceptance_payload
 
 REPO = "dibbed/computerpilot-mcp"
 MAX_API_BYTES = 16 * 1024 * 1024
@@ -111,6 +111,11 @@ def _download(row: dict[str, Any], run_id: int, sha: str, fetch: API) -> dict[st
     if (not isinstance(data, bytes) or len(data) != size
             or row.get("digest") != "sha256:" + hashlib.sha256(data).hexdigest()):
         raise ValueError("GitHub artifact size or SHA-256 mismatch")
+    if row["name"].startswith("native-acceptance-"):
+        target = row["name"].removeprefix("native-acceptance-").split("-attempt-")[0]
+        inspect_acceptance_payload(data, target=target, native_version="0.1.0", source_commit=sha,
+                                   archive_sha256=row["digest"].removeprefix("sha256:"))
+        return {}
     # No extraction. The largest partition contains 159 trials, with XML, log,
     # fixture and sometimes pytest's identical 'current' alias for each.
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -255,14 +260,6 @@ def _check_archive(key: str, name: str, files: dict[str, bytes], run_id: int, sh
             raise ValueError("Disposable rollback proof missing or incomplete")
     elif key == "packaging":
         _packaging(files, sha)
-    elif key == "native":
-        report = json.loads(_member(files, "native-acceptance.json"))
-        if report.get("source_commit") != sha or report.get("output_parity") is not True:
-            raise ValueError("Native acceptance source or parity mismatch")
-        for version in ("311", "312"):
-            parity = json.loads(_member(files, f"native-parity-{version}.json"))
-            if parity.get("runtime_opt_in_verified") is not True or not parity.get("verification"):
-                raise ValueError("Native differential evidence missing")
     elif key in {"pypi", "mcpb"}:
         wheel = key == "pypi"
         report = json.loads(_member(files, "verification.json" if wheel else "bundle-verification.json"))

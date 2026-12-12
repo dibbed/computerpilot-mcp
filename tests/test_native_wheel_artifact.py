@@ -293,8 +293,11 @@ def _collect(api: _MatrixAPI) -> Any:
                                   run_id=11, source_commit=SHA, native_version=VERSION)
 
 
-def test_collect_requires_all_three_same_attempt_wheels() -> None:
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_collect_requires_all_three_same_attempt_wheels(diagnostic: bool) -> None:
     api = _MatrixAPI()
+    if diagnostic:
+        api.jobs.append({**api.jobs[0], "name": "Exact-source ARM64 diagnostic (not release acceptance)", "conclusion": "skipped"})
     api.artifacts.append({**api.artifacts[0], "id": 100, "name": "native-acceptance-windows-amd64-attempt-1"})
     wheels = _collect(api)
     assert set(wheels) == set(_MATRIX_TAGS)
@@ -304,12 +307,22 @@ def test_collect_requires_all_three_same_attempt_wheels() -> None:
 
 
 @pytest.mark.parametrize("case", ["missing_job", "unexpected_macos_job", "failed_job", "wrong_job_attempt", "wrong_job_sha",
+                                  "diagnostic_ran", "duplicate_diagnostic", "skipped_acceptance",
                                   "missing_artifact", "duplicate_artifact", "duplicate_id", "wrong_origin",
                                   "oversize", "missing_digest", "expired", "incomplete_inventory", "wrong_run"])
 def test_collect_rejects_invalid_matrix_before_downloading(case: str) -> None:
     api = _MatrixAPI()
     if case == "missing_job":
         api.jobs.pop()
+    elif case in {"diagnostic_ran", "duplicate_diagnostic", "skipped_acceptance"}:
+        diagnostic = {**api.jobs[0], "name": "Exact-source ARM64 diagnostic (not release acceptance)", "conclusion": "skipped"}
+        if case == "diagnostic_ran":
+            diagnostic["conclusion"] = "success"
+        elif case == "duplicate_diagnostic":
+            api.jobs.append(dict(diagnostic))
+        else:
+            api.jobs[0]["conclusion"] = "skipped"
+        api.jobs.append(diagnostic)
     elif case == "unexpected_macos_job":
         api.jobs.append({**api.jobs[0], "name": "Native acceptance (macos-arm64)"})
     elif case == "failed_job":

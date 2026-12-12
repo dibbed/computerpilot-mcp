@@ -24,9 +24,12 @@ def _raw_files(key: str, name: str, run_id: int, inputs: set[str]) -> dict[str, 
     if key == "packaging":
         return _source_packages()
     if key == "native":
-        parity = b'{"runtime_opt_in_verified":true,"verification":{"span_cases":10}}'
-        return {"native-acceptance.json": json.dumps({"source_commit": SHA, "output_parity": True}).encode(),
-                "native-parity-311.json": parity, "native-parity-312.json": parity}
+        from test_native_wheel_artifact import VERSION, _MATRIX_TAGS, _members
+
+        target = name.removeprefix("native-acceptance-").split("-attempt-")[0]
+        tag = f"cp311-abi3-{_MATRIX_TAGS[target]}"
+        return _members(tag, filename=f"computerpilot_native-{VERSION}-{tag}.whl",
+                        extension=".pyd" if target == "windows-amd64" else ".abi3.so")
     if key in {"pypi", "mcpb"}:
         wheel = key == "pypi"
         report = {"ok": True, "source_commit": SHA, "wheel_sha256" if wheel else "sha256": hashlib.sha256(b"package").hexdigest()}

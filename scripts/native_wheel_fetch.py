@@ -152,6 +152,15 @@ def collect_release_wheels(api: ArtifactAPI, *, repository: str, repository_id: 
     attempt = check_run(run)
     jobs = _complete_rows(api.metadata(f"{run_path}/attempts/{attempt}/jobs?per_page=100"), "jobs")
     expected = {f"Native acceptance ({target})" for target in RELEASE_TARGETS}
+    # GitHub includes the dispatch-only diagnostic as skipped on ordinary runs.
+    # Never exclude a required acceptance target, a running diagnostic, or an unknown job.
+    diagnostics = [job for job in jobs if job.get("name") == "Exact-source ARM64 diagnostic (not release acceptance)"]
+    if len(diagnostics) == 1:
+        diagnostic = diagnostics[0]
+        if (diagnostic.get("status") == "completed" and diagnostic.get("conclusion") == "skipped"
+                and diagnostic.get("run_id") == run_id and diagnostic.get("run_attempt") == attempt
+                and diagnostic.get("head_sha") == source_commit):
+            jobs.remove(diagnostic)
     if (len(jobs) != len(expected) or any(not isinstance(j.get("name"), str) for j in jobs)
             or {j.get("name") for j in jobs} != expected or any(
                 j.get("status") != "completed" or j.get("conclusion") != "success" or j.get("head_sha") != source_commit
