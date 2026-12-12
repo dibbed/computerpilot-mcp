@@ -1,0 +1,48 @@
+# ComputerPilot v0.12.0: bounded Stable completion plan
+
+Status: implementation in progress; not a release certificate.
+Baseline repair: `8cd32fc89c93d71b067ea62ad1e647db9b2001cd`.
+Owner's direction: complete the agreed seven-phase plan, stop expanding scope, run development qualification on disposable CI runners, never on the personal workstation. Automatic upgrades must not promote an unqualified repair branch. Publication remains a separate explicit authorization.
+
+## Execution map
+
+```mermaid
+flowchart TD
+    A[Approved bounded release plan] --> B[Runtime defects and diagnostic evidence]
+    B --> C[One optional bounded performance experiment]
+    C --> D[Existing formal runner: dedicated records and release rules]
+    D --> E[Freeze exact clean candidate SHA]
+    E --> F{All required gates pass?}
+    F -->|Verified blocking defect| G[Targeted fix and new exact SHA]
+    G --> E
+    F -->|Yes| H[Independent review and owner publication approval]
+    H --> I[Publish and clean install / rollback]
+    I --> J[Qualified PC upgrade and short health check]
+    J --> K[Stop v0.12 development]
+```
+
+## Owner-approved policy direction, pending executable gate migration
+
+The target is 260 formal executions: all 60 cases x3 in explicit Rust mode (normal auto mode currently selects Rust on the installed host), all 60 x1 in Python fallback, with ten safety cases x3 in fallback. This preserves all capabilities in both modes and repeated safety coverage in both. Kernel differential tests, selector propagation, supported-platform CI, independent per-trial evidence and zero safety violations remain mandatory. No historical 360-trial certification is reinterpreted. The existing stricter scope remains operative until the new executable rules are validated; the policy migration must never make missing evidence pass.
+
+Compare unified secure workflow to the same secure workflow under same-host ABBA, 30 measured executions/source, fixed fixture, pinned software and verified effects. Proposed reference ceiling p50 425 ms / p95 525 ms; relative p50 <=5% and p95 <=10% regression vs 8cd32fc on that host. Legacy remains an informational comparison, not a comparable security baseline. Retain >=30% actual observation-context token reduction; bind both measures to the release decision rather than leaving inert manifest fields.
+
+Require one-hour continuous 200-cycle soak for each supported mode in the final qualification, with raw RSS/handle/thread evidence, explicit resource-growth review and zero owned leaks. Defer continuous 24/72-hour reliability qualification until dedicated infrastructure and duration-proportional workload exist. Do not equate one-hour success with leak freedom. Document only actually qualified DPI/display scope; unqualified physical routes must be disabled/fail closed where appropriate, not advertised as verified. Retain independent human security review until explicitly amended separately by owner; AI analysis without an independent review of the code is not sign-off.
+
+## Work packages and stop conditions
+
+| Phase | Scope | Acceptance and stop condition |
+|---|---|---|
+| 1 Policy | This plan, executable rules and exact evidence binding | 260 exact identities; missing, duplicate, stale, failed and mixed-backend records cannot certify; no silent waiver |
+| 2 Runtime | F4 bounded worker error/stage/exit diagnostics, F5 narrow pre-dispatch read timeout, F6 same-target effect identity | Reproduce before fix where feasible, verify sanitized diagnostics, no replay, no false verified result, legitimate distinct output predicates preserved |
+| 3 Performance | At most one optional Playwright verification read-batching experiment | Compare equal security paths; preserve all visibility/identity/deadline/sensitivity semantics; adopt only if safe and measured improvement, otherwise defer |
+| 4 Formal | Existing runner; seven foreground/Explorer cases, fresh process and independent effect/reset/cleanup evidence | All seven capabilities on both backends, exact scheduled repetitions, no invented conversions from dedicated JUnit totals |
+| 5 Freeze | One clean candidate with final release version metadata | No optional code changes; only demonstrated functional/safety/installation blockers trigger new SHA |
+| 6 Qualify | Same-SHA CI/native, approved formal matrix, paired performance, actual tokenizer, soak/resource review, security, clean installation and compatible rollback | All required evidence verified and bound to SHA; no passing claim from historical results; missing evidence blocks |
+| 7 Release | Explicit owner authorization, publish exact tested artifact, protected-state backup and upgrade | Published hashes verified, installed version and MCP/tunnel health verified, rollback available; stop |
+
+## Explicitly out of scope before Stable
+Persistent or pre-warmed workers, native UIA rewrite, direct CDP rewrite, event-driven verification redesign, new Rust kernels, tool catalogue redesign, new acceptance framework, 24/72-hour stress qualification, unsupported hardware expansion.
+
+## Current evidence
+8cd32fc passed the focused Windows/Linux and real Chromium/recovery tests, 30-pair desktop benchmark, and same-host paired performance run 48968567123. The intermittent historical Fill uncertainty was not reproduced; root cause remains unproven. Earlier 4137c39 passed 318 non-foreground formal trials, 54 dedicated tests, and both one-hour soaks (48962424139, 48964702980). These are historical supporting evidence, not qualification of a later SHA. PR #135 remains draft. No merge, tag, publication or live upgrade is performed by this plan alone.

@@ -69,3 +69,21 @@ def test_false_predicate_polls_are_bounded_without_shortening_stability(
     monkeypatch.setattr(adapter, "_matches_expected", AsyncMock(side_effect=lambda *args: next(values)))
     asyncio.run(driver._verify_transition(binding, page, request, 10.0))  # type: ignore[arg-type]
     assert sleeps == [.01, .01, .01, .05, .05]
+
+
+def test_predispatch_read_timeout_is_not_dispatched(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.interaction.actions import Expectation
+    from core.interaction.models import Locator
+
+    driver = adapter.BrowserInteractionDriver()
+    page = object()
+    binding = adapter.BrowserBinding("session", "scope", ("http", "127.0.0.1", 80), page)
+    request = SimpleNamespace(expected=Expectation(
+        locator=Locator(role="button", name="Fixture"), property="in_viewport", equals="true",
+    ))
+    monkeypatch.setattr(driver, "_scope", AsyncMock(return_value=page))
+    monkeypatch.setattr(adapter, "_matches_expected", AsyncMock(side_effect=TimeoutError("synthetic private value")))
+    with pytest.raises(NotDispatched) as exc:
+        asyncio.run(driver._check_precondition(binding, page, request, 10.0))  # type: ignore[arg-type]
+    assert exc.value.code == "interaction_precondition_failed"
+    assert "synthetic private value" not in str(exc.value)

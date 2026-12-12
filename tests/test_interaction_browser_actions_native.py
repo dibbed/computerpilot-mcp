@@ -174,3 +174,50 @@ def test_prepared_target_drift_never_dispatches(tmp_path: Path, change: str) -> 
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.skipif(os.getenv("CP_RUN_NATIVE_INTERACTION") != "1", reason="Requires real Chromium runtime")
+def test_fill_cannot_verify_a_replacement_element(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools.browser.interaction_adapter import BrowserInteractionDriver, BrowserPrepared
+
+    Handler.events.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", "replacement-after-dispatch")
+    original = BrowserInteractionDriver._perform
+
+    async def perform(prepared: BrowserPrepared, request: ActionRequest, timeout_ms: int) -> None:
+        await original(prepared, request, timeout_ms)
+        # Exact same accessible identity and value, but not the approved DOM node.
+        await prepared.handle.evaluate("(el) => {const twin=el.cloneNode(true); twin.value=el.value; el.replaceWith(twin)}")
+
+    monkeypatch.setattr(BrowserInteractionDriver, "_perform", staticmethod(perform))
+
+    async def run() -> None:
+        async with native_engine() as engine:
+            ref = await engine.open("fixture", BrowserOpen(url=f"http://127.0.0.1:{server.server_port}/"))
+            locator = Locator(role="textbox", name="Draft")
+            snapshot = await engine.observe("fixture", ref)
+            target = await engine.find("fixture", ref, snapshot.snapshot_id, locator)
+            request = ActionRequest(
+                request_id=uuid.uuid4().hex, target=target, verb="fill", value="changed", timeout_sec=3,
+                expected=Expectation(locator=locator, property="value", equals="changed"),
+            )
+            await engine.approve("fixture", request)
+            receipt = await engine.act("fixture", request)
+            assert receipt.outcome == "uncertain" and not receipt.retry_allowed, receipt
+            assert await engine.act("fixture", request) == receipt
+            for _ in range(50):
+                if Handler.events:
+                    break
+                await asyncio.sleep(.05)
+            assert Handler.events == ["/clear"]
+
+    try:
+        asyncio.run(run())
+    finally:
+        OPERATION_RECOVERY.configure(None, None)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
