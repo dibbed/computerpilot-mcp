@@ -848,6 +848,7 @@ class UIAutomationService:
                 self._require_foreground(window)
             with native_uia_mutation(
                 operation, current, interaction_request=interaction_request, interaction_payload=interaction_payload,
+                dispatch_deadline=deadline,
             ):
                 stage = "dispatch"
                 try:
@@ -857,7 +858,7 @@ class UIAutomationService:
                         except NotDispatched as exc:
                             raise RuntimeError("Foreground changed at the dispatch barrier.") from exc
                     if time.monotonic() >= deadline:
-                        raise RuntimeError("Action budget expired at the dispatch barrier.")
+                        raise TimeoutError("Action budget expired at the dispatch barrier.")
                     acknowledged = perform()
                     stage = "verify"
                     if guarded and acknowledged is False:

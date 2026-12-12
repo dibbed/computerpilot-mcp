@@ -22,7 +22,7 @@ import pytest
 from interaction_fixture_http import browser_fixture_server
 from interaction_local_model_fixture import local_model
 
-from core.errors import ToolError
+from core.errors import ToolError, valid_native_uia_diagnostic
 from core.interaction.actions import ActionRequest, Expectation
 from core.interaction.engine import InteractionEngine
 from core.interaction.goal import GoalSpec
@@ -384,6 +384,16 @@ document.querySelector('[data-testid=result]').textContent='Opened'">Open child<
         if journal.exists():
             rows=[json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
             evidence["native_invoke_intents"]=sum(row.get("type")=="begin" and row.get("operation_type")=="ui_invoke" for row in rows)
+            if evidence["verdict"] != "passed":
+                # Preserve only fixed diagnostic fields, not target labels,
+                # request arguments, journal keys or any credential material.
+                evidence["native_failure_stages"] = [
+                    {"type": row["type"], "stage": row.get("native", {}).get("dispatch_stage"),
+                     "diagnostic": row.get("reason") if valid_native_uia_diagnostic(row.get("reason")) else None,
+                     "known_result": (row.get("known_result")
+                                      if row.get("known_result") in {"verified", "raised", "returned_error"} else None)}
+                    for row in rows[-64:] if row.get("type") in {"checkpoint", "uncertain", "result"}
+                ]
         evidence["cleanup"]=bool(evidence["cleanup"] and not thread.is_alive() and not sampler.is_alive())
         assert not thread.is_alive() and not sampler.is_alive()
         (tmp_path/"trial.json").write_text(json.dumps(evidence,indent=2),encoding="utf-8")

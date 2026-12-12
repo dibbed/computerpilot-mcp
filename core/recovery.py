@@ -988,7 +988,7 @@ class OperationRecoveryJournal:
             process = psutil.Process(pid)
             recorded_created = begin.get("pid_created")
             if (
-                not isinstance(recorded_created, (int, float))
+                not isinstance(recorded_created, int | float)
                 or isinstance(recorded_created, bool)
                 or not math.isfinite(recorded_created)
                 or recorded_created <= 0
@@ -1986,7 +1986,7 @@ class OperationRecoveryJournal:
 
     def checkpoint_native_uia(
         self, handle: OperationHandle | None, target: NativeUIATarget, *,
-        stage: Literal["prepared", "may_dispatch"],
+        stage: Literal["prepared", "may_dispatch"], dispatch_deadline: float | None = None,
     ) -> None:
         if handle is None:
             return
@@ -2029,6 +2029,15 @@ class OperationRecoveryJournal:
                     return
                 if old_native is None and stage != "prepared":
                     raise ToolError("operation_checkpoint_conflict", "Prepare native UIA identity before dispatch.")
+                # Check under the journal lock after validating the prepared
+                # checkpoint. Once the may_dispatch append starts, any failure
+                # stays uncertain.
+                if stage == "may_dispatch" and dispatch_deadline is not None and (
+                    not math.isfinite(dispatch_deadline) or time.monotonic() >= dispatch_deadline
+                ):
+                    from core.interaction.engine import NotDispatched
+
+                    raise NotDispatched("interaction_deadline", "Native UIA budget expired before the durable dispatch barrier.")
                 self._append_unlocked_file({
                     **previous,
                     "schema_version": JOURNAL_SCHEMA_VERSION, "type": "checkpoint", "status": "in_progress",
@@ -2434,7 +2443,7 @@ OPERATION_RECOVERY = OperationRecoveryJournal()
 @contextmanager
 def native_uia_mutation(
     operation: str, target: NativeUIATarget, *, interaction_request: tuple[str, str] | None = None,
-    interaction_payload: bytes | None = None,
+    interaction_payload: bytes | None = None, dispatch_deadline: float | None = None,
 ) -> Iterator[None]:
     """Guard direct UIA calls, reusing the enclosing MCP mutation when present."""
     from core.lifecycle import RUNTIME_LIFECYCLE
@@ -2462,7 +2471,12 @@ def native_uia_mutation(
             dispatched = False
             try:
                 OPERATION_RECOVERY.checkpoint_native_uia(handle, target, stage="prepared")
-                OPERATION_RECOVERY.checkpoint_native_uia(handle, target, stage="may_dispatch")
+                if dispatch_deadline is None:
+                    OPERATION_RECOVERY.checkpoint_native_uia(handle, target, stage="may_dispatch")
+                else:
+                    OPERATION_RECOVERY.checkpoint_native_uia(
+                        handle, target, stage="may_dispatch", dispatch_deadline=dispatch_deadline,
+                    )
                 dispatched = True
                 yield
                 if owned:

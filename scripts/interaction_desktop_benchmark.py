@@ -128,6 +128,7 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
 
     def measured(call: Any, **kw: Any) -> Any:
         start = time.perf_counter()
+        monotonic_start = time.monotonic()
         code = None
         diagnostic = None
         try:
@@ -137,7 +138,14 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
             diagnostic = exc.hint if valid_native_uia_diagnostic(exc.hint) else None
             raise
         finally:
+            # Both clocks and the actual remaining worker budget are useful on
+            # Windows VMs; do not infer admission latency from worker time alone.
+            budget = kw.get("timeout_sec")
+            approved = getattr(getattr(call, "request", None), "timeout_sec", None)
             calls.append({"kind": call.kind, "wall_ms": (time.perf_counter() - start) * 1000,
+                          "monotonic_ms": (time.monotonic() - monotonic_start) * 1000,
+                          "worker_budget_ms": budget * 1000 if budget is not None else None,
+                          "approved_action_ms": approved * 1000 if approved is not None else None,
                           "error": code, "diagnostic": diagnostic})
 
     interaction_worker.call_worker = measured

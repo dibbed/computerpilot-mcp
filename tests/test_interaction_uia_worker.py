@@ -180,3 +180,61 @@ def test_desktop_effect_identity_distinguishes_same_control_and_independent_orac
     replay = journal.interaction_replay("fixture", "b" * 32, b"synthetic request")
     assert replay is not None and replay["state"] == ("uncertain" if bind else "succeeded")
     assert writes == ["one"]
+
+
+@pytest.mark.parametrize("expire_before_barrier", [True, False])
+def test_semantic_deadline_at_durable_barrier_never_performs_or_replays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expire_before_barrier: bool,
+) -> None:
+    from contextlib import nullcontext
+
+    from core import recovery
+    from core.interaction.engine import NotDispatched
+    from core.recovery_models import NativeUIATarget
+    from tools.desktop import uia
+
+    journal = recovery.OperationRecoveryJournal()
+    journal.configure(tmp_path / "deadline.jsonl", "fixture")
+    monkeypatch.setattr(recovery, "OPERATION_RECOVERY", journal)
+    monkeypatch.setattr(uia, "OPERATION_RECOVERY", journal)
+    monkeypatch.setattr(uia, "desktop_input_admission", lambda **kwargs: nullcontext())
+    target = NativeUIATarget(pid=os.getpid(), process_created=psutil.Process().create_time(),
+                             window_handle=1, element_runtime_id=(42, 1))
+    service = uia.UIAutomationService(backend=object())  # type: ignore[arg-type]
+    writes: list[str] = []
+    monkeypatch.setattr(service, "_interaction_target", lambda *args, **kwargs: (object(), target))
+    monkeypatch.setattr(service, "_interaction_expected", lambda *args, **kwargs: False)
+    monkeypatch.setattr(service, "_interaction_pattern_action", lambda *args: ("ui_set_value", lambda: writes.append("one")))
+    clock = time.monotonic()
+    now = clock
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    append = journal._append_unlocked_file
+
+    def append_and_expire(record: dict[str, Any]) -> None:
+        nonlocal now
+        append(record)
+        native = record.get("native") or {}
+        if native.get("dispatch_stage") == ("prepared" if expire_before_barrier else "may_dispatch"):
+            now = clock + 2.0
+
+    monkeypatch.setattr(journal, "_append_unlocked_file", append_and_expire)
+    locator = uia.ElementLocator(automation_id="fixture")
+    payload = b"synthetic deadline"
+    error_type = NotDispatched if expire_before_barrier else ToolError
+    with pytest.raises(error_type) as error:
+        service.interaction_dispatch(
+            uia.WindowLocator(handle=1), locator, target, verb="fill", value="fixture",
+            expected_locator=locator, property_name="value", expected="fixture",
+            timeout_sec=1.0, interaction_request=("fixture", "c" * 32),
+            interaction_payload=payload,
+        )
+    replay = journal.interaction_replay("fixture", "c" * 32, payload)
+    assert replay is not None
+    assert writes == []
+    if expire_before_barrier:
+        assert error.value.code == "interaction_deadline"
+        assert replay["state"] == "failed" and replay["dispatch_stage"] == "prepared"
+    else:
+        assert error.value.code == "operation_outcome_uncertain"
+        assert replay["state"] == "uncertain" and replay["dispatch_stage"] == "may_dispatch"
+        assert replay["uncertain_reason"] == "native_uia_dispatch_timeout_hr_none"

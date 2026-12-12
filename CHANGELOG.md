@@ -18,6 +18,7 @@ The repair branch uses v0.12.0 package metadata for validation. Publication and 
 - Preserve native wheel archive paths when retaining ARM64 readiness evidence. Require all three acceptance jobs and distinguish the skipped, dispatch-only diagnostic.
 - Retain CI JUnit reports and add a read-only hosted workflow to recompute the release gates from specified run IDs.
 - Require explicit owner publication of v0.12.0 from the exact qualified main SHA, with authenticated aggregate evidence, unchanged workflow attempts and current independent approval; a release commit subject alone is insufficient.
+- Recheck semantic UIA deadlines under the recovery journal lock before recording may-dispatch. Preserve uncertainty after that barrier, distinguish deadline failures from generic runtime errors, and retain bounded benchmark clock/budget and failed-trial diagnostics.
 - Open verified scratch copies during offline migration so SQLite cannot create WAL or shared-memory files beside rollback sources. Recheck the originals before publishing the preview.
 
 ## [0.12.0-rc.1] - 2026-12-11
