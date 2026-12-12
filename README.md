@@ -148,7 +148,7 @@ Licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTI
 
 ## Release candidate evaluation
 
-The v0.12.0-rc.1 candidate is opt-in and not production/stable-ready. Use the explicit prerelease version only after public availability is verified; the default stable channel remains v0.11.0. See [RC notes](docs/V0.12.0-rc.1-RELEASE-NOTES.md) for isolated evaluation and qualification limits.
+The repair branch carries v0.12.0 metadata for isolated [candidate qualification](docs/V0.12.0-VALIDATION.md). Stable publication and automatic upgrades remain separate. Use the published v0.11.0 stable channel until a new release is approved. See the [RC notes](docs/V0.12.0-rc.1-RELEASE-NOTES.md) for the earlier preview.
 
 ## PyPI distribution candidate
 
