@@ -21,10 +21,11 @@ import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from random import SystemRandom
-from typing import Any
+from typing import IO, Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ("python", "rust")
@@ -190,6 +191,50 @@ def worker(args: argparse.Namespace) -> None:
             print("Unverified fixture retained locally: " + str(root), file=sys.stderr, flush=True)
 
 
+def _echo_roundtrip(writer: IO[bytes], reader: IO[bytes]) -> float:
+    payload = b"x" * 4096
+    if reader.read(1) != b"R":
+        raise RuntimeError("Owned pipe probe did not become ready")
+    start = time.perf_counter_ns()
+    writer.write(payload)
+    writer.flush()
+    reply = reader.read(len(payload))
+    elapsed = time.perf_counter_ns() - start
+    if reply != payload:
+        raise RuntimeError("Incomplete pipe echo")
+    return elapsed / 1e6
+
+
+def desktop_transport(repetitions: int, env: dict[str, str]) -> list[dict[str, Any]]:
+    """Measure owned creation and a ready Python pipe echo outside timed UIA pairs."""
+    from core.process_ownership import spawn_owned_process
+
+    code = ("import sys; out=sys.stdout.buffer; out.write(b'R'); out.flush(); "
+            "out.write(sys.stdin.buffer.read(4096)); out.flush()")
+    samples = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for index in range(repetitions + 1):
+            start = time.perf_counter_ns()
+            proc = spawn_owned_process(
+                [sys.executable, "-E", "-s", "-c", code], cwd=ROOT, env=env, stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08000000, require_native=True,
+            )
+            try:
+                spawn_ms = (time.perf_counter_ns() - start) / 1e6
+                if proc.stdin is None or proc.stdout is None:
+                    raise RuntimeError("Missing owned process pipes")
+                echo_ms = pool.submit(_echo_roundtrip, proc.stdin, proc.stdout).result(timeout=10)
+                if proc.wait(timeout=5) != 0:
+                    raise RuntimeError("Owned pipe probe failed")
+            finally:
+                proc.close_ownership()
+                for stream in (proc.stdin, proc.stdout):
+                    if stream is not None:
+                        stream.close()
+            samples.append({"warmup": index == 0, "spawn_owned_ms": spawn_ms, "echo_4096_ms": echo_ms})
+    return samples
+
+
 def parent(args: argparse.Namespace) -> None:
     from scripts.interaction_acceptance import fingerprint
 
@@ -237,15 +282,17 @@ def parent(args: argparse.Namespace) -> None:
             os.fsync(log.fileno())
             pairs.append(pair)
             print(f"PAIR {index}/{args.repetitions} verified", flush=True)
+    transport = desktop_transport(args.repetitions, env) if args.workload == "desktop" else []
     after = fingerprint()
     if after != identity:
         raise RuntimeError("Source changed during paired benchmark")
     result = {"source": identity, "source_stable": True, "workload": args.workload, "pairs": args.repetitions,
               "fixture_sha256": hashlib.sha256(fixture.read_bytes()).hexdigest() if fixture.is_file() else None,
               "scope": "same_source_actual_owned_interaction_python_vs_existing_rust_backend",
-              "summary": summary(pairs[1:]), "samples": pairs,
+              "summary": summary(pairs[1:]), "samples": pairs, "transport": transport,
               "limitations": ["First pair discarded as warmup; first/second invocations within fresh workers kept separate.",
                               "Desktop application and isolated UIA worker reopen each invocation; not warm COM acquisition.",
+                              "Transport measures native owned spawn and a ready 4 KiB Python pipe echo separately from UIA.",
                               "Sampled CPU/RSS can miss short-lived processes; loop lag is sampled, not OS wait attribution.",
                               "No direct COM RPC/FFI cost, physical input, model or per-kernel attribution. Not formal acceptance."]}
     with (directory / "report.json").open("x", encoding="utf-8") as stream:

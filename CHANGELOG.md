@@ -13,6 +13,7 @@ The repair branch uses v0.12.0 package metadata for validation. Publication and 
 
 - Require formal trials to record their own backend and clean fixture state. Check the exact pytest case, observed events, expected fixture file digests, cleanup and source fingerprints before counting a pass.
 - Verify downloaded GitHub artifact digests, match local qualification inputs to those archives, and recheck raw soak events, native parity and installed packages.
+- Record Windows process creation and a separate 4 KiB pipe round trip after the desktop benchmark. These diagnostics leave the paired workloads and thresholds unchanged.
 - Rehearse a disposable v0.11.0 backup, offline migration and restore on Windows and Linux. Retain the three source packages and checksums for inspection.
 - Preserve native wheel archive paths when retaining ARM64 readiness evidence. Require all three acceptance jobs and distinguish the skipped, dispatch-only diagnostic.
 - Retain CI JUnit reports and add a read-only hosted workflow to recompute the release gates from specified run IDs.

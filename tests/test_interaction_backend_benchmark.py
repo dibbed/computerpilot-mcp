@@ -1,11 +1,26 @@
 from __future__ import annotations
 
+import os
 from copy import deepcopy
+from io import BytesIO
 from typing import Any
 
 import pytest
 
-from scripts.interaction_backend_benchmark import pair_order, summary, validate_member
+from scripts.interaction_backend_benchmark import _echo_roundtrip, desktop_transport, pair_order, summary, validate_member
+
+
+@pytest.mark.parametrize("reply", [b"", b"R" + b"x" * 4095, b"R" + b"y" * 4096])
+def test_pipe_probe_requires_ready_and_exact_echo(reply: bytes) -> None:
+    with pytest.raises(RuntimeError):
+        _echo_roundtrip(BytesIO(), BytesIO(reply))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native Job Object transport")
+def test_desktop_transport_keeps_warmup_separate() -> None:
+    samples = desktop_transport(1, {k: v for k, v in os.environ.items() if not k.startswith(("MCP_", "COMPUTERPILOT_"))})
+    assert [s["warmup"] for s in samples] == [True, False]
+    assert all(s["spawn_owned_ms"] > 0 and s["echo_4096_ms"] > 0 for s in samples)
 
 
 def member(mode: str) -> dict[str, Any]:
