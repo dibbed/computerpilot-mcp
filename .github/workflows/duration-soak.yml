@@ -1,63 +1,138 @@
-name: Focused performance diagnosis
+name: Focused interaction repair qualification
 on:
   workflow_dispatch:
+    inputs:
+      source:
+        description: Exact reviewed candidate SHA
+        type: string
+        required: true
+      full:
+        description: Real browser regression and paired performance
+        type: boolean
+        default: false
 permissions:
   contents: read
+env:
+  CP_SOURCE: ${{ inputs.source }}
+  MCP_EXTENSIONS_ENABLED: "0"
+  CP_RUN_PHYSICAL_INTERACTION: "0"
+  PYTHONDONTWRITEBYTECODE: "1"
 jobs:
-  diagnostic:
-    runs-on: windows-2025
-    timeout-minutes: 90
+  focused:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        workload: [browser, desktop]
-    env:
-      MCP_EXTENSIONS_ENABLED: "0"
-      CP_RUN_PHYSICAL_INTERACTION: "0"
-      RUSTUP_TOOLCHAIN: "1.100.1"
-      PYTHONDONTWRITEBYTECODE: "1"
+        os: [windows-2025, ubuntu-latest]
     steps:
+      - name: Validate source identity
+        shell: python
+        run: |
+          import os,re
+          assert re.fullmatch(r"[a-f0-9]{40}",os.environ["CP_SOURCE"])
+          assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.CP_SOURCE }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
-      - name: Install fixture dependencies
-        run: |
-          python -m pip install -r requirements-dev.txt -r requirements-browser.txt "maturin==1.16.0"
-          python -m playwright install chromium
-      - name: Build exact Rust candidate
-        if: matrix.workload == 'desktop'
+      - name: Install isolated dependencies
+        run: python -m pip install -r requirements-dev.txt -r requirements-browser.txt
+      - name: Focused regression tests
         shell: python
         run: |
-          import os, sys, pathlib, subprocess
-          subprocess.run(["rustup","toolchain","install","1.100.1","--profile","minimal"],check=True)
-          os.environ["SOURCE_DATE_EPOCH"]=subprocess.check_output(["git","show","-s","--format=%ct","HEAD"],text=True).strip()
-          output=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-bench-wheel"
-          subprocess.run([sys.executable,"-m","maturin","build","--release","--locked","--manifest-path","native/Cargo.toml","--out",str(output)],check=True)
-          wheel,=output.glob("*.whl")
-          subprocess.run([sys.executable,"-m","pip","--isolated","install","--no-index","--no-deps",str(wheel)],check=True)
-      - name: Run actual synthetic fixtures
+          import os,sys,pathlib,subprocess
+          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==os.environ["CP_SOURCE"]
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-fix-tests"
+          root.mkdir(exist_ok=False)
+          subprocess.run([sys.executable,"-B","-m","pytest","-o","addopts=","-q","-p","no:cacheprovider",
+                          "tests/test_interaction_browser_revalidation.py","tests/test_interaction_uia_worker.py",
+                          "--basetemp",str(root/"unit"),"--junitxml",str(root/"unit.xml")],check=True)
+      - name: Lint, typecheck and complexity
+        if: inputs.full
+        run: |
+          python -m ruff check core/interaction tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py
+          python -m mypy tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py
+          python -m scripts.complexity_budget
+      - name: Actual Browser, stale identity and durable recovery regression
+        if: inputs.full && runner.os == 'Windows'
         shell: python
         run: |
-          import os, sys, pathlib, subprocess
-          assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
-          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==os.environ["GITHUB_SHA"]
-          assert not subprocess.check_output(["git","status","--porcelain"],text=True).strip()
-          if "${{ matrix.workload }}"=="browser":
-              command=[sys.executable,"-B","-m","scripts.interaction_perf_diagnosis"]
-          else:
-              command=[sys.executable,"-B","-m","scripts.interaction_backend_benchmark","--execute-native","--workload","desktop","--repetitions","15","--output",str(pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-diag-desktop")]
-          subprocess.run(command,check=True,timeout=2400)
-      - name: Retain diagnostic evidence
-        if: always()
+          import os,sys,pathlib,subprocess,xml.etree.ElementTree as ET
+          subprocess.run([sys.executable,"-m","playwright","install","chromium"],check=True)
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-fix-tests"
+          env={k:v for k,v in os.environ.items() if not k.startswith(("MCP_","COMPUTERPILOT_","CP_RUN_","CP_TEST_"))}
+          env.update(CP_RUN_NATIVE_INTERACTION="1",CP_RUN_PHYSICAL_INTERACTION="0",CP_TEST_NATIVE_BACKEND="python",
+                     MCP_NATIVE_BACKEND="python",MCP_RUNTIME_STATE_DIR=str(root/"state"),MCP_RUNTIME_MEMORY_DIR=str(root/"memory"),MCP_EXTENSIONS_ENABLED="0")
+          files=["tests/test_interaction_browser_actions_native.py","tests/test_interaction_browser_scopes_native.py",
+                 "tests/test_interaction_browser_navigation_native.py","tests/test_interaction_browser_dialog_native.py",
+                 "tests/test_interaction_browser_drag_native.py","tests/test_interaction_browser_transfer_native.py",
+                 "tests/test_interaction_durable_replay.py","tests/test_interaction_durable_identity.py"]
+          subprocess.run([sys.executable,"-B","-m","pytest","-o","addopts=","-q","-p","no:cacheprovider",
+                          "--basetemp",str(root/"native"),"--junitxml",str(root/"native.xml"),*files],env=env,check=True,timeout=600)
+          suite=ET.parse(root/"native.xml").getroot().find("testsuite")
+          assert suite is not None
+          assert all(int(suite.get(k,"-1"))==0 for k in ("failures","errors","skipped"))
+          print("REAL NATIVE",suite.attrib)
+      - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: perf-diagnosis-${{ matrix.workload }}
-          path: |
-            ${{ runner.temp }}/cp-profile/profile.json
-            ${{ runner.temp }}/cp-diag-desktop/report.json
-            ${{ runner.temp }}/cp-diag-desktop/failure.json
-            ${{ runner.temp }}/cp-diag-desktop/pairs.jsonl
+          name: repair-tests-${{ matrix.os }}
+          path: ${{ runner.temp }}/cp-fix-tests/*.xml
+          if-no-files-found: warn
+  paired-performance:
+    if: inputs.full
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: "4137c39c31c3bb69a7cd309d97a3628431341e19"
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CP_SOURCE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install -r candidate/requirements-dev.txt -r candidate/requirements-browser.txt
+          python -m playwright install chromium
+      - name: Same-host ABBA paired comparison
+        shell: python
+        run: |
+          import os,sys,pathlib,subprocess,json,statistics,math
+          assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-paired"
+          root.mkdir(exist_ok=False)
+          expected={"baseline":"4137c39c31c3bb69a7cd309d97a3628431341e19","candidate":os.environ["CP_SOURCE"]}
+          def check(name):
+              assert subprocess.check_output(["git","rev-parse","HEAD"],cwd=name,text=True).strip()==expected[name]
+              assert not subprocess.check_output(["git","status","--porcelain"],cwd=name,text=True).strip()
+          summaries={"baseline":[],"candidate":[]}
+          for index,name in enumerate(("baseline","candidate","candidate","baseline")):
+              check(name)
+              path=root/f"{index}-{name}.json"
+              subprocess.run([sys.executable,"-B","-m","scripts.interaction_benchmark","--repetitions","15","--output",str(path)],cwd=name,check=True,timeout=300)
+              result=json.loads(path.read_text(encoding="utf-8"))
+              assert result["source_sha"]==expected[name]
+              rows=result["samples"]["unified"][1:]
+              assert len(rows)==15 and all(row["effect_verified"] for row in rows)
+              summaries[name].extend(row["total_ms"] for row in rows)
+              check(name)
+          summary={name:{"n":len(rows),"p50_ms":statistics.median(rows),"p95_ms":sorted(rows)[math.ceil(.95*len(rows))-1]} for name,rows in summaries.items()}
+          result={"source":expected,"summary":summary,"p50_improvement":1-summary["candidate"]["p50_ms"]/summary["baseline"]["p50_ms"],"scope":"same-security unified path across source SHAs; not the legacy release gate"}
+          (root/"summary.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
+          print(json.dumps(result))
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: repair-paired-performance
+          path: ${{ runner.temp }}/cp-paired/*.json
           if-no-files-found: warn
