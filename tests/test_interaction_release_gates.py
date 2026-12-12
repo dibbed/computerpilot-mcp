@@ -27,7 +27,7 @@ def _raw_files(key: str, name: str, run_id: int, inputs: set[str]) -> dict[str, 
     if key == "packaging":
         return _source_packages()
     if key == "native":
-        from test_native_wheel_artifact import VERSION, _MATRIX_TAGS, _members
+        from test_native_wheel_artifact import _MATRIX_TAGS, VERSION, _members
 
         target = name.removeprefix("native-acceptance-").split("-attempt-")[0]
         tag = f"cp311-abi3-{_MATRIX_TAGS[target]}"
