@@ -144,6 +144,8 @@ jobs:
         run: python -B -m scripts.interaction_hosted_foreground --backend "${{ matrix.backend }}"
       - name: Synthetic OCR stream comparison (diagnostic, not acceptance)
         if: matrix.suite == 'formal-io'
+        id: stream_ocr
+        continue-on-error: true
         shell: python
         run: |
           import os
@@ -161,6 +163,27 @@ jobs:
               subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_ocr_apartment_probe", "--compare-stream"],
                              env=env, stdout=output, check=True, timeout=180)
           print((temp / "cp-ocr-stream-probe.jsonl").read_text(encoding="utf-8"))
+      - name: Compiled WinRT OCR probe (diagnostic, not acceptance)
+        if: matrix.suite == 'formal-io'
+        id: compiled_ocr
+        continue-on-error: true
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
+          from scripts.interaction_hosted_foreground import _worker_environment, require_hosted_runner
+
+          require_hosted_runner()
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          env = _worker_environment(os.environ["CP_SOAK_SHA"], temp)
+          subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_compiled_ocr_probe",
+                          "--output", str(temp / "cp-ocr-compiled")],
+                         env=env, check=True, timeout=180)
+
       - name: Diagnostic baseline (owned non-physical fixtures only)
         if: matrix.suite == 'formal-io'
         id: io_baseline
@@ -233,6 +256,7 @@ jobs:
             ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.log
             ${{ runner.temp }}/cp-interaction-foreground/report.json
             ${{ runner.temp }}/cp-ocr-stream-probe.jsonl
+            ${{ runner.temp }}/cp-ocr-compiled/report.json
             ${{ runner.temp }}/cp-interaction-io-baseline/formal-report.json
             ${{ runner.temp }}/cp-interaction-io-baseline/junit.xml
             ${{ runner.temp }}/cp-interaction-io-baseline/junit-parts/*.xml

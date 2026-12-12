@@ -166,11 +166,12 @@ def test_native_image_query_uses_limited_rights_and_closes_handle(monkeypatch: p
     api = SimpleNamespace(OpenProcess=Function(open_process), QueryFullProcessImageNameW=Function(query),
                           CloseHandle=Function(close))
     monkeypatch.setattr(notepad, "_windows_dll", lambda name: api)
+    # ctypes exposes these helpers natively only on Windows.
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    monkeypatch.setattr(ctypes, "WinError", lambda code: OSError(code, "synthetic"), raising=False)
     assert notepad._process_image(10) == r"C:\\Windows\\System32\\notepad.exe"
     assert opened == [(0x1000, False, 10)] and closed == [42]
     api.QueryFullProcessImageNameW = Function(lambda *args: False)
-    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
-    monkeypatch.setattr(ctypes, "WinError", lambda code: OSError(code, "synthetic"), raising=False)
     with pytest.raises(OSError):
         notepad._process_image(10)
     assert closed == [42, 42]
