@@ -16,6 +16,7 @@ The repair branch uses v0.12.0 package metadata for validation. Publication and 
 - Rehearse a disposable v0.11.0 backup, offline migration and restore on Windows and Linux. Retain the three source packages and checksums for inspection.
 - Preserve native wheel archive paths when retaining ARM64 readiness evidence. Require all three acceptance jobs and distinguish the skipped, dispatch-only diagnostic.
 - Retain CI JUnit reports and add a read-only hosted workflow to recompute the release gates from specified run IDs.
+- Open verified scratch copies during offline migration so SQLite cannot create WAL or shared-memory files beside rollback sources. Recheck the originals before publishing the preview.
 
 ## [0.12.0-rc.1] - 2026-12-11
 

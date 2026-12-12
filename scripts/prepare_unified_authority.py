@@ -167,6 +167,14 @@ def _copy_job_outputs(source: Path, staged: Path) -> list[dict[str, Any]]:
     return evidence
 
 
+def _checkpointed_digest(path: Path) -> str:
+    if not unlinked_regular_file(path) or path.lstat().st_nlink != 1:
+        raise ValueError("Unsafe source database")
+    if any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+        raise ValueError("Offline copies must be checkpointed, without SQLite sidecars")
+    return _digest(path)
+
+
 def migrate_offline(source: Path, output: Path, *, offline_confirmed: bool = False) -> dict[str, Any]:
     """Build a separate preview from explicitly offline, checkpointed copies only.
 
@@ -184,17 +192,19 @@ def migrate_offline(source: Path, output: Path, *, offline_confirmed: bool = Fal
     if not unlinked_directory_tree(output.parent):
         raise ValueError("Unsafe output parent")
     originals = [source / name for name in ("jobs.sqlite3", "workflows.sqlite3")]
-    for path in originals:
-        if not unlinked_regular_file(path) or path.lstat().st_nlink != 1:
-            raise ValueError("Unsafe source database")
-        if any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
-            raise ValueError("Offline copies must be checkpointed, without SQLite sidecars")
-    before = {path.name: _digest(path) for path in originals}
+    before = {path.name: _checkpointed_digest(path) for path in originals}
     with tempfile.TemporaryDirectory(prefix="unified-offline-", dir=output.parent) as temp:
+        # Even mode=ro can create WAL/SHM beside a checkpointed database.
+        # Give SQLite private copies and preserve its normal locking and backup checks.
+        inputs = Path(temp) / "inputs"
+        inputs.mkdir(mode=0o700)
+        for path in originals:
+            if _copy_verified(path, inputs / path.name)["sha256"] != before[path.name]:
+                raise ValueError("Source database changed during snapshot")
         staged = Path(temp) / "staged"
-        rehearsal = rehearse(source, staged, offline_confirmed=True)
+        rehearsal = rehearse(inputs, staged, offline_confirmed=True)
         evidence = _copy_job_outputs(source, staged)
-        if any(_digest(path) != before[path.name] for path in originals):
+        if any(_checkpointed_digest(path) != before[path.name] for path in originals):
             raise ValueError("Source databases changed during preparation")
         _promote_schema(staged / "authority.sqlite3")
         report = {"ok": True, "mode": "offline_preview_copy", "runtime_activated": False,

@@ -43,7 +43,29 @@ def test_offline_migration_preserves_output_and_source(tmp_path: Path) -> None:
     assert (store.output_dir / JOB_ID / "stderr.bin").read_bytes() == b"synthetic stderr"
     assert (store.output_dir / JOB_ID / "worker.log").read_bytes() == b"synthetic worker log"
     assert store.output(JOB_ID)["stdout"]["text"] == "synthetic stdout"
-    assert all((root / key).read_bytes() == value for key, value in before.items())
+    assert {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+    repeated = migrate_offline(root, tmp_path / "second", offline_confirmed=True)
+    assert repeated["source_database_sha256"] == report["source_database_sha256"]
+    assert {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+def test_migration_refuses_sidecar_appearing_during_rehearsal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts import prepare_unified_authority as migration
+
+    root = source(tmp_path)
+    output = tmp_path / "candidate"
+    original = migration._copy_job_outputs
+
+    def copy_and_open_writer(source_dir: Path, staged: Path) -> list[dict[str, object]]:
+        rows = original(source_dir, staged)
+        (source_dir / "jobs.sqlite3-wal").touch()
+        return rows
+
+    monkeypatch.setattr(migration, "_copy_job_outputs", copy_and_open_writer)
+    with pytest.raises(ValueError, match="sidecars"):
+        migrate_offline(root, output, offline_confirmed=True)
+    assert not output.exists()
+    assert (root / "jobs.sqlite3-wal").exists()
 
 
 @pytest.mark.parametrize("kind", ["missing", "extra", "orphan", "linked"])
