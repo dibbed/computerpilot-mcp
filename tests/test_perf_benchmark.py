@@ -778,6 +778,8 @@ def test_resilience_benchmarks_cover_recovery_uia_and_workflow(tmp_path: Path) -
     uia = _uia_traversal_once(nodes=20)
     workflow = _workflow_checkpoint_once(tmp_path / "workflow", steps=5)
     assert recovery["total_count"] == 20
+    assert recovery["handles_created"] == 20
+    assert recovery["page_count"] == 20
     assert uia == {"nodes": 20, "matches": 20, "page_count": 20}
     assert workflow["state"] == "completed"
 
