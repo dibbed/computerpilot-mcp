@@ -54,8 +54,8 @@ jobs:
       - name: Lint, typecheck and complexity
         if: inputs.full
         run: |
-          python -m ruff check core/interaction tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py
-          python -m mypy tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py
+          python -m ruff check core/interaction tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py tests/test_interaction_browser_actions_native.py scripts/interaction_desktop_benchmark.py
+          python -m mypy tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py tests/test_interaction_browser_actions_native.py scripts/interaction_desktop_benchmark.py
           python -m scripts.complexity_budget
       - name: Actual Browser, stale identity and durable recovery regression
         if: inputs.full && runner.os == 'Windows'
@@ -135,4 +135,51 @@ jobs:
         with:
           name: repair-paired-performance
           path: ${{ runner.temp }}/cp-paired/*.json
+          if-no-files-found: warn
+
+  desktop-reproduction:
+    if: inputs.full
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CP_SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install isolated dependencies
+        run: python -m pip install -r requirements-dev.txt -r requirements-browser.txt "maturin==1.16.0"
+      - name: Build exact native backend
+        shell: python
+        run: |
+          import os, sys, pathlib, subprocess, hashlib, json
+          assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==os.environ["CP_SOURCE"]
+          subprocess.run(["rustup","toolchain","install","1.100.1","--profile","minimal"],check=True)
+          os.environ["SOURCE_DATE_EPOCH"]=subprocess.check_output(["git","show","-s","--format=%ct","HEAD"],text=True).strip()
+          output=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-bench-wheel"
+          subprocess.run([sys.executable,"-m","maturin","build","--release","--locked","--manifest-path","native/Cargo.toml","--out",str(output)],check=True)
+          wheel,=output.glob("*.whl")
+          subprocess.run([sys.executable,"-m","pip","--isolated","install","--no-index","--no-deps",str(wheel)],check=True)
+          (output/"wheel.json").write_text(json.dumps({"source":os.environ["CP_SOURCE"],"sha256":hashlib.sha256(wheel.read_bytes()).hexdigest()}))
+      - name: Run original desktop benchmark with bounded failure evidence
+        shell: python
+        run: |
+          import os,sys,pathlib,subprocess
+          assert not subprocess.check_output(["git","status","--porcelain"],text=True).strip()
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-desktop-reproduction"
+          subprocess.run([sys.executable,"-B","-m","scripts.interaction_backend_benchmark","--execute-native","--workload","desktop","--repetitions","30","--output",str(root)],check=True,timeout=3600)
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: repair-desktop-reproduction
+          path: |
+            ${{ runner.temp }}/cp-desktop-reproduction/report.json
+            ${{ runner.temp }}/cp-desktop-reproduction/pairs.jsonl
+            ${{ runner.temp }}/cp-desktop-reproduction/failure.json
+            ${{ runner.temp }}/cp-bench-wheel/wheel.json
           if-no-files-found: warn
