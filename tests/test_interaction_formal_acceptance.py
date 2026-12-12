@@ -11,12 +11,12 @@ from typing import Any
 
 import pytest
 
+from scripts import interaction_formal_acceptance as formal
 from scripts.interaction_acceptance import MANIFEST, backend_provenance, fingerprint
 from scripts.interaction_formal_acceptance import (
     BLOCKER_REASONS,
     REQUIRED_RELEASE_GATES,
     SCHEMA_VERSION,
-    _DEDICATED_ORACLES,
     _browser_events,
     _parse_trial_junit,
     _run_one_trial,
@@ -78,13 +78,13 @@ def _synthetic_record(
 
 
 def _observations(cid: str, seed: str) -> dict[str, Any]:
-    if cid in _DEDICATED_ORACLES:
+    if cid in formal._DEDICATED_ORACLES:
         from test_interaction_dedicated_trials import KEYBOARD_STEPS
 
         steps = [{"label": label, "stage": "complete", "verdict": "passed", "replay_unchanged": True,
                   "revision_before": i, "revision_after": i + 1, "effect_sha256": hashlib.sha256(value.encode()).hexdigest()}
                  for i, (label, _, _, value) in enumerate(KEYBOARD_STEPS)]
-        return {"oracles": _DEDICATED_ORACLES[cid], "keyboard_steps": steps if cid == "desktop-keyboard" else []}
+        return {"oracles": formal._DEDICATED_ORACLES[cid], "keyboard_steps": steps if cid == "desktop-keyboard" else []}
     if cid.startswith("browser-"):
         return {"events": _browser_events(cid, seed), "visits": ["/", "/next", "/child", "/download"]}
     events: dict[str, list[Any]] = {
@@ -121,7 +121,7 @@ def _write_partition(
             index = f"{len(records):03d}"
             ev_path = folder / "fixtures" / index / "trial.json"
             ev_path.parent.mkdir(parents=True, exist_ok=True)
-            seed = f"{'synthetic' if cid in _DEDICATED_ORACLES else 'fixture'}-{cid}-{rep}"
+            seed = f"{'synthetic' if cid in formal._DEDICATED_ORACLES else 'fixture'}-{cid}-{rep}"
             ev_path.write_text(json.dumps({
                 "case": cid, "repeat": rep, "verdict": "passed", "reset_verified": True,
                 "cleanup": True, "backend_requested": backend, "backend_selected": backend, "seed": seed, "wall_seconds": 1.25,
