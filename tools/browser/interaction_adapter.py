@@ -88,15 +88,38 @@ async def _ancestors_match(locator: Any, ancestors: tuple[str, ...] | None, time
     return isinstance(actual, list) and tuple(actual) == ancestors
 
 
-async def _matches_expected(page: Any, expected: Expectation, timeout_ms: int) -> bool:
+async def _matches_expected(page: Any, expected: Expectation, timeout_ms: int, held: Any = None) -> bool:
     locator = _locator(page, expected.locator)
-    count = await locator.count()
-    if count > 1:
-        raise NotDispatched("interaction_ambiguous_expectation", "Expected state locator is ambiguous.")
-    if count == 0 or not await locator.is_visible():
-        return False
-    if not await _ancestors_match(locator, expected.locator.ancestors, timeout_ms):
-        return False
+    if held is None:
+        count = await locator.count()
+        if count > 1:
+            raise NotDispatched("interaction_ambiguous_expectation", "Expected state locator is ambiguous.")
+        if count == 0 or not await locator.is_visible():
+            return False
+        if not await _ancestors_match(locator, expected.locator.ancestors, timeout_ms):
+            return False
+    else:
+        # A same-control value/checked predicate cannot migrate to a clone.
+        # Verify exact locator cardinality, held node identity and ancestry in
+        # one read. Read the actual property on the held element, not a locator
+        # that could re-resolve to a replacement between protocol calls.
+        probe = await asyncio.wait_for(locator.evaluate_all(
+            "(elements, held) => [elements.length, elements.length === 1 && "
+            "elements[0] === held && held.isConnected, (" + ANCESTOR_IDS_JS + ")(held)]", held,
+        ), timeout=timeout_ms / 1000)
+        if not isinstance(probe, list) or len(probe) != 3 or type(probe[0]) is not int:
+            raise NotDispatched("interaction_stale_target", "Expected control identity could not be established.")
+        if probe[0] > 1:
+            raise NotDispatched("interaction_ambiguous_expectation", "Expected state locator is ambiguous.")
+        if probe[0] != 1 or probe[1] is not True:
+            raise NotDispatched("interaction_stale_target", "Expected control no longer refers to the approved element.")
+        if expected.locator.ancestors is not None and (
+            not isinstance(probe[2], list) or tuple(probe[2]) != expected.locator.ancestors
+        ):
+            raise NotDispatched("interaction_stale_target", "Expected control ancestry changed.")
+        if not await held.is_visible():
+            return False
+        locator = held
     if expected.property == "value":
         if await locator.get_attribute("type", timeout=timeout_ms) == "password":
             raise NotDispatched("interaction_sensitive_value", "Password verification is not available.")
@@ -131,6 +154,10 @@ async def _matches_expected(page: Any, expected: Expectation, timeout_ms: int) -
         actual = "true" if in_view else "false"
     else:
         raise NotDispatched("interaction_expectation_unsupported", "Unsupported browser state predicate.")
+    if held is not None and not await asyncio.wait_for(
+        held.evaluate("(el) => el.isConnected"), timeout=timeout_ms / 1000,
+    ):
+        raise NotDispatched("interaction_stale_target", "Expected control was detached during verification.")
     return bool(actual == expected.equals)
 
 
@@ -593,20 +620,31 @@ class BrowserInteractionDriver:
             case _:
                 raise RuntimeError("Unsupported verb after capability validation")
 
-    async def _check_precondition(self, value: BrowserBinding, page: Any, request: ActionRequest, deadline: float) -> None:
+    async def _check_precondition(
+        self, value: BrowserBinding, page: Any, request: ActionRequest, deadline: float, held: Any = None,
+    ) -> None:
         if request.expected.property not in {"text", "value", "checked", "focused", "url", "in_viewport"}:
             raise NotDispatched("interaction_expectation_unsupported", "Unsupported browser state predicate.")
-        scope = await self._scope(value, page, request.expected.locator.frame)
-        if await _matches_expected(scope, request.expected, max(1, int((deadline-time.monotonic())*1000))):
+        try:
+            scope = await self._scope(value, page, request.expected.locator.frame)
+            matched = await _matches_expected(scope, request.expected, max(1, int((deadline-time.monotonic())*1000)), held)
+        except TimeoutError:
+            # This function is called exclusively before the durable dispatch
+            # checkpoint. The same timeout in postcondition verification is
+            # still uncertain and must never authorize a replay.
+            raise NotDispatched("interaction_precondition_failed", "Browser precondition read exceeded its deadline.") from None
+        if matched:
             raise NotDispatched("interaction_expectation_already_true", "Expected state is already true.")
 
-    async def _verify_transition(self, value: BrowserBinding, page: Any, request: ActionRequest, deadline: float) -> None:
+    async def _verify_transition(
+        self, value: BrowserBinding, page: Any, request: ActionRequest, deadline: float, held: Any = None,
+    ) -> None:
         consecutive = 0
         quick_misses = 3
         while time.monotonic() < deadline:
             self._page(value)
             scope = await self._scope(value, page, request.expected.locator.frame)
-            matched = await _matches_expected(scope, request.expected, max(1, int((deadline-time.monotonic())*1000)))
+            matched = await _matches_expected(scope, request.expected, max(1, int((deadline-time.monotonic())*1000)), held)
             consecutive = consecutive + 1 if matched else 0
             if consecutive >= 2:
                 return
@@ -627,6 +665,14 @@ class BrowserInteractionDriver:
             raise NotDispatched("interaction_recovery_required", "Enable the existing recovery journal before mutation.")
         value = self._binding(binding)
         deadline = time.monotonic() + request.timeout_sec
+        # Distinct output predicates (submit status, navigation, etc.) must
+        # remain distinct. Only bind same-control editable/selection state.
+        held = prepared.handle if (
+            request.verb in {"fill", "type", "clear", "select", "toggle"}
+            and request.expected.property in {"value", "checked"}
+            and (request.expected.locator.frame or "") == (node.frame or "")
+            and request.expected.locator.matches(node)
+        ) else None
         async with self.manager.session(value.session_id, scope_token=value.token):
             try:
                 page = await self._revalidate(value, prepared, node)
@@ -657,7 +703,7 @@ class BrowserInteractionDriver:
                     if destination.exists() or destination.is_symlink():
                         raise NotDispatched("interaction_download_exists", "Download artifact already exists.")
                 else:
-                    await self._check_precondition(value, page, request, deadline)
+                    await self._check_precondition(value, page, request, deadline, held)
                 await self._revalidate(value, prepared, node)
                 if time.monotonic() >= deadline:
                     raise NotDispatched("interaction_deadline", "Action deadline expired before dispatch.")
@@ -700,7 +746,7 @@ class BrowserInteractionDriver:
                         else:
                             await self._perform(prepared, request, max(1, int((deadline - time.monotonic()) * 1000)))
                         self.manager.invalidate_semantics(value.session_id)
-                        await self._verify_transition(value, page, request, deadline)
+                        await self._verify_transition(value, page, request, deadline, held)
                     OPERATION_RECOVERY.finish(
                         operation, known_result="verified", interaction_elapsed_ms=(time.monotonic() - started) * 1000,
                     )
