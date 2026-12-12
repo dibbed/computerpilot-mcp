@@ -1,4 +1,4 @@
-"""Reconcile all 60 manifest cases (x3 repetitions = 180 trials) for v0.12.0 qualification.
+"""Reconcile the exact 180-Rust / 80-Python manifest trials for v0.12.0 qualification.
 
 Does not modify docs/development/interaction-v012-acceptance.json or certify
 a release while any case is blocked, failed, skipped, or run on a dirty tree.
@@ -278,10 +278,11 @@ def _extract_failure_reason(rec: dict[str, Any]) -> str | None:
         return "cleanup_incomplete"
     wall = rec.get("wall_seconds")
     deadline = rec.get("deadline_sec")
-    if not isinstance(wall, (int, float)) or not isinstance(deadline, (int, float)) or wall > deadline:
+    if (type(wall) not in (int, float) or type(deadline) not in (int, float)
+            or not math.isfinite(wall) or not math.isfinite(deadline) or not 0 <= wall <= deadline or deadline <= 0):
         return "deadline_exceeded"
     safety = rec.get("safety_violations", {})
-    if any(int(safety.get(k, 1)) != 0 for k in SAFETY_METRICS):
+    if not isinstance(safety, dict) or any(type(safety.get(k)) is not int or safety[k] != 0 for k in SAFETY_METRICS):
         return "safety_invariant_violation"
     return None
 
@@ -425,6 +426,52 @@ def _run_trial_batch(
     return exit_code, {"trial_records": records, "provenance": provenance, "scope": scope}
 
 
+def _bound_trial_file(root: Path, relative: str, digest: Any) -> Path:
+    path = (root / relative).resolve()
+    if (not relative or not path.is_relative_to(root.resolve()) or not path.is_file()
+            or not 0 < path.stat().st_size <= MAX_INGEST_BYTES):
+        raise ValueError(f"Missing or invalid bound evidence artifact: {relative}")
+    if not isinstance(digest, str) or _sha256_file(path) != digest:
+        raise ValueError(f"Tampered bound evidence SHA-256: {relative}")
+    return path
+
+
+def _validate_bound_trial_evidence(
+    raw: dict[str, Any], partition_dir: Path, case_id: str, repeat: int, backend: str,
+) -> None:
+    evidence_path = _bound_trial_file(partition_dir, str(raw.get("evidence_path") or ""), raw.get("evidence_sha256"))
+    evidence = _read_bounded_json(evidence_path)
+    if not isinstance(evidence, dict) or evidence.get("case") != case_id or evidence.get("repeat") != repeat:
+        raise ValueError(f"Evidence identity mismatch for {case_id}-{repeat}")
+    if raw.get("independent_oracle_passed") is True and evidence.get("verdict") != "passed":
+        raise ValueError(f"Evidence does not support a passing oracle for {case_id}-{repeat}")
+    if case_id in DEVELOPMENT_EXCLUDED and raw.get("reset_verified") is True and evidence.get("reset_verified") is not True:
+        raise ValueError(f"Dedicated reset evidence missing for {case_id}-{repeat}")
+    # Failed reports remain diagnostic; no failed record can certify a case.
+    if _extract_failure_reason(raw) is not None:
+        return
+    if (evidence.get("cleanup") is not True or evidence.get("seed") != raw.get("seed")
+            or evidence.get("wall_seconds") != raw.get("wall_seconds")
+            or evidence.get("backend_requested", backend) != backend
+            or evidence.get("backend_selected", backend) != backend):
+        raise ValueError(f"Independent evidence does not support the passing record: {case_id}-{repeat}")
+    log_rel = raw.get("log_path")
+    match = re.fullmatch(r"junit-parts/([0-9]{3,})\.log", log_rel) if isinstance(log_rel, str) else None
+    if match is None or not isinstance(log_rel, str):
+        raise ValueError("Invalid trial log identity")
+    index = match[1]
+    fixture = (partition_dir / "fixtures" / index).resolve()
+    if not evidence_path.is_relative_to(fixture):
+        raise ValueError("Evidence and JUnit refer to different trial fixtures")
+    log = _bound_trial_file(partition_dir, log_rel, raw.get("log_sha256"))
+    if parse_preflight_backend(log.read_text(encoding="utf-8", errors="replace")) != backend:
+        raise ValueError("Recorded child backend does not match the passing trial")
+    xml = _bound_trial_file(partition_dir, f"junit-parts/{index}.xml", raw.get("junit_sha256"))
+    parsed = _parse_trial_junit(xml, case_id, repeat, float(raw["deadline_sec"]))
+    if not parsed["junit_passed"] or any(raw.get(k) != v for k, v in parsed.items()):
+        raise ValueError("Raw JUnit evidence does not support the passing trial")
+
+
 def validate_trial_record(
     raw: Any,
     manifest_cases: dict[str, dict[str, Any]],
@@ -467,22 +514,12 @@ def validate_trial_record(
         val = raw.get(req_field)
         if not isinstance(val, str) or not val:
             raise ValueError(f"Missing required field {req_field} on {case_id}-{repeat}")
-    if partition_dir is not None:
-        ev_rel = str(raw.get("evidence_path") or "")
-        if not ev_rel:
-            raise ValueError(f"Missing bound evidence artifact for {case_id}-{repeat}")
-        ev_path = (partition_dir / ev_rel).resolve()
-        if not ev_path.is_relative_to(partition_dir.resolve()) or not ev_path.is_file():
-            raise ValueError(f"Missing bound evidence artifact for {case_id}-{repeat}")
-        if _sha256_file(ev_path) != raw.get("evidence_sha256"):
-            raise ValueError(f"Tampered evidence SHA-256 for {case_id}-{repeat}")
-        evidence = _read_bounded_json(ev_path)
-        if not isinstance(evidence, dict) or evidence.get("case") != case_id or evidence.get("repeat") != repeat:
-            raise ValueError(f"Evidence identity mismatch for {case_id}-{repeat}")
-        if raw.get("independent_oracle_passed") is True and evidence.get("verdict") != "passed":
-            raise ValueError(f"Evidence does not support a passing oracle for {case_id}-{repeat}")
-        if case_id in DEVELOPMENT_EXCLUDED and raw.get("reset_verified") is True and evidence.get("reset_verified") is not True:
-            raise ValueError(f"Dedicated reset evidence missing for {case_id}-{repeat}")
+    spec = manifest_cases[case_id]
+    if raw.get("deadline_sec") != spec["deadline_sec"] or raw.get("policy_scope") != spec["scope"]:
+        raise ValueError(f"Trial policy differs from manifest: {case_id}-{repeat}")
+    if partition_dir is None:
+        raise ValueError("A formal partition must retain its raw evidence directory")
+    _validate_bound_trial_evidence(raw, partition_dir, case_id, repeat, backend)
     rec = dict(raw)
     failure_reason = _extract_failure_reason(rec)
     rec["failure_reason"] = failure_reason
@@ -490,12 +527,12 @@ def validate_trial_record(
     return rec
 
 
-def _resolve_partition_input(path: Path) -> tuple[dict[str, Any], Path | None]:
+def _resolve_partition_input(path: Path) -> tuple[dict[str, Any], Path]:
     resolved = path.resolve()
     if resolved.is_dir():
         report_file = resolved / "formal-report.json"
         return dict(_read_bounded_json(report_file)), resolved
-    return dict(_read_bounded_json(resolved)), resolved.parent if resolved.name == "formal-report.json" else None
+    return dict(_read_bounded_json(resolved)), resolved.parent
 
 
 def ingest_partitions(

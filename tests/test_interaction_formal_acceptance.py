@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -90,11 +91,30 @@ def _write_partition(
     case_specs = {case["id"]: case for case in manifest["cases"]}
     for cid in cases:
         for rep in range(1, required_repetitions(manifest, case_specs[cid], backend) + 1):
-            ev_path = folder / "fixtures" / f"{cid}-{rep}" / "trial.json"
+            index = f"{len(records):03d}"
+            ev_path = folder / "fixtures" / index / "trial.json"
             ev_path.parent.mkdir(parents=True, exist_ok=True)
-            ev_path.write_text(json.dumps({"case": cid, "repeat": rep, "verdict": "passed", "reset_verified": True}), encoding="utf-8")
+            ev_path.write_text(json.dumps({
+                "case": cid, "repeat": rep, "verdict": "passed", "reset_verified": True,
+                "cleanup": True, "backend_requested": backend, "seed": f"synthetic-{cid}-{rep}", "wall_seconds": 1.25,
+            }), encoding="utf-8")
             ev_sha = hashlib.sha256(ev_path.read_bytes()).hexdigest()
-            extra = (overrides or {}).get((cid, rep), {})
+            parts = folder / "junit-parts"
+            parts.mkdir(exist_ok=True)
+            xml = parts / f"{index}.xml"
+            suite = ET.Element("testsuites")
+            group = ET.SubElement(suite, "testsuite", tests="1", errors="0", failures="0", skipped="0")
+            ET.SubElement(group, "testcase", classname="tests.fixture", name=f"test[{cid}-{rep}]", time="1.25")
+            ET.ElementTree(suite).write(xml)
+            log = parts / f"{index}.log"
+            log.write_text("Native test backend preflight: " + json.dumps({"selected": backend}), encoding="utf-8")
+            spec = case_specs[cid]
+            extra = {
+                "deadline_sec": spec["deadline_sec"], "policy_scope": spec["scope"],
+                **_parse_trial_junit(xml, cid, rep, float(spec["deadline_sec"])),
+                "log_path": f"junit-parts/{index}.log", "log_sha256": hashlib.sha256(log.read_bytes()).hexdigest(),
+                **(overrides or {}).get((cid, rep), {}),
+            }
             records.append(_synthetic_record(
                 cid, rep, backend=backend, fp=fp, wheel_sha=wheel_sha,
                 evidence_rel=str(ev_path.relative_to(folder).as_posix()),
@@ -218,7 +238,7 @@ def test_disjoint_partition_aggregation_and_adversarial_rejection(tmp_path: Path
         ingest_partitions([p_dirty], manifest, backend="rust", before=fp, allow_dirty=False)
     # Reject: tampered evidence hash on disk
     p_tamper = _write_partition(tmp_path / "tamper", all_ids[:1], backend="rust", fp=fp, wheel_sha=wsha)
-    (p_tamper / "fixtures" / f"{all_ids[0]}-1" / "trial.json").write_text('{"verdict":"forged"}', encoding="utf-8")
+    (p_tamper / "fixtures" / "000" / "trial.json").write_text('{"verdict":"forged"}', encoding="utf-8")
     with pytest.raises(ValueError, match="Tampered"):
         ingest_partitions([p_tamper], manifest, backend="rust", before=fp, allow_dirty=False)
 
@@ -241,6 +261,38 @@ def test_disjoint_partition_aggregation_and_adversarial_rejection(tmp_path: Path
         assert first["trial_verdict"] == "failed" and first["failure_reason"] == exp_reason
         mat = reconcile_matrix(manifest, res_bad, scope="aggregate-only", before=fp, after=fp)
         assert mat["failed_cases"] == 1 and mat["passed_cases"] == 0 and mat["formal_trials_certified"] is False
+
+
+@pytest.mark.parametrize("attack", ["renamed", "missing_junit", "tampered_junit", "tampered_log", "false_cleanup", "deadline"])
+def test_partition_requires_bound_raw_evidence(tmp_path: Path, attack: str) -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    fp = {"head": "1" * 40, "tree": "2" * 40, "clean": True, "source_sha256": "3" * 64,
+          "manifest_sha256": hashlib.sha256(MANIFEST.read_bytes()).hexdigest()}
+    folder = _write_partition(tmp_path / "partition", ["browser-click"], backend="python", fp=fp)
+    report = folder / "formal-report.json"
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    first = payload["executed"]["trial_records"][0]
+    if attack == "renamed":
+        report = report.rename(folder / "renamed.json")
+        (folder / first["evidence_path"]).unlink()
+    elif attack == "missing_junit":
+        (folder / "junit-parts/000.xml").unlink()
+    elif attack == "tampered_junit":
+        (folder / "junit-parts/000.xml").write_text("<invalid/>", encoding="utf-8")
+    elif attack == "tampered_log":
+        (folder / "junit-parts/000.log").write_text("wrong backend", encoding="utf-8")
+    elif attack == "false_cleanup":
+        path = folder / first["evidence_path"]
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["cleanup"] = False
+        path.write_text(json.dumps(data), encoding="utf-8")
+        first["evidence_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        report.write_text(json.dumps(payload), encoding="utf-8")
+    else:
+        first["deadline_sec"] += 1000
+        report.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError):
+        ingest_partitions([report], manifest, backend="python", before=fp, allow_dirty=False)
 
 
 def test_fingerprint_includes_root_entrypoints_and_cli_rejects_empty_aggregate(tmp_path: Path) -> None:

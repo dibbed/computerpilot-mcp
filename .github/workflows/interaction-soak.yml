@@ -13,6 +13,8 @@ on:
           - formal-io
           - formal-dedicated
           - formal-foreground
+          - formal-all
+          - soak-only
         default: standard
   pull_request:
     types: [labeled]
@@ -31,7 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [python, rust]
-        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-dedicated' && '["formal-foreground","formal-explorer"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-foreground' && '["formal-foreground"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-io' && '["formal-io"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-generic' && '["formal-generic"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-non-foreground' && '["formal"]' || github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-all' && '["formal","formal-foreground","formal-explorer"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'soak-only' && '["soak"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-dedicated' && '["formal-foreground","formal-explorer"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-foreground' && '["formal-foreground"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-io' && '["formal-io"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-generic' && '["formal-generic"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-non-foreground' && '["formal"]' || github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
     env:
       MCP_EXTENSIONS_ENABLED: "0"
       RUSTUP_TOOLCHAIN: "1.100.1"
@@ -234,4 +236,58 @@ jobs:
             ${{ runner.temp }}/cp-foreground-launch-*/worker.log
             ${{ runner.temp }}/cp-desktop-set-regression/**/junit.xml
             ${{ runner.temp }}/cp-desktop-set-regression/**/trial.json
+          if-no-files-found: warn
+
+
+  aggregate-formal:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-all'
+    needs: qualification
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install aggregation dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: interaction-formal-*-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cp-formal-partitions
+      - name: Verify all 260 raw trial records on this exact source
+        shell: python
+        run: |
+          import json, os, pathlib, subprocess, sys
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          root = temp / "cp-formal-partitions"
+          output = temp / "cp-formal-aggregate"
+          assert subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == os.environ["GITHUB_SHA"]
+          assert not subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()
+          parts = {"rust": [], "python": []}
+          for report in sorted(root.rglob("formal-report.json")):
+              data = json.loads(report.read_text(encoding="utf-8"))
+              parts[data["backend_requested"]].append(report.parent)
+          assert {name: len(paths) for name, paths in parts.items()} == {"rust": 3, "python": 3}
+          command = [sys.executable, "-B", "-m", "scripts.interaction_formal_acceptance", "--scope", "aggregate-only",
+                     "--backend", "rust", "--output", str(output)]
+          for backend, flag in (("rust", "--input"), ("python", "--peer-input")):
+              for path in parts[backend]:
+                  command.extend([flag, str(path)])
+          subprocess.run(command, check=True, timeout=300)
+          report = json.loads((output / "formal-report.json").read_text(encoding="utf-8"))
+          assert report["formal_trials_certified"] and report["passed_trials"] == 180
+          assert report["release_gates"]["both_backends"] is True
+          print("Formal matrix: Rust 180/180, Python 80/80. This is not release approval.")
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: interaction-formal-aggregate-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cp-formal-aggregate/formal-report.json
           if-no-files-found: warn
