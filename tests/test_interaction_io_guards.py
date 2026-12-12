@@ -175,3 +175,64 @@ def test_native_image_query_uses_limited_rights_and_closes_handle(monkeypatch: p
     with pytest.raises(OSError):
         notepad._process_image(10)
     assert closed == [42, 42]
+
+@pytest.mark.parametrize("compile_result", ["ok", "late", "missing", "failed"])
+def test_compiled_ocr_shares_budget_and_never_sends_image_to_compiler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compile_result: str,
+) -> None:
+    clock = [0.0]
+    calls: list[tuple[list[str], bytes | None, float]] = []
+    workdirs: list[Path] = []
+    monkeypatch.setattr(vision, "os", SimpleNamespace(name="nt", environ={"WINDIR": str(tmp_path)}))
+    monkeypatch.setattr(vision, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(vision, "crop_redacted_png", lambda *args: b"synthetic-redacted-image")
+    framework = tmp_path / "Microsoft.NET/Framework64/v4.0.30319"
+    framework.mkdir(parents=True)
+    metadata = tmp_path / "System32/WinMetadata"
+    metadata.mkdir(parents=True)
+    for name in ("csc.exe", "System.Runtime.WindowsRuntime.dll", "System.Runtime.dll",
+                 "System.Threading.Tasks.dll", "System.IO.dll", "System.Web.Extensions.dll"):
+        (framework / name).touch()
+    for name in ("Foundation", "Globalization", "Graphics", "Media", "Storage"):
+        (metadata / f"Windows.{name}.winmd").touch()
+
+    def spawn(command: list[str], **kwargs: Any) -> Any:
+        assert kwargs["require_native"] is True
+        workdirs.append(Path(kwargs["cwd"]))
+        assert not any("synthetic-redacted-image" in item for item in command)
+        assert not any("powershell" in item.casefold() for item in command)
+        compiler = command[0].endswith("csc.exe")
+
+        def communicate(payload: bytes | None = None, *, timeout: float) -> tuple[bytes, None]:
+            calls.append((command, payload, timeout))
+            if compiler:
+                assert payload is None
+                if compile_result != "missing":
+                    Path(next(item[5:] for item in command if item.startswith("/out:"))).touch()
+                clock[0] = 1.1 if compile_result == "late" else 0.6
+                return b"", None
+            clock[0] = 0.8
+            return b'[{"words":[{"text":"APPLY","x":1,"y":1,"w":2,"h":2}]}]', None
+
+        return SimpleNamespace(process=SimpleNamespace(communicate=communicate),
+                               returncode=1 if compiler and compile_result == "failed" else 0,
+                               stdin=None, stdout=None, stderr=None, close_ownership=lambda: None)
+
+    monkeypatch.setattr(vision, "spawn_owned_process", spawn)
+    if compile_result != "ok":
+        with pytest.raises(ToolError) as exc:
+            vision.WindowsOCR._recognize(b"input", vision.PixelBox(x=4, y=5, width=20, height=20), "APPLY", 1)
+        assert exc.value.code == ("interaction_vision_timeout" if compile_result == "late"
+                                  else "interaction_vision_unavailable")
+        assert len(calls) == 1 and calls[0][1] is None
+        assert not workdirs[0].exists()
+        return
+    candidates, truncated = vision.WindowsOCR._recognize(
+        b"input", vision.PixelBox(x=4, y=5, width=20, height=20), "APPLY", 1,
+    )
+    assert len(candidates) == 1 and not truncated
+    assert (candidates[0].box.x, candidates[0].box.y) == (5, 6)
+    assert len(calls) == 2 and calls[0][1] is None
+    assert calls[1][1] == b"c3ludGhldGljLXJlZGFjdGVkLWltYWdl"
+    assert calls[1][2] == pytest.approx(0.4)
+    assert len(set(workdirs)) == 1 and not workdirs[0].exists()

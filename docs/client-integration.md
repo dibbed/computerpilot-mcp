@@ -71,3 +71,8 @@ For reviewed-host evaluation, provision dedicated state and memory directories (
 Keep these paths exclusive to the one reviewed runtime and verify recovery is enabled before admitting tasks. This does not enable a shared owner identity or grant action approval.
 
 [Raw local identity matrix](security/evidence/2026-12-07/tunnel-local-identity-matrix.json) | [Readiness control](security/evidence/2026-12-07/tunnel-local-readiness-control.json).
+
+
+### Local Windows OCR capability
+
+Visual text grounding on Windows uses the installed 64-bit .NET Framework compiler and Windows Runtime metadata under the Windows system directories. The fixed, embedded worker is compiled in a fresh temporary directory and runs locally under native process ownership within the same OCR deadline. No additional Windows SDK, remote OCR service, account or model download is required. If the required system components or en-US OCR language capability are unavailable, grounding fails closed. OCR candidates never authorize input.

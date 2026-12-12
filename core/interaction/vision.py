@@ -98,67 +98,110 @@ def crop_redacted_png(png: bytes, crop: PixelBox, masks: Sequence[PixelBox] = ()
     return data
 
 
-# Fixed trusted worker program. The only input is already-cropped PNG bytes
-# over stdin. No raw scripts, paths, credentials or capabilities from a model.
-_OCR_SCRIPT = r"""
-$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-function Stage($name) { [Console]::Error.WriteLine('CP_OCR_STAGE:'+$name) }
-Stage 'initialize'
-[void][System.Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime')
-Stage 'types'
-[void][Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
-[void][Windows.Storage.Streams.DataWriter,Windows.Storage.Streams,ContentType=WindowsRuntime]
-[void][Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
-[void][Windows.Graphics.Imaging.SoftwareBitmap,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
-[void][Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
-[void][Windows.Media.Ocr.OcrResult,Windows.Foundation,ContentType=WindowsRuntime]
-[void][Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime]
-Stage 'reflection'
-$asTask=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-  $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1
-} | Select-Object -First 1
-function Wait-Result($operation,$type) {
-  $task=$asTask.MakeGenericMethod($type).Invoke($null,@($operation))
-  $task.GetAwaiter().GetResult()
+# Fixed worker source, shipped with the Python module. Only the trusted source
+# is compiled. Redacted PNG data is supplied to the resulting worker via stdin,
+# never written to a file or passed to the compiler.
+_OCR_SOURCE = r"""
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using Windows.Foundation;
+using Windows.Globalization;
+using Windows.Graphics.Imaging;
+using Windows.Media.Ocr;
+using Windows.Storage.Streams;
+
+internal static class OcrWorker {
+    const int MaxPng = 8388608;
+    const int MaxBase64 = ((MaxPng + 2) / 3) * 4;
+    const int MaxWords = 2000;
+    const int MaxOutput = 1048576;
+
+    static void Stage(string name) { Console.Error.WriteLine("CP_OCR_STAGE:" + name); }
+
+    static T Wait<T>(IAsyncOperation<T> operation) {
+        while (operation.Status == AsyncStatus.Started) Thread.Sleep(2);
+        return operation.GetResults();
+    }
+
+    static byte[] ReadImage() {
+        var input = new char[MaxBase64 + 1];
+        int length = 0;
+        while (length < input.Length) {
+            int read = Console.In.Read(input, length, input.Length - length);
+            if (read == 0) break;
+            length += read;
+        }
+        if (length == 0 || length > MaxBase64) throw new InvalidDataException();
+        var bytes = Convert.FromBase64CharArray(input, 0, length);
+        if (bytes.Length == 0 || bytes.Length > MaxPng) throw new InvalidDataException();
+        return bytes;
+    }
+
+    static string Recognize(SoftwareBitmap bitmap) {
+        Stage("engine");
+        var engine = OcrEngine.TryCreateFromLanguage(new Language("en-US"));
+        if (engine == null) throw new InvalidOperationException();
+        Stage("recognize");
+        var result = Wait(engine.RecognizeAsync(bitmap));
+        Stage("serialize");
+        var lines = new List<object>();
+        int count = 0;
+        foreach (var line in result.Lines) {
+            var words = new List<object>();
+            foreach (var word in line.Words) {
+                if (++count > MaxWords || word.Text.Length > 256) throw new InvalidDataException();
+                var rect = word.BoundingRect;
+                words.Add(new { text = word.Text, x = rect.X, y = rect.Y,
+                                w = rect.Width, h = rect.Height });
+            }
+            if (lines.Count >= MaxWords) throw new InvalidDataException();
+            lines.Add(new { words = words });
+        }
+        var serializer = new JavaScriptSerializer { MaxJsonLength = MaxOutput };
+        string json = serializer.Serialize(lines);
+        if (Encoding.UTF8.GetByteCount(json) > MaxOutput) throw new InvalidDataException();
+        return json;
+    }
+
+    [STAThread]
+    static int Main() {
+        try {
+            Stage("input");
+            var bytes = ReadImage();
+            Stage("stream");
+            using (var stream = new InMemoryRandomAccessStream()) {
+                Stage("writer");
+                using (var writer = new DataWriter(stream)) {
+                    writer.WriteBytes(bytes);
+                    Stage("store");
+                    Wait(writer.StoreAsync());
+                    Stage("flush");
+                    Wait(writer.FlushAsync());
+                    writer.DetachStream();
+                }
+                stream.Seek(0);
+                Stage("decode");
+                var decoder = Wait(BitmapDecoder.CreateAsync(stream));
+                if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0 ||
+                    (ulong)decoder.PixelWidth * decoder.PixelHeight > 4000000) return 2;
+                using (var bitmap = Wait(decoder.GetSoftwareBitmapAsync())) {
+                    Console.OutputEncoding = new UTF8Encoding(false);
+                    Console.Write(Recognize(bitmap));
+                }
+            }
+            Stage("complete");
+            return 0;
+        } catch (Exception) {
+            // Fixed stage markers only. Never return exception text or image content
+            // outside the bounded OCR response.
+            return 1;
+        }
+    }
 }
-Stage 'input'
-$bytes=[Convert]::FromBase64String([Console]::In.ReadToEnd())
-Stage 'stream'
-$stream=New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
-Stage 'writer'
-$writer=New-Object Windows.Storage.Streams.DataWriter($stream)
-$writer.WriteBytes($bytes)
-Stage 'store'
-[void](Wait-Result ($writer.StoreAsync()) ([uint32]))
-Stage 'flush'
-[void](Wait-Result ($writer.FlushAsync()) ([bool]))
-[void]$writer.DetachStream()
-$writer.Dispose()
-$stream.Seek(0)
-Stage 'decode'
-$decoder=Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$bitmap=Wait-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-Stage 'engine'
-$engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language('en-US')))
-if($null -eq $engine){throw 'OCR language unavailable'}
-Stage 'recognize'
-$result=Wait-Result ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-Stage 'serialize'
-$count=0
-$lines=@(foreach($line in $result.Lines){
-  $words=@(foreach($word in $line.Words){
-    $count++
-    if($count -gt 2000){throw 'OCR output budget exceeded'}
-    [ordered]@{text=$word.Text;x=$word.BoundingRect.X;y=$word.BoundingRect.Y;w=$word.BoundingRect.Width;h=$word.BoundingRect.Height}
-  })
-  @{words=$words}
-})
-[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
-ConvertTo-Json -Compress -Depth 5 -InputObject $lines
-$bitmap.Dispose()
-$stream.Dispose()
-Stage 'complete'
 """
 
 
@@ -210,15 +253,103 @@ def _ocr_stage(raw: bytes) -> str:
     return stage
 
 
+def _ocr_environment() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k.casefold() in {
+        "systemroot", "windir", "path", "temp", "tmp", "userprofile", "appdata", "localappdata",
+        "programfiles", "programfiles(x86)", "programdata", "homedrive", "homepath", "systemdrive",
+    }}
+
+
+def _require_ocr_budget(deadline: float) -> None:
+    if time.monotonic() >= deadline:
+        raise ToolError("interaction_vision_timeout", "Local OCR preparation exceeded its deadline.")
+
+
+def _run_ocr_command(command: list[str], cwd: Path, payload: bytes | None, deadline: float,
+                     *, compiling: bool = False) -> bytes:
+    _require_ocr_budget(deadline)
+    with tempfile.TemporaryFile() as diagnostic:
+        proc = spawn_owned_process(
+            command, cwd=cwd, env=_ocr_environment(),
+            stdin=subprocess.DEVNULL if compiling else subprocess.PIPE,
+            stdout=subprocess.DEVNULL if compiling else subprocess.PIPE,
+            stderr=diagnostic, creationflags=0x08000000, require_native=True,
+        )
+        timed_out = False
+        output = b""
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, 0)
+            output, _ = proc.process.communicate(payload, timeout=remaining)
+            timed_out = time.monotonic() >= deadline
+            failed = proc.returncode != 0
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            failed = True
+        finally:
+            proc.close_ownership()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+        if timed_out or time.monotonic() >= deadline or failed:
+            diagnostic.seek(0)
+            stage = "compile" if compiling else _ocr_stage(diagnostic.read(8192))
+            if timed_out or time.monotonic() >= deadline:
+                raise ToolError("interaction_vision_timeout", f"Local OCR worker exceeded its deadline (stage: {stage}).")
+            raise ToolError("interaction_vision_unavailable", f"Local OCR worker or language capability failed (stage: {stage}).")
+    return output or b""
+
+
+def _compile_ocr_worker(directory: Path, deadline: float) -> Path:
+    windir = Path(os.environ["WINDIR"])
+    framework = windir / "Microsoft.NET/Framework64/v4.0.30319"
+    metadata = windir / "System32/WinMetadata"
+    compiler = framework / "csc.exe"
+    refs = [framework / name for name in (
+        "System.Runtime.WindowsRuntime.dll", "System.Runtime.dll", "System.Threading.Tasks.dll",
+        "System.IO.dll", "System.Web.Extensions.dll",
+    )]
+    refs.extend(metadata / f"Windows.{name}.winmd" for name in (
+        "Foundation", "Globalization", "Graphics", "Media", "Storage",
+    ))
+    if not compiler.is_file() or not all(path.is_file() for path in refs):
+        raise ToolError("interaction_vision_unavailable", "Installed Windows OCR compiler or metadata is unavailable.")
+    source = directory / "ocr.cs"
+    executable = directory / "ocr.exe"
+    source.write_text(_OCR_SOURCE, encoding="utf-8")
+    command = [str(compiler), "/nologo", "/target:exe", "/platform:x64", f"/out:{executable}",
+               *(f"/r:{path}" for path in refs), str(source)]
+    _run_ocr_command(command, directory, None, deadline, compiling=True)
+    if not executable.is_file():
+        raise ToolError("interaction_vision_unavailable", "Windows OCR compiler produced no worker.")
+    return executable
+
+
+def _parse_ocr_output(output: bytes, crop: PixelBox, target: str) -> tuple[tuple[GroundCandidate, ...], bool]:
+    if len(output) > _MAX_OUTPUT:
+        raise ToolError("interaction_vision_budget", "OCR output exceeds its byte limit.")
+    try:
+        raw = json.loads(output)
+        if not isinstance(raw, list) or len(raw) > 2000:
+            raise ValueError
+        lines = [_Line.model_validate(item) for item in raw]
+        if sum(len(line.words) for line in lines) > 2000:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise ToolError("interaction_vision_invalid_result", "Local OCR returned invalid bounded output.") from None
+    return _match_lines(lines, crop, target)
+
+
 class WindowsOCR:
     """Actual Windows Runtime OCR, local only, currently en-US.
 
     WinRT does not expose a calibrated word confidence; None is deliberate.
-    Absence of the OS language pack is a capability failure, not a fake result.
+    Absence of the OS language pack or compiler is a capability failure.
     """
 
     name = "windows_winrt_ocr"
-    revision = "en-US:" + platform.version()
+    revision = "compiled-v1:en-US:" + platform.version()
 
     @staticmethod
     def _recognize(png: bytes, crop: PixelBox, target: str, timeout_sec: float) -> tuple[tuple[GroundCandidate, ...], bool]:
@@ -227,62 +358,17 @@ class WindowsOCR:
         if not 0 < timeout_sec <= 15 or not 1 <= len(target) <= 256:
             raise ToolError("interaction_vision_budget", "Invalid OCR target or deadline.")
         deadline = time.monotonic() + timeout_sec
-        # Validate even direct callers, and strip metadata before invoking OCR.
         png = crop_redacted_png(png, PixelBox(x=0, y=0, width=crop.width, height=crop.height))
-        exe = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        if not exe.is_file():
-            raise ToolError("interaction_vision_unavailable", "Windows OCR worker is unavailable.")
-        command = [str(exe), "-NoProfile", "-NonInteractive", "-EncodedCommand",
-                   base64.b64encode(_OCR_SCRIPT.encode("utf-16le")).decode("ascii")]
-        env = {k: v for k, v in os.environ.items() if k.casefold() in {
-            "systemroot", "windir", "path", "temp", "tmp", "userprofile", "appdata", "localappdata",
-            "programfiles", "programfiles(x86)", "programdata", "homedrive", "homepath", "systemdrive",
-        }}
         payload = base64.b64encode(png)
-        if time.monotonic() >= deadline:
-            raise ToolError("interaction_vision_timeout", "Local OCR preparation exceeded its deadline.")
-        # Stderr may contain OS errors. Only return fixed stage identifiers,
-        # never raw stderr, image text, paths or interpreter diagnostics.
-        with tempfile.TemporaryFile() as diagnostic:
-            proc = spawn_owned_process(
-                command, cwd=Path(__file__).resolve().parents[2], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=diagnostic, creationflags=0x08000000, require_native=True,
-            )
-            timed_out = False
-            output = b""
-            try:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(command, timeout_sec)
-                output, _ = proc.process.communicate(payload, timeout=remaining)
-                timed_out = time.monotonic() >= deadline
-                failed = proc.returncode != 0
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                failed = True
-            finally:
-                proc.close_ownership()
-                for stream in (proc.stdin, proc.stdout, proc.stderr):
-                    if stream is not None:
-                        stream.close()
-            if timed_out or failed:
-                diagnostic.seek(0)
-                stage = _ocr_stage(diagnostic.read(8192))
-                if timed_out:
-                    raise ToolError("interaction_vision_timeout", f"Local OCR worker exceeded its deadline (stage: {stage}).")
-                raise ToolError("interaction_vision_unavailable", f"Local OCR worker or language capability failed (stage: {stage}).")
-        if len(output) > _MAX_OUTPUT:
-            raise ToolError("interaction_vision_budget", "OCR output exceeds its byte limit.")
-        try:
-            raw = json.loads(output)
-            if not isinstance(raw, list) or len(raw) > 2000:
-                raise ValueError
-            lines = [_Line.model_validate(item) for item in raw]
-            if sum(len(line.words) for line in lines) > 2000:
-                raise ValueError
-        except (ValueError, TypeError):
-            raise ToolError("interaction_vision_invalid_result", "Local OCR returned invalid bounded output.") from None
-        return _match_lines(lines, crop, target)
+        _require_ocr_budget(deadline)
+        # A fresh user-private temporary directory avoids a persistent executable
+        # cache, cross-run replacement, and stale compiler/metadata results.
+        with tempfile.TemporaryDirectory(prefix="cp-ocr-") as directory:
+            root = Path(directory)
+            executable = _compile_ocr_worker(root, deadline)
+            output = _run_ocr_command([str(executable)], root, payload, deadline)
+        _require_ocr_budget(deadline)
+        return _parse_ocr_output(output, crop, target)
 
     async def ground(self, png: bytes, crop: PixelBox, target: str, *, timeout_sec: float) -> tuple[tuple[GroundCandidate, ...], bool]:
         return await await_settled(asyncio.create_task(asyncio.to_thread(self._recognize, png, crop, target, timeout_sec)))
