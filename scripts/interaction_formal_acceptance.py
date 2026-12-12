@@ -477,11 +477,11 @@ _DEDICATED_ORACLES = {
 }
 
 
-def _keyboard_verified(steps: Any) -> bool:
+def _keyboard_verified(steps: list[Any]) -> bool:
     text = "fixture text فارسی‌ \U0001f600"
     expected = (("type", text), ("reset_after_type", ""), ("paste", text), ("reset_after_paste", ""),
                 ("seed_backspace", "X"), ("backspace", ""))
-    if not isinstance(steps, list) or len(steps) != len(expected):
+    if len(steps) != len(expected):
         return False
     revision = 0
     for step, (label, value) in zip(steps, expected, strict=True):
@@ -512,7 +512,7 @@ def _dedicated_effect_verified(case: str, evidence: dict[str, Any]) -> bool:
     hashes = evidence.get("effect_hashes")
     if case == "desktop-keyboard":
         steps = evidence.get("keyboard_steps")
-        if not _keyboard_verified(steps):
+        if not isinstance(steps, list) or not _keyboard_verified(steps):
             return False
         # The fixture persists its final revision, LF and the empty edit field.
         content = f"{steps[-1]['revision_after']}\n"
