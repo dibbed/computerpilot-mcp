@@ -16,6 +16,9 @@ SHA = "a" * 40
 
 
 def _raw_files(key: str, name: str, run_id: int, inputs: set[str]) -> dict[str, bytes]:
+    if key == "ci":
+        return {".pytest-results.xml": b'<testsuites><testsuite tests="2" errors="0" failures="0" skipped="1">'
+                                       b'<testcase/><testcase><skipped/></testcase></testsuite></testsuites>'}
     if key == "platform":
         proof = {"stable": "144788c0b6691177ff2ecba8a25e5f542d57210c", "candidate": SHA,
                  "reopened": True, "activated": False, "jobs": 1, "workflows": 1,
@@ -137,7 +140,8 @@ def _fixture() -> tuple[dict[str, Any], dict[str, Any], set[str]]:
         responses[base] = {"id": run_id, "head_sha": SHA, "path": spec.path, "event": "workflow_dispatch",
                            "status": "completed", "conclusion": "success", "run_attempt": 1,
                            "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO}}
-        jobs = [{"name": name, "status": "completed", "conclusion": "success"} for name in sorted(spec.jobs)]
+        jobs = [{"name": name, "status": "completed", "conclusion": "success", "head_sha": SHA,
+                 "run_id": run_id, "run_attempt": 1} for name in sorted(spec.jobs)]
         responses[f"{base}/attempts/1/jobs?per_page=100"] = {"total_count": len(jobs), "jobs": jobs}
         artifacts = []
         for i, template in enumerate(spec.artifacts):
@@ -213,11 +217,11 @@ def test_caller_cannot_supply_a_boolean_or_unbound_review() -> None:
 
 
 @pytest.mark.parametrize("defect", [
-    "metadata_only", "substituted_context", "wrong_origin", "zip_digest", "missing_raw", "soak", "platform", "packaging",
+    "metadata_only", "substituted_context", "wrong_origin", "zip_digest", "missing_raw", "soak", "platform", "packaging", "ci",
 ])
 def test_release_requires_raw_evidence_from_the_selected_runs(defect: str) -> None:
     data, api, inputs = _fixture()
-    key = defect if defect in {"soak", "platform", "packaging"} else "formal"
+    key = defect if defect in {"soak", "platform", "packaging", "ci"} else "formal"
     run = data["runs"][key]
     row = api[f"repos/{REPO}/actions/runs/{run}/artifacts?per_page=100"]["artifacts"][0]
     path = f"repos/{REPO}/actions/artifacts/{row['id']}/zip"
@@ -243,6 +247,8 @@ def test_release_requires_raw_evidence_from_the_selected_runs(defect: str) -> No
                     content = content.replace(b'"reopened": true', b'"reopened": false')
                 if member.endswith(".tar.gz"):
                     content += b"changed"
+                if member == ".pytest-results.xml":
+                    content = content.replace(b'skipped="1"', b'skipped="0"')
                 changed.writestr(member, content)
         api[path] = stream.getvalue()
         row.update(size_in_bytes=len(api[path]), digest="sha256:" + hashlib.sha256(api[path]).hexdigest())

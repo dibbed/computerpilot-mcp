@@ -16,7 +16,12 @@ on:
           - formal-all
           - soak-only
           - measurements
+          - verify-evidence
         default: standard
+      evidence:
+        description: Exact-source release evidence JSON for verify-evidence only
+        type: string
+        required: false
   pull_request:
     types: [labeled]
 
@@ -27,7 +32,7 @@ permissions:
 # personal interactive session. Physical input is restricted to the foreground suite.
 jobs:
   qualification:
-    if: (github.event_name == 'workflow_dispatch' && inputs.scope != 'measurements') || (contains(fromJSON('["interaction-qualification","interaction-foreground"]'), github.event.label.name) && github.event.pull_request.head.repo.full_name == github.repository)
+    if: (github.event_name == 'workflow_dispatch' && inputs.scope != 'measurements' && inputs.scope != 'verify-evidence') || (contains(fromJSON('["interaction-qualification","interaction-foreground"]'), github.event.label.name) && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2025
     timeout-minutes: 150
     strategy:
@@ -537,3 +542,69 @@ jobs:
           name: interaction-dependency-audit-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cp-final-osv.json
           if-no-files-found: warn
+
+  verify-evidence:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'verify-evidence'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Recompute exact candidate gates from GitHub archives
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CP_EVIDENCE: ${{ inputs.evidence }}
+        run: |
+          import json, os, pathlib, subprocess, sys
+          sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
+          from scripts.interaction_release_gates import REPO, WORKFLOWS
+          from scripts.interaction_formal_acceptance import _read_bounded_json
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "qualification"
+          root.mkdir()
+          config = root / "inputs.json"
+          config.write_text(os.environ["CP_EVIDENCE"], encoding="utf-8")
+          request = _read_bounded_json(config)
+          assert request["source_sha"] == os.environ["GITHUB_SHA"] and os.environ["GITHUB_REPOSITORY"] == REPO
+          assert set(request["runs"]) == set(WORKFLOWS)
+          command = [sys.executable, "-B", "-m", "scripts.interaction_formal_acceptance", "--scope", "aggregate-only",
+                     "--backend", "rust", "--release-evidence", str(config), "--output", str(root / "report")]
+          for key in ("formal", "measurements"):
+              run = request["runs"][key]
+              assert type(run) is int and run > 0
+              attempt = int(subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/runs/{run}", "--jq", ".run_attempt"]))
+              for template in WORKFLOWS[key].artifacts:
+                  name = template.format(attempt=attempt)
+                  if "aggregate" in name or "desktop-reproduction" in name or "dependency-audit" in name:
+                      continue
+                  directory = root / name
+                  subprocess.run(["gh", "run", "download", str(run), "--repo", REPO, "--name", name, "--dir", str(directory)],
+                                 check=True, timeout=90)
+                  if key == "formal":
+                      command.extend(["--input" if "-rust-" in name else "--peer-input", str(directory / "cp-interaction-formal")])
+                  elif "paired-performance" in name:
+                      command.extend(["--performance-evidence", str(directory)])
+                  else:
+                      command.extend(["--context-evidence", str(next(directory.rglob("context-bench.json")))])
+          if "review" in request:
+              command.append("--require-release-ready")
+          subprocess.run(command, check=True, timeout=900)
+          result = _read_bounded_json(root / "report/formal-report.json")
+          gates = result["release_gates"]
+          assert all(gates[k] for k in ("ci","native","installation","security","context","performance","both_backends"))
+          print(json.dumps({"gates": gates, "formal_release_ready": result["formal_release_ready"]}))
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reviewed-inputs-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification/report/formal-report.json
+          if-no-files-found: error

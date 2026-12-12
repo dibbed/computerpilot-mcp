@@ -43,7 +43,7 @@ _INTERACTION = ".github/workflows/interaction-soak.yml"
 WORKFLOWS = {
     "ci": WorkflowRequirement(".github/workflows/ci.yml", _matrix(
         "Test & Validate", tuple(f"{platform}, Python {python}" for platform in ("Windows", "Linux") for python in _PYTHONS),
-    )),
+    ), tuple(f"ci-{platform}-{py}-attempt-{{attempt}}" for platform in ("Windows", "Linux") for py in _PYTHONS)),
     "native": WorkflowRequirement(".github/workflows/native-backend-acceptance.yml", _matrix("Native acceptance", _TARGETS),
                                   tuple(f"native-acceptance-{target}-attempt-{{attempt}}" for target in _TARGETS)),
     "platform": WorkflowRequirement(".github/workflows/platform-validation.yml",
@@ -245,7 +245,17 @@ def _packaging(files: dict[str, bytes], sha: str) -> None:
 
 
 def _check_archive(key: str, name: str, files: dict[str, bytes], run_id: int, sha: str, digests: set[str]) -> None:
-    if key == "formal":
+    if key == "ci":
+        root = ET.fromstring(_member(files, ".pytest-results.xml"))
+        if root.tag != "testsuites" or len(root) != 1 or root[0].tag != "testsuite":
+            raise ValueError("Invalid CI test report")
+        cases = root[0].findall("testcase")
+        skipped = sum(case.find("skipped") is not None for case in cases)
+        if (len(cases) <= skipped or root[0].get("tests") != str(len(cases)) or root[0].get("skipped") != str(skipped)
+                or any(root[0].get(k) != "0" for k in ("failures", "errors"))
+                or root.find(".//failure") is not None or root.find(".//error") is not None):
+            raise ValueError("Empty, failing or inconsistent CI test report")
+    elif key == "formal":
         _formal_archive(files, name, sha, digests)
     elif key == "measurements":
         _measurements(files, name, run_id, sha, digests)
@@ -283,7 +293,8 @@ def _verify_run(key: str, run_id: int, sha: str, fetch: API, digests: set[str]) 
     jobs = _complete_rows(fetch(f"{base}/attempts/{attempt}/jobs?per_page=100"), "jobs")
     for name in spec.jobs:
         matches = [job for job in jobs if job.get("name") == name]
-        if len(matches) != 1 or matches[0].get("status") != "completed" or matches[0].get("conclusion") != "success":
+        if (len(matches) != 1 or matches[0].get("status") != "completed" or matches[0].get("conclusion") != "success"
+                or matches[0].get("head_sha") != sha or matches[0].get("run_id") != run_id or matches[0].get("run_attempt") != attempt):
             raise ValueError(f"{key}: required job did not pass: {name}")
     if spec.artifacts:
         artifacts = _complete_rows(fetch(f"{base}/artifacts?per_page=100"), "artifacts")

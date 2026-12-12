@@ -13,6 +13,7 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 - Verify downloaded GitHub artifact digests, match local qualification inputs to those archives, and recheck raw soak events, native parity and installed packages.
 - Rehearse a disposable v0.11.0 backup, offline migration and restore on Windows and Linux. Retain the three source packages and checksums for inspection.
 - Preserve native wheel archive paths when retaining ARM64 readiness evidence. Require all three acceptance jobs and distinguish the skipped, dispatch-only diagnostic.
+- Retain CI JUnit reports and add a read-only hosted workflow to recompute the release gates from specified run IDs.
 
 ## [0.12.0-rc.1] - 2026-12-11
 

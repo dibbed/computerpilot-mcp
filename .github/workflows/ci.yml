@@ -79,6 +79,15 @@ jobs:
       - name: Run test suite with Pytest
         run: python -m pytest --junitxml=.pytest-results.xml
 
+      - name: Retain passing suite with explicit skip counts
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-${{ matrix.platform }}-${{ matrix.python-version }}-attempt-${{ github.run_attempt }}
+          path: .pytest-results.xml
+          include-hidden-files: true
+          if-no-files-found: error
+
       - name: Annotate pytest failures
         if: failure()
         shell: python

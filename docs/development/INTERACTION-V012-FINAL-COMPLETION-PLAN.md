@@ -21,11 +21,11 @@ flowchart TD
     J --> K[Stop v0.12 development]
 ```
 
-## Owner-approved policy direction, pending executable gate migration
+## Owner-approved policy implemented in schema 3
 
-The target is 260 formal executions: all 60 cases x3 in explicit Rust mode (normal auto mode currently selects Rust on the installed host), all 60 x1 in Python fallback, with ten safety cases x3 in fallback. This preserves all capabilities in both modes and repeated safety coverage in both. Kernel differential tests, selector propagation, supported-platform CI, independent per-trial evidence and zero safety violations remain mandatory. No historical 360-trial certification is reinterpreted. The existing stricter scope remains operative until the new executable rules are validated; the policy migration must never make missing evidence pass.
+The executable schedule requires 260 formal executions. Rust runs all 60 cases three times. Python runs 50 cases once and ten safety cases three times. Kernel differential tests, selector propagation, supported-platform CI, independent per-trial evidence and zero safety violations remain mandatory. Historical results cannot qualify a new candidate.
 
-Compare unified secure workflow to the same secure workflow under same-host ABBA, 30 measured executions/source, fixed fixture, pinned software and verified effects. Proposed reference ceiling p50 425 ms / p95 525 ms; relative p50 <=5% and p95 <=10% regression vs 8cd32fc on that host. Legacy remains an informational comparison, not a comparable security baseline. Retain >=30% actual observation-context token reduction; bind both measures to the release decision rather than leaving inert manifest fields.
+Compare the same secure workflow under same-host ABBA with 30 measured executions per source, a fixed fixture, pinned software and verified effects. The ceilings are 425 ms p50 and 525 ms p95. Relative regressions against 8cd32fc on that host must stay at or below 5% p50 and 10% p95. Legacy timings are informational. Require at least 30% actual observation-context token reduction.
 
 Require one-hour continuous 200-cycle soak for each supported mode in the final qualification, with raw RSS/handle/thread evidence, explicit resource-growth review and zero owned leaks. Defer continuous 24/72-hour reliability qualification until dedicated infrastructure and duration-proportional workload exist. Do not equate one-hour success with leak freedom. Document only actually qualified DPI/display scope; unqualified physical routes must be disabled/fail closed where appropriate, not advertised as verified. Retain independent human security review until explicitly amended separately by owner; AI analysis without an independent review of the code is not sign-off.
 
@@ -65,8 +65,23 @@ formal trial certification. The verifier reads GitHub directly with read-only
 gh API requests and checks official repository, exact source, workflow path,
 complete successful required jobs and required nonexpired artifacts. Raw
 performance/context and both backends' partition evidence are still required.
-A caller-supplied boolean, stale SHA, absent artifact or diagnostic-only run
-cannot substitute for a passing gate.
+The `verify-evidence` dispatch scope takes this JSON as the `evidence` input
+and downloads the six partition directories, the paired ABBA reports and the
+tokenizer sample file. Use the complete reports as uploaded, without changing
+line endings. The verifier compares the bytes it parsed with the SHA-256
+digests of authenticated run archives and rechecks their raw members.
+It recomputes both soak summaries from the events and inspects CI JUnit,
+native wheel parity and reproducibility, package manifests, installation
+reports and the Windows and Linux backup/restore proofs. Without a review,
+the job checks the automated gates only and leaves release readiness false.
+With a review the job requires every gate. It cannot publish a release.
+
+Platform validation creates a synthetic completed job and workflow using the
+v0.11.0 source at `144788c0b6691177ff2ecba8a25e5f542d57210c`. It hashes the
+offline backup, migrates to a separate inactive preview, verifies the output,
+restores the original bytes into a fresh directory and reopens them under the
+previous runtime. The rehearsal covers these stores and synthetic outputs.
+It does not cover live state, credentials or in-place downgrades.
 
 Independent human review remains required. An authorized independent reviewer
 outside the implementation session should approve the exact candidate PR and
