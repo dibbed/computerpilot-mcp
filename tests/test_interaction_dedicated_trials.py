@@ -61,7 +61,7 @@ def _run_keyboard_subtrial(
     with log_path.open("xb") as log:
         proc = spawn_owned_process(
             [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", "-r", "s",
-             nodeid, f"--basetemp={folder / 'fixtures'}", f"--junitxml={xml}"],
+             "-o", "log_cli=true", "--log-cli-level=WARNING", nodeid, f"--basetemp={folder / 'fixtures'}", f"--junitxml={xml}"],
             cwd=ROOT, env=dict(os.environ), stdin=subprocess.DEVNULL, stdout=log,
             stderr=subprocess.STDOUT, creationflags=0, require_native=True,
         )

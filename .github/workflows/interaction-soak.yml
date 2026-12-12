@@ -12,6 +12,7 @@ on:
           - formal-generic
           - formal-io
           - formal-dedicated
+          - formal-foreground
         default: standard
   pull_request:
     types: [labeled]
@@ -30,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [python, rust]
-        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-dedicated' && '["formal-foreground","formal-explorer"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-io' && '["formal-io"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-generic' && '["formal-generic"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-non-foreground' && '["formal"]' || github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-dedicated' && '["formal-foreground","formal-explorer"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-foreground' && '["formal-foreground"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-io' && '["formal-io"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-generic' && '["formal-generic"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-non-foreground' && '["formal"]' || github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
     env:
       MCP_EXTENSIONS_ENABLED: "0"
       RUSTUP_TOOLCHAIN: "1.100.1"
