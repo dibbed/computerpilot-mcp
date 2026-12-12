@@ -128,12 +128,15 @@ def test_real_context_delta_30_pairs(tmp_path: Path) -> None:
             full_tokens = [count(payload) for payload in full_payloads]
             delta_tokens = [count(payload) for payload in delta_payloads]
             reduction = 1 - sum(delta_tokens)/sum(full_tokens)
-            manifest = json.loads((Path(__file__).resolve().parents[1] / "docs/development/interaction-v012-acceptance.json").read_text(encoding="utf-8"))
+            manifest_path = Path(__file__).resolve().parents[1] / "docs/development/interaction-v012-acceptance.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             assert reduction >= manifest["thresholds"]["context_reduction"]
             evidence.update(tokenizer=info, full_tokens=sum(full_tokens), delta_tokens=sum(delta_tokens),
                             token_reduction=reduction, token_samples=list(zip(full_tokens,delta_tokens,strict=True)),
                             limitations=("Actual pinned Qwen tokenizer on serialized synthetic observations; "
                                          "no chat template/model context overhead."))
         assert info["cleanup"]
-    evidence["source_sha"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[1], text=True).strip()
+    evidence["source_sha"] = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[1], text=True,
+    ).strip()
     (tmp_path/"context-bench.json").write_text(json.dumps(evidence,indent=2),encoding="utf-8")
