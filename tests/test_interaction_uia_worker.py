@@ -50,3 +50,34 @@ def test_worker_rejects_untyped_input(tmp_path: Path) -> None:
     )
     assert result.returncode != 0
     assert b"invalid" not in result.stdout
+
+
+@pytest.mark.parametrize("mode", ["python", "rust", "auto"])
+@pytest.mark.parametrize("managed", ["a" * 64, "disabled", None])
+def test_worker_inherits_only_validated_backend_selection(
+    monkeypatch: pytest.MonkeyPatch, mode: str, managed: str | None,
+) -> None:
+    monkeypatch.setenv("MCP_NATIVE_BACKEND", mode)
+    if managed is None:
+        monkeypatch.delenv("MCP_NATIVE_MANAGED_SHA", raising=False)
+    else:
+        monkeypatch.setenv("MCP_NATIVE_MANAGED_SHA", managed)
+    monkeypatch.setenv("MCP_EXTRA_HEADERS", "synthetic-private")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-private")
+    env = worker._environment(mutation=False)
+    assert env["MCP_NATIVE_BACKEND"] == mode
+    assert env.get("MCP_NATIVE_MANAGED_SHA") == managed
+    assert "MCP_EXTRA_HEADERS" not in env and "OPENAI_API_KEY" not in env
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("MCP_NATIVE_BACKEND", "unknown"),
+    ("MCP_NATIVE_MANAGED_SHA", "../untrusted-path"),
+])
+def test_worker_refuses_invalid_native_selector(monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
+    monkeypatch.setenv("MCP_NATIVE_BACKEND", "python")
+    monkeypatch.delenv("MCP_NATIVE_MANAGED_SHA", raising=False)
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ToolError) as exc:
+        worker._environment(mutation=False)
+    assert exc.value.code == "interaction_uia_backend_invalid"
