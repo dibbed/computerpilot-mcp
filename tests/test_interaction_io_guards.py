@@ -88,3 +88,40 @@ def test_save_preflight_failure_reports_no_dispatch(
     assert exc.value.code == "interaction_save_preflight_" + stage + "_access_denied"
     assert "private path" not in str(exc.value)
     assert output.read_bytes() == b"original"
+
+@pytest.mark.parametrize("stage", ["cmdline", "process_exe", "system_exe", "creation_time"])
+def test_save_identity_preserves_exact_failure_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str,
+) -> None:
+    target = NativeUIATarget(pid=10, process_created=10.0, window_handle=20)
+    system = tmp_path / "System32"
+    system.mkdir()
+    exe = system / "notepad.exe"
+    exe.touch()
+    output = tmp_path / "fixture.txt"
+    output.write_bytes(b"original")
+    monkeypatch.setattr(notepad, "os", SimpleNamespace(environ={"WINDIR": str(tmp_path)}))
+
+    class PartialCopy(OSError):
+        winerror = 299
+
+    def fail() -> Any:
+        raise PartialCopy("private diagnostic detail")
+
+    process = SimpleNamespace(
+        cmdline=fail if stage == "cmdline" else lambda: [str(exe), str(output)],
+        exe=fail if stage == "process_exe" else lambda: str(exe),
+        create_time=fail if stage == "creation_time" else lambda: 10.0,
+    )
+    monkeypatch.setattr(notepad.psutil, "Process", lambda pid: process)
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(IsWindow=lambda h: True,
+                        GetWindowText=lambda h: "fixture.txt - Notepad"))
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(GetWindowThreadProcessId=lambda h: (1, 10)))
+    if stage == "system_exe":
+        exe.unlink()
+    with pytest.raises(NotDispatched) as exc:
+        notepad._identity(target)
+    assert exc.value.code.startswith("interaction_save_identity_" + stage + "_")
+    assert "private diagnostic" not in str(exc.value)
+    if stage != "system_exe":
+        assert exc.value.code.endswith("_win299")

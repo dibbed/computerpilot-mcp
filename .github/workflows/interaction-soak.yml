@@ -142,6 +142,25 @@ jobs:
       - name: Foreground qualification in ordinary interactive session
         if: matrix.suite == 'foreground'
         run: python -B -m scripts.interaction_hosted_foreground --backend "${{ matrix.backend }}"
+      - name: Synthetic OCR apartment comparison (diagnostic, not acceptance)
+        if: matrix.suite == 'formal-io'
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
+          from scripts.interaction_hosted_foreground import _worker_environment, require_hosted_runner
+
+          require_hosted_runner()
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          env = _worker_environment(os.environ["CP_SOAK_SHA"], temp)
+          with (temp / "cp-ocr-apartment-probe.jsonl").open("x", encoding="utf-8") as output:
+              subprocess.run([sys.executable, "-B", "-m", "scripts.interaction_ocr_apartment_probe"],
+                             env=env, stdout=output, check=True, timeout=100)
+          print((temp / "cp-ocr-apartment-probe.jsonl").read_text(encoding="utf-8"))
       - name: Diagnostic baseline (owned non-physical fixtures only)
         if: matrix.suite == 'formal-io'
         id: io_baseline
@@ -213,6 +232,7 @@ jobs:
             ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.result.json
             ${{ runner.temp }}/cp-interaction-foreground/junit-parts/*.log
             ${{ runner.temp }}/cp-interaction-foreground/report.json
+            ${{ runner.temp }}/cp-ocr-apartment-probe.jsonl
             ${{ runner.temp }}/cp-interaction-io-baseline/formal-report.json
             ${{ runner.temp }}/cp-interaction-io-baseline/junit.xml
             ${{ runner.temp }}/cp-interaction-io-baseline/junit-parts/*.xml

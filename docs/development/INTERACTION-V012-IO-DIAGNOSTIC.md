@@ -29,3 +29,18 @@ Two guard defects were independently reproduced before fixing: OCR could start a
 Local changed-source tests: 18 passed / 10 skipped in the guard, deadline and visual holdout group; 19/19 per backend in the native group (guard, deadline, actual browser/desktop OCR, owned classic Notepad and attach). Ruff, mypy and complexity budget passed. The test invocation reported an existing pytest cache_dir configuration warning. These are local results, not final release certification.
 
 The completed historical one-hour run 48947998354 (964ef7a) validated 800 actions per backend over 200 cycles. Post-warmup root handle slopes: Python +39.16/hour, Rust +22.37/hour; root RSS slopes +37.19 and +36.67 MB/hour, respectively. Neither backend proves a resource plateau. Keep the 24/72-hour and independent review gates.
+
+
+## Second follow-up: identity and WinRT boundary isolation
+
+Exact b13e22e local formal io-diagnostic: Python 12/12, Rust 12/12; all independent evidence hashes checked. Report SHA256 Python 9ada6f863646e2850e897da0156a3228a8f175ce2b11350cea4fa6504616a9d7, Rust bd0e829d7892a5505a40d969390a9541c5a8397253187be50ff75db2e49c60d1.
+
+Hosted run 48955672669 still failed: baseline 6/12 and reduced worker 3/12 per backend. Every reduced-token Notepad save now reports not_dispatched with interaction_save_preflight_identity_failed, and its independent file oracle confirms the original bytes. This fixes the misleading uncertainty classification but not the hosted identity-read failure. OCR stage reports show browser-canvas stopped at input and desktop-visual at initialize in both partitions. Neither reaches recognize.
+
+Refined identity diagnostics preserve the complete existing process, command-line, executable, path and HWND checks, with fixed stage and bounded numeric Win32 errors. Four injected native-read failures now identify the exact boundary without printing exception text. Additional OCR markers split initialization and input into type loading, reflection, stream, writer, store and flush. No authorization bypass, timeout extension, alternative save dispatch or default apartment change.
+
+A synthetic OCR comparison uses the same fixed PNG, 15-second budget and native process ownership for fresh STA/MTA workers in ABBA order. Local timings were STA 0.593s, MTA 0.344s, MTA 0.328s, STA 0.344s; all four recognized exactly one match. This does not establish that MTA fixes the hosted problem. A hosted diagnostic step records the same comparison before the existing formal-io matrix. Probe output is not acceptance evidence.
+
+Local changed-source native suite: Python 23/23, Rust 23/23, no skips. Guard/deadline group 19/19, Ruff, mypy and complexity budget passed. Existing pytest cache_dir configuration warning remains. No host configuration or production runtime was changed.
+
+Review of raw 964ef7a soak samples by 50-cycle quarters: final quarter root RSS slopes +6.63 MB/hour Python and +6.43 MB/hour Rust; handle slopes +5.67/hour and +12.00/hour. Root threads were approximately flat in the final quarter. These shorter window slopes differ from the full post-warmup estimates and still do not prove a plateau. Separate browser and desktop workloads before attributing growth to a particular subsystem.

@@ -81,22 +81,52 @@ def _identity(target: NativeUIATarget) -> Path:
 
     if target.pid is None or target.process_created is None or target.window_handle is None:
         raise NotDispatched("interaction_save_scope", "Complete owned Notepad identity is required.")
-    process = psutil.Process(target.pid)
-    exe = (Path(os.environ["WINDIR"]) / "System32" / "notepad.exe").resolve(strict=True)
-    argv = process.cmdline()
-    if (
-        process.create_time() != target.process_created or Path(process.exe()).resolve(strict=True) != exe
-        or len(argv) != 2 or not win32gui.IsWindow(target.window_handle)
-        or win32process.GetWindowThreadProcessId(target.window_handle)[1] != target.pid
-    ):
-        raise NotDispatched("interaction_save_scope", "Exact classic Notepad process identity is required.")
-    path = Path(argv[1])
-    if not path.is_absolute() or len(path.drive) != 2 or path.suffix.casefold() != ".txt":
-        raise NotDispatched("interaction_save_scope", "Notepad requires one explicit existing local text file.")
-    title = win32gui.GetWindowText(target.window_handle)
-    if title not in {path.name+" - Notepad", "*"+path.name+" - Notepad"}:
-        raise NotDispatched("interaction_save_scope", "Notepad document title no longer matches its launch file.")
-    return path
+    stage = "process"
+    try:
+        process = psutil.Process(target.pid)
+        stage = "system_exe"
+        exe = (Path(os.environ["WINDIR"]) / "System32" / "notepad.exe").resolve(strict=True)
+        stage = "cmdline"
+        argv = process.cmdline()
+        stage = "creation_time"
+        created = process.create_time()
+        if created != target.process_created:
+            raise NotDispatched("interaction_save_scope", "Exact classic Notepad process identity is required.")
+        stage = "process_exe"
+        actual_exe = Path(process.exe()).resolve(strict=True)
+        stage = "window"
+        if (
+            actual_exe != exe or len(argv) != 2 or not win32gui.IsWindow(target.window_handle)
+            or win32process.GetWindowThreadProcessId(target.window_handle)[1] != target.pid
+        ):
+            raise NotDispatched("interaction_save_scope", "Exact classic Notepad process identity is required.")
+        stage = "path"
+        path = Path(argv[1])
+        if not path.is_absolute() or len(path.drive) != 2 or path.suffix.casefold() != ".txt":
+            raise NotDispatched("interaction_save_scope", "Notepad requires one explicit existing local text file.")
+        stage = "title"
+        title = win32gui.GetWindowText(target.window_handle)
+        if title not in {path.name+" - Notepad", "*"+path.name+" - Notepad"}:
+            raise NotDispatched("interaction_save_scope", "Notepad document title no longer matches its launch file.")
+        return path
+    except NotDispatched:
+        raise
+    except Exception as exc:
+        # Fixed stage and bounded numeric OS error, never a path, command
+        # line, private title or exception string. Do not substitute weaker
+        # identity evidence when a required native read fails.
+        winerror = getattr(exc, "winerror", None)
+        if type(winerror) is int and 0 <= winerror <= 65535:
+            reason = f"win{winerror}"
+        elif isinstance(exc, (PermissionError, psutil.AccessDenied)):
+            reason = "access_denied"
+        elif isinstance(exc, psutil.NoSuchProcess):
+            reason = "process_gone"
+        else:
+            reason = "failed"
+        raise NotDispatched(f"interaction_save_identity_{stage}_{reason}",
+                            f"Required Notepad identity read failed at {stage}.") from None
+
 
 
 @dataclass(frozen=True)

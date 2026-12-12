@@ -106,6 +106,7 @@ $ProgressPreference='SilentlyContinue'
 function Stage($name) { [Console]::Error.WriteLine('CP_OCR_STAGE:'+$name) }
 Stage 'initialize'
 [void][System.Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime')
+Stage 'types'
 [void][Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
 [void][Windows.Storage.Streams.DataWriter,Windows.Storage.Streams,ContentType=WindowsRuntime]
 [void][Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
@@ -113,6 +114,7 @@ Stage 'initialize'
 [void][Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
 [void][Windows.Media.Ocr.OcrResult,Windows.Foundation,ContentType=WindowsRuntime]
 [void][Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime]
+Stage 'reflection'
 $asTask=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
   $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1
 } | Select-Object -First 1
@@ -122,10 +124,14 @@ function Wait-Result($operation,$type) {
 }
 Stage 'input'
 $bytes=[Convert]::FromBase64String([Console]::In.ReadToEnd())
+Stage 'stream'
 $stream=New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+Stage 'writer'
 $writer=New-Object Windows.Storage.Streams.DataWriter($stream)
 $writer.WriteBytes($bytes)
+Stage 'store'
 [void](Wait-Result ($writer.StoreAsync()) ([uint32]))
+Stage 'flush'
 [void](Wait-Result ($writer.FlushAsync()) ([bool]))
 [void]$writer.DetachStream()
 $writer.Dispose()
@@ -194,7 +200,8 @@ def _match_lines(lines: list[_Line], crop: PixelBox, target: str) -> tuple[tuple
 
 
 def _ocr_stage(raw: bytes) -> str:
-    allowed = {b"initialize", b"input", b"decode", b"engine", b"recognize", b"serialize", b"complete"}
+    allowed = {b"initialize", b"types", b"reflection", b"input", b"stream", b"writer", b"store",
+               b"flush", b"decode", b"engine", b"recognize", b"serialize", b"complete"}
     prefix = b"CP_OCR_STAGE:"
     stage = "startup"
     for line in raw.splitlines():
