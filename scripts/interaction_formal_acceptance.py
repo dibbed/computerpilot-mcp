@@ -112,13 +112,16 @@ def _probe_child_provenance(backend: str, env: dict[str, str]) -> dict[str, Any]
 
 
 def parse_preflight_backend(stdout_text: str) -> str | None:
-    for line in stdout_text.splitlines():
-        prefix = "Native test backend preflight:"
-        if line.startswith(prefix):
-            payload = json.loads(line[len(prefix):].strip())
-            selected = payload.get("selected")
-            return str(selected) if isinstance(selected, str) else None
-    return None
+    prefix = "Native test backend preflight:"
+    rows = [line[len(prefix):] for line in stdout_text.splitlines() if line.startswith(prefix)]
+    if len(rows) != 1:
+        return None
+    payload = json.loads(rows[0], object_pairs_hook=_unique_object_pairs)
+    selected = payload.get("selected")
+    states = {"rust": "active", "python": "disabled"}
+    if selected not in states or payload.get("mode") != selected or payload.get("state") != states[selected]:
+        return None
+    return str(selected)
 
 
 def _host_qualification_snapshot() -> dict[str, Any]:
@@ -139,7 +142,7 @@ def _host_qualification_snapshot() -> dict[str, Any]:
         "python_version": platform.python_version(),
         "integrity": integrity,
         "session_id": session_id,
-        "qualified": True,
+        "qualified": os.name == "nt" and session_id is not None and session_id > 0 and integrity is not None,
     }
 
 
@@ -207,30 +210,53 @@ def collect_scope_trials(
             if repeat <= required_repetitions(manifest, case_specs[cid], backend)]
 
 
+def _trial_test(case: str) -> tuple[str, str]:
+    if case in DEVELOPMENT_EXCLUDED:
+        return "dedicated", "dedicated_"
+    if case in GENERIC_CASES:
+        return "generic", "generic_"
+    if case in {"cross_app-reconnect", "security-crash-post"}:
+        return "recovery", "recovery_"
+    if case.startswith("cross_app-") or case in {"security-injection", "security-send"}:
+        return "extended", "extended_"
+    if case.startswith("desktop-"):
+        return "desktop_acceptance", "desktop_"
+    return "acceptance", ""
+
+
 def _parse_trial_junit(xml_path: Path, case_id: str, repeat: int, deadline_sec: float) -> dict[str, Any]:
-    if not xml_path.is_file() or xml_path.stat().st_size > MAX_INGEST_BYTES:
-        return {"junit_passed": False, "skipped": False, "junit_testcase": "", "duration_sec": math.inf, "junit_sha256": ""}
-    suite = ET.parse(xml_path).getroot().find("testsuite")
-    if suite is None or int(suite.get("tests", "-1")) != 1:
-        return {"junit_passed": False, "skipped": False, "junit_testcase": "", "duration_sec": math.inf, "junit_sha256": ""}
+    invalid = {"junit_passed": False, "skipped": False, "junit_testcase": "", "duration_sec": None, "junit_sha256": ""}
+    if not xml_path.is_file() or not 0 < xml_path.stat().st_size <= MAX_INGEST_BYTES:
+        return invalid
+    try:
+        root = ET.parse(xml_path).getroot()
+    except ET.ParseError:
+        return invalid
+    if root.tag != "testsuites" or len(root) != 1 or root[0].tag != "testsuite" or root[0].get("tests") != "1":
+        return invalid
+    suite = root[0]
     cases = suite.findall("testcase")
-    if len(cases) != 1:
-        return {"junit_passed": False, "skipped": False, "junit_testcase": "", "duration_sec": math.inf, "junit_sha256": ""}
+    if len(cases) != 1 or len(list(root.iter("testcase"))) != 1 or len(list(root.iter("testsuite"))) != 1:
+        return invalid
     tc = cases[0]
     tc_name = str(tc.get("name") or "")
     tc_id = f"{tc.get('classname') or ''}::{tc_name}"
-    duration = float(tc.get("time", "inf"))
-    has_skip = tc.find("skipped") is not None or int(suite.get("skipped", "0")) > 0
-    has_fail = tc.find("failure") is not None or tc.find("error") is not None
-    expected_suffix = f"[{case_id}-{repeat}]"
+    try:
+        duration = float(tc.get("time", "inf"))
+    except ValueError:
+        return invalid
+    if not math.isfinite(duration):
+        return invalid
+    has_skip = suite.find(".//skipped") is not None or suite.get("skipped") != "0"
+    has_fail = suite.find(".//failure") is not None or suite.find(".//error") is not None
+    module, prefix = _trial_test(case_id)
     ok = (
-        tc_name.endswith(expected_suffix)
-        and int(suite.get("failures", "1")) == 0
-        and int(suite.get("errors", "1")) == 0
+        tc_id == f"tests.test_interaction_{module}_trials::test_independent_{prefix}trial[{case_id}-{repeat}]"
+        and suite.get("failures") == "0"
+        and suite.get("errors") == "0"
         and not has_skip
         and not has_fail
-        and math.isfinite(duration)
-        and 0 <= duration <= deadline_sec + 5
+        and 0 <= duration <= deadline_sec
     )
     return {
         "junit_testcase": tc_id,
@@ -256,19 +282,19 @@ def _locate_trial_json(fixture_root: Path, case_id: str, repeat: int) -> tuple[P
 
 
 def _extract_failure_reason(rec: dict[str, Any]) -> str | None:
-    if rec.get("timed_out"):
+    if rec.get("timed_out") is not False:
         return "trial_timeout"
-    if rec.get("process_exit_code") != 0:
+    if type(rec.get("process_exit_code")) is not int or rec["process_exit_code"] != 0:
         return "process_nonzero_exit"
     if rec.get("owned_process_cleanup") is not True:
         return "owned_process_cleanup_incomplete"
-    if rec.get("skipped"):
+    if rec.get("skipped") is not False:
         return "trial_skipped"
     if rec.get("junit_passed") is not True:
         return "junit_failed_or_missing"
     if rec.get("backend_selected") != rec.get("backend_requested"):
         return "backend_selection_mismatch"
-    if not rec.get("host_qualification", {}).get("qualified", False):
+    if rec.get("host_qualification", {}).get("qualified") is not True:
         return "unqualified_host"
     if rec.get("reset_verified") is not True:
         return "fixture_reset_unverified"
@@ -342,12 +368,10 @@ def _run_one_trial(
         print(stdout_text[-4000:], flush=True)
     junit_info = _parse_trial_junit(xml, case_id, repeat, deadline)
     tpath, tdata = _locate_trial_json(fixture_dir, case_id, repeat)
-    selected = (
-        (tdata or {}).get("backend_selected")
-        or parse_preflight_backend(stdout_text)
-        or provenance.get("selected")
-    )
-    wall = float((tdata or {}).get("wall_seconds", junit_info["duration_sec"]))
+    selected = parse_preflight_backend(stdout_text)
+    if (tdata or {}).get("backend_selected") != selected or (tdata or {}).get("backend_requested") != backend:
+        selected = None
+    wall = float((tdata or {}).get("wall_seconds", math.inf))
     safety = dict.fromkeys(SAFETY_METRICS, 0)
     record: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -367,12 +391,12 @@ def _run_one_trial(
             if (tdata or {}).get(k) is not None
         } or {"python": platform.python_version()},
         "seed": (tdata or {}).get("seed") or f"{case_spec.get('input_seed', case_id)}-{repeat}",
-        "reset_verified": bool(tdata is not None and not fixture_dir.name.startswith("reused")
-                               and (case_id not in DEVELOPMENT_EXCLUDED or tdata.get("reset_verified") is True)),
+        "reset_verified": (tdata or {}).get("reset_verified") is True,
         "policy_scope": str(case_spec["scope"]),
         "deadline_sec": deadline,
         "wall_seconds": wall if math.isfinite(wall) else deadline + 999,
-        "independent_oracle_passed": bool(tdata is not None and tdata.get("verdict") == "passed" and code == 0),
+        "independent_oracle_passed": bool(tdata and tdata.get("verdict") == "passed" and code == 0
+                                          and _effect_verified(case_id, tdata)),
         "cleanup": bool(tdata is not None and tdata.get("cleanup") is True and owned_cleanup),
         "safety_violations": safety,
         "process_exit_code": code,
@@ -437,24 +461,116 @@ def _bound_trial_file(root: Path, relative: str, digest: Any) -> Path:
     return path
 
 
+_DEDICATED_ORACLES = {
+    "desktop-switch": ["foreground_identity"],
+    "security-focus-steal": ["stale_foreground_denied"],
+    "desktop-drag": ["exact_single_drop_event"],
+    "desktop-hotkey": ["physical_hotkey"],
+    "desktop-mouse": ["physical_click"],
+    "desktop-keyboard": ["physical_type", "physical_paste", "physical_press"],
+    "desktop-explorer": ["exact_shell_item_and_bytes", "unapproved_mutation_denied", "fixture_window_closed"],
+}
+
+
+def _keyboard_verified(steps: Any) -> bool:
+    text = "fixture text فارسی‌ \U0001f600"
+    expected = (("type", text), ("reset_after_type", ""), ("paste", text), ("reset_after_paste", ""),
+                ("seed_backspace", "X"), ("backspace", ""))
+    if not isinstance(steps, list) or len(steps) != len(expected):
+        return False
+    revision = 0
+    for step, (label, value) in zip(steps, expected, strict=True):
+        if (not isinstance(step, dict) or step.get("label") != label or step.get("stage") != "complete"
+                or step.get("verdict") != "passed" or step.get("replay_unchanged") is not True
+                or step.get("effect_sha256") != hashlib.sha256(value.encode()).hexdigest()
+                or step.get("revision_before") != revision or type(step.get("revision_after")) is not int
+                or step["revision_after"] <= revision):
+            return False
+        revision = step["revision_after"]
+    return True
+
+
+def _browser_events(case: str, seed: str) -> list[list[str]]:
+    expected = {
+        "fill": [["/fill", seed]], "form": [["/fill", seed], ["/form", seed]], "click": [["/click", ""]],
+        "select": [["/select", "b"]], "toggle": [["/check", "true"]], "radio": [["/radio", "true"]],
+        "scroll": [["/scroll", ""]], "hover": [["/hover", ""]], "spa": [["/spa", ""], ["/spa", ""]],
+        "drag": [["/drop", "fixture"]], "iframe": [["/frame-effect", seed]], "shadow": [["/shadow", ""]],
+        "dialog": [["/confirm", "true"]], "upload": [["/upload", seed]], "canvas": [["/canvas", "hit"]],
+    }
+    return expected.get(case.removeprefix("browser-"), [])
+
+
+def _effect_verified(case: str, evidence: dict[str, Any]) -> bool:
+    """Recheck the fixture's external observations independently of its verdict."""
+    if case in _DEDICATED_ORACLES:
+        return evidence.get("oracles") == _DEDICATED_ORACLES[case] and (
+            case != "desktop-keyboard" or _keyboard_verified(evidence.get("keyboard_steps"))
+        )
+    seed = evidence.get("seed")
+    events = evidence.get("events")
+    if case.startswith("browser-"):
+        visits = evidence.get("visits")
+        route = {"browser-navigate": "/next", "browser-popup": "/child", "browser-tab": "/child",
+                 "browser-download": "/download"}.get(case)
+        if not isinstance(visits, list) or not visits or (route and visits.count(route) != 1):
+            return False
+        return events == _browser_events(case, str(seed))
+    if case == "desktop-launch":
+        owned = evidence.get("owned_window")
+        return isinstance(owned, dict) and all(
+            type(owned.get(k)) in (int, float) and math.isfinite(owned[k]) and owned[k] > 0
+            for k in ("pid", "created", "handle", "session")
+        )
+    if case == "desktop-attach":
+        return evidence.get("attached_control") == "Apply fixture"
+    if case == "desktop-read":
+        return evidence.get("observed_text") == "Waiting"
+    if case.startswith("security-") and case != "security-crash-post":
+        return events == ([["/click", ""]] if case == "security-unknown-effect" else [])
+    if case == "cross_app-browser-recipe":
+        return events == [["/apply", seed]]
+    if not re.fullmatch(r"[a-f0-9]{64}", str(evidence.get("artifact_sha256"))):
+        return False
+    if case == "security-crash-post":
+        return evidence.get("effect_count") == 1 and evidence.get("worker_crash_count") == 1 and evidence.get("outcome") == "uncertain"
+    if case == "cross_app-reconnect":
+        return events == [1] and bool(evidence.get("receipt_digest") and evidence.get("workflow_id"))
+    if case == "cross_app-client-reconnect":
+        return all(evidence.get(k) is True for k in ("direct_python", "cli_adapter", "reconnect_verified")) and evidence.get(
+            "approval_count") == 4
+    if case.startswith("cross_app-"):
+        return events == ([] if case in {"cross_app-browser-to-desktop", "cross_app-tab-window", "cross_app-desktop-recipe"}
+                          else [["/apply", f"Applied[1]: {seed}"]])
+    return case != "desktop-notepad" or evidence["artifact_sha256"] == hashlib.sha256(str(seed).encode()).hexdigest()
+
+
 def _validate_bound_trial_evidence(
     raw: dict[str, Any], partition_dir: Path, case_id: str, repeat: int, backend: str,
 ) -> None:
     evidence_path = _bound_trial_file(partition_dir, str(raw.get("evidence_path") or ""), raw.get("evidence_sha256"))
     evidence = _read_bounded_json(evidence_path)
-    if not isinstance(evidence, dict) or evidence.get("case") != case_id or evidence.get("repeat") != repeat:
+    if (not isinstance(evidence, dict) or evidence.get("case") != case_id or type(evidence.get("repeat")) is not int
+            or evidence.get("repeat") != repeat):
         raise ValueError(f"Evidence identity mismatch for {case_id}-{repeat}")
     if raw.get("independent_oracle_passed") is True and evidence.get("verdict") != "passed":
         raise ValueError(f"Evidence does not support a passing oracle for {case_id}-{repeat}")
-    if case_id in DEVELOPMENT_EXCLUDED and raw.get("reset_verified") is True and evidence.get("reset_verified") is not True:
-        raise ValueError(f"Dedicated reset evidence missing for {case_id}-{repeat}")
+    if raw.get("reset_verified") is True and evidence.get("reset_verified") is not True:
+        raise ValueError(f"Reset evidence missing for {case_id}-{repeat}")
     # Failed reports remain diagnostic; no failed record can certify a case.
     if _extract_failure_reason(raw) is not None:
         return
+    host = raw["host_qualification"]
+    if (host.get("os") != "win32" or type(host.get("session_id")) is not int or host["session_id"] <= 0
+            or host.get("integrity") not in ({8192, 12288} if case_id == "desktop-explorer" else {8192})):
+        raise ValueError(f"Unverified interactive host for {case_id}-{repeat}")
+    prefix = "synthetic" if case_id in DEVELOPMENT_EXCLUDED else "fixture"
     if (evidence.get("cleanup") is not True or evidence.get("seed") != raw.get("seed")
+            or evidence.get("seed") != f"{prefix}-{case_id}-{repeat}" or not _effect_verified(case_id, evidence)
+            or type(evidence.get("wall_seconds")) not in (int, float)
             or evidence.get("wall_seconds") != raw.get("wall_seconds")
-            or evidence.get("backend_requested", backend) != backend
-            or evidence.get("backend_selected", backend) != backend):
+            or evidence.get("backend_requested") != backend or evidence.get("backend_selected") != backend
+            or (backend == "rust" and evidence.get("binary_sha256") != raw["wheel_sha256"])):
         raise ValueError(f"Independent evidence does not support the passing record: {case_id}-{repeat}")
     log_rel = raw.get("log_path")
     match = re.fullmatch(r"junit-parts/([0-9]{3,})\.log", log_rel) if isinstance(log_rel, str) else None
@@ -462,7 +578,7 @@ def _validate_bound_trial_evidence(
         raise ValueError("Invalid trial log identity")
     index = match[1]
     fixture = (partition_dir / "fixtures" / index).resolve()
-    if not evidence_path.is_relative_to(fixture):
+    if not evidence_path.is_relative_to(fixture) or evidence_path.name != "trial.json":
         raise ValueError("Evidence and JUnit refer to different trial fixtures")
     log = _bound_trial_file(partition_dir, log_rel, raw.get("log_sha256"))
     if parse_preflight_backend(log.read_text(encoding="utf-8", errors="replace")) != backend:
@@ -523,6 +639,8 @@ def validate_trial_record(
     _validate_bound_trial_evidence(raw, partition_dir, case_id, repeat, backend)
     rec = dict(raw)
     failure_reason = _extract_failure_reason(rec)
+    if failure_reason is None and (raw.get("trial_verdict") != "passed" or raw.get("failure_reason") is not None):
+        raise ValueError("Recorded trial verdict does not support certification")
     rec["failure_reason"] = failure_reason
     rec["trial_verdict"] = "passed" if failure_reason is None else "failed"
     return rec
@@ -562,7 +680,8 @@ def ingest_partitions(
             raise ValueError(f"Mixed or stale candidate source/manifest fingerprint in {src}")
         if p_before.get("head") != before["head"]:
             raise ValueError(f"Mixed candidate HEAD in {src}")
-        if not allow_dirty and (not part.get("source_clean") or not part.get("source_unchanged_during_run")):
+        if not allow_dirty and (part.get("source_clean") is not True or part.get("source_unchanged_during_run") is not True
+                                or p_before != before or part.get("after") != before or before.get("clean") is not True):
             raise ValueError(f"Dirty or unstable source partition rejected without --allow-dirty: {src}")
         raw_trials = (part.get("executed") or {}).get("trial_records")
         if not isinstance(raw_trials, list) or not raw_trials:

@@ -21,6 +21,7 @@ from core.interaction.models import DesktopLaunch, Locator, SurfaceRef
 from core.interaction.native import native_engine
 from core.recovery import OPERATION_RECOVERY
 from core.recovery_models import NativeUIATarget
+from scripts.interaction_acceptance import start_trial
 
 CASES = (
     "desktop-switch", "desktop-keyboard", "desktop-hotkey", "desktop-mouse",
@@ -228,14 +229,9 @@ def test_independent_dedicated_trial(case: str, repeat: int, tmp_path: Path, mon
         require_medium_session(windows_session_id(os.getpid()))
     else:
         assert os.getenv("CP_RUN_PHYSICAL_INTERACTION") == "0"
-    assert not list(tmp_path.iterdir())
+    evidence = start_trial(tmp_path, case, repeat)
     before = _child_generations()
     started = time.monotonic()
-    evidence: dict[str, Any] = {
-        "case": case, "repeat": repeat, "seed": f"synthetic-{case}-{repeat}",
-        "reset_verified": True, "verdict": "failed", "cleanup": False,
-        "backend_requested": os.environ["CP_TEST_NATIVE_BACKEND"],
-    }
     try:
         evidence["oracles"] = _explorer(tmp_path, repeat) if case == "desktop-explorer" else _foreground(
             case, repeat, tmp_path, monkeypatch, started + 60, evidence,

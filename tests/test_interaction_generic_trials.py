@@ -41,6 +41,7 @@ from core.interaction.native import native_engine
 from core.interaction.plan import PlanSpec, run_plan
 from core.recovery import OPERATION_RECOVERY
 from core.workflow_store import WorkflowStore
+from scripts.interaction_acceptance import start_trial
 from tools.browser.manager import MANAGER
 from tools.desktop.interaction_adapter import DesktopBinding
 from tools.interaction.registry import register
@@ -287,8 +288,8 @@ document.querySelector('[data-testid=draft]').value)">Apply</button>
 @pytest.mark.parametrize("repeat", range(1, 4))
 @pytest.mark.parametrize("case", CASES)
 def test_independent_generic_trial(case: str, repeat: int, tmp_path: Path) -> None:
-    seed = f"fixture-{case}-{repeat}"
-    evidence: dict[str, Any] = {"case": case, "repeat": repeat, "seed": seed, "verdict": "failed", "cleanup": False}
+    evidence = start_trial(tmp_path, case, repeat)
+    seed = evidence["seed"]
     started = time.monotonic()
     OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", uuid.uuid4().hex)
     try:

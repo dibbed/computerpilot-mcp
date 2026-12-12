@@ -16,8 +16,11 @@ from scripts.interaction_formal_acceptance import (
     BLOCKER_REASONS,
     REQUIRED_RELEASE_GATES,
     SCHEMA_VERSION,
+    _DEDICATED_ORACLES,
+    _browser_events,
     _parse_trial_junit,
     _run_one_trial,
+    _trial_test,
     collect_scope_trials,
     ingest_partitions,
     reconcile_matrix,
@@ -49,7 +52,7 @@ def _synthetic_record(
         "candidate_source_sha256": fp["source_sha256"],
         "manifest_sha256": fp["manifest_sha256"],
         "wheel_sha256": wheel_sha,
-        "host_qualification": {"os": "win32", "qualified": True},
+        "host_qualification": {"os": "win32", "qualified": True, "integrity": 8192, "session_id": 1},
         "versions": {"python": "3.12.8"},
         "seed": f"synthetic-{case_id}-{repeat}",
         "reset_verified": True,
@@ -74,6 +77,30 @@ def _synthetic_record(
     return rec
 
 
+def _observations(cid: str, seed: str) -> dict[str, Any]:
+    if cid in _DEDICATED_ORACLES:
+        from test_interaction_dedicated_trials import KEYBOARD_STEPS
+
+        steps = [{"label": label, "stage": "complete", "verdict": "passed", "replay_unchanged": True,
+                  "revision_before": i, "revision_after": i + 1, "effect_sha256": hashlib.sha256(value.encode()).hexdigest()}
+                 for i, (label, _, _, value) in enumerate(KEYBOARD_STEPS)]
+        return {"oracles": _DEDICATED_ORACLES[cid], "keyboard_steps": steps if cid == "desktop-keyboard" else []}
+    if cid.startswith("browser-"):
+        return {"events": _browser_events(cid, seed), "visits": ["/", "/next", "/child", "/download"]}
+    events: dict[str, list[Any]] = {
+        "security-unknown-effect": [["/click", ""]], "cross_app-reconnect": [1], "cross_app-browser-recipe": [["/apply", seed]],
+    }
+    if cid in {"cross_app-desktop-to-browser", "cross_app-rerender", "cross_app-goal", "cross_app-pause-resume"}:
+        events[cid] = [["/apply", f"Applied[1]: {seed}"]]
+    return {
+        "events": events.get(cid, []), "owned_window": {"pid": 42, "created": 1.5, "handle": 52, "session": 1},
+        "attached_control": "Apply fixture", "observed_text": "Waiting",
+        "artifact_sha256": hashlib.sha256(seed.encode()).hexdigest(), "effect_count": 1, "worker_crash_count": 1,
+        "outcome": "uncertain", "receipt_digest": "a" * 64, "workflow_id": "fixture",
+        "direct_python": True, "cli_adapter": True, "reconnect_verified": True, "approval_count": 4,
+    }
+
+
 def _write_partition(
     folder: Path,
     cases: list[str],
@@ -94,9 +121,11 @@ def _write_partition(
             index = f"{len(records):03d}"
             ev_path = folder / "fixtures" / index / "trial.json"
             ev_path.parent.mkdir(parents=True, exist_ok=True)
+            seed = f"{'synthetic' if cid in _DEDICATED_ORACLES else 'fixture'}-{cid}-{rep}"
             ev_path.write_text(json.dumps({
                 "case": cid, "repeat": rep, "verdict": "passed", "reset_verified": True,
-                "cleanup": True, "backend_requested": backend, "seed": f"synthetic-{cid}-{rep}", "wall_seconds": 1.25,
+                "cleanup": True, "backend_requested": backend, "backend_selected": backend, "seed": seed, "wall_seconds": 1.25,
+                "binary_sha256": wheel_sha, **_observations(cid, seed),
             }), encoding="utf-8")
             ev_sha = hashlib.sha256(ev_path.read_bytes()).hexdigest()
             parts = folder / "junit-parts"
@@ -104,12 +133,16 @@ def _write_partition(
             xml = parts / f"{index}.xml"
             suite = ET.Element("testsuites")
             group = ET.SubElement(suite, "testsuite", tests="1", errors="0", failures="0", skipped="0")
-            ET.SubElement(group, "testcase", classname="tests.fixture", name=f"test[{cid}-{rep}]", time="1.25")
+            module, prefix = _trial_test(cid)
+            ET.SubElement(group, "testcase", classname=f"tests.test_interaction_{module}_trials",
+                          name=f"test_independent_{prefix}trial[{cid}-{rep}]", time="1.25")
             ET.ElementTree(suite).write(xml)
             log = parts / f"{index}.log"
-            log.write_text("Native test backend preflight: " + json.dumps({"selected": backend}), encoding="utf-8")
+            status = {"selected": backend, "mode": backend, "state": "active" if backend == "rust" else "disabled"}
+            log.write_text("Native test backend preflight: " + json.dumps(status), encoding="utf-8")
             spec = case_specs[cid]
             extra = {
+                "seed": seed, "trial_verdict": "passed", "failure_reason": None,
                 "deadline_sec": spec["deadline_sec"], "policy_scope": spec["scope"],
                 **_parse_trial_junit(xml, cid, rep, float(spec["deadline_sec"])),
                 "log_path": f"junit-parts/{index}.log", "log_sha256": hashlib.sha256(log.read_bytes()).hexdigest(),
@@ -263,7 +296,10 @@ def test_disjoint_partition_aggregation_and_adversarial_rejection(tmp_path: Path
         assert mat["failed_cases"] == 1 and mat["passed_cases"] == 0 and mat["formal_trials_certified"] is False
 
 
-@pytest.mark.parametrize("attack", ["renamed", "missing_junit", "tampered_junit", "tampered_log", "false_cleanup", "deadline"])
+@pytest.mark.parametrize("attack", [
+    "renamed", "missing_junit", "tampered_junit", "tampered_log", "false_cleanup", "deadline", "wrong_node", "second_suite",
+    "missing_effect", "duplicate_effect", "missing_reset", "missing_backend", "failed_verdict", "changed_tree", "wrong_scope",
+])
 def test_partition_requires_bound_raw_evidence(tmp_path: Path, attack: str) -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     fp = {"head": "1" * 40, "tree": "2" * 40, "clean": True, "source_sha256": "3" * 64,
@@ -281,15 +317,38 @@ def test_partition_requires_bound_raw_evidence(tmp_path: Path, attack: str) -> N
         (folder / "junit-parts/000.xml").write_text("<invalid/>", encoding="utf-8")
     elif attack == "tampered_log":
         (folder / "junit-parts/000.log").write_text("wrong backend", encoding="utf-8")
-    elif attack == "false_cleanup":
+    elif attack in {"wrong_node", "second_suite"}:
+        xml = folder / "junit-parts/000.xml"
+        tree = ET.parse(xml)
+        if attack == "wrong_node":
+            tree.getroot()[0][0].set("name", "test_unrelated[browser-click-1]")
+        else:
+            ET.SubElement(tree.getroot(), "testsuite", tests="1", failures="1")
+        tree.write(xml)
+        first["junit_sha256"] = hashlib.sha256(xml.read_bytes()).hexdigest()
+        first["junit_testcase"] = _parse_trial_junit(xml, "browser-click", 1, 60)["junit_testcase"]
+        report.write_text(json.dumps(payload), encoding="utf-8")
+    elif attack in {"false_cleanup", "missing_effect", "duplicate_effect", "missing_reset", "missing_backend"}:
         path = folder / first["evidence_path"]
         data = json.loads(path.read_text(encoding="utf-8"))
-        data["cleanup"] = False
+        if attack == "false_cleanup":
+            data["cleanup"] = False
+        elif attack == "duplicate_effect":
+            data["events"] *= 2
+        else:
+            del data[{"missing_reset": "reset_verified", "missing_effect": "events", "missing_backend": "backend_selected"}[attack]]
         path.write_text(json.dumps(data), encoding="utf-8")
         first["evidence_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
         report.write_text(json.dumps(payload), encoding="utf-8")
     else:
-        first["deadline_sec"] += 1000
+        if attack == "changed_tree":
+            payload["after"]["tree"] = "0" * 40
+        elif attack == "wrong_scope":
+            first["policy_scope"] = "unrelated"
+        elif attack == "failed_verdict":
+            first["trial_verdict"] = "failed"
+        else:
+            first["deadline_sec"] += 1000
         report.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError):
         ingest_partitions([report], manifest, backend="python", before=fp, allow_dirty=False)

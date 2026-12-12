@@ -36,6 +36,7 @@ from core.interaction.recipe_runtime import reviewed_scopes, run_saved_recipe
 from core.interaction.task import create_plan_task, run_plan_task
 from core.recovery import OPERATION_RECOVERY
 from core.workflow_store import WorkflowStore
+from scripts.interaction_acceptance import start_trial
 from tools.browser.interaction_adapter import BrowserBinding
 from tools.browser.manager import MANAGER
 from tools.desktop.interaction_adapter import DesktopBinding
@@ -254,7 +255,8 @@ async def _cross(
 @pytest.mark.parametrize("repeat",range(1,4))
 @pytest.mark.parametrize("case",CASES)
 def test_independent_extended_trial(case: str,repeat: int,tmp_path: Path) -> None:
-    seed=f"fixture-{case}-{repeat}"
+    evidence = start_trial(tmp_path, case, repeat)
+    seed=evidence["seed"]
     output=tmp_path/"effect.txt"
     events:list[tuple[str,str]]=[]
     exe=_compile(tmp_path) if case not in {"cross_app-browser-recipe","security-send","security-injection"} else None
@@ -288,9 +290,7 @@ document.querySelector('[data-testid=result]').textContent='Opened'">Open child<
     thread.start()
     OPERATION_RECOVERY.configure(tmp_path/"recovery.jsonl",uuid.uuid4().hex)
     store=WorkflowStore(tmp_path/"workflow.sqlite3")
-    evidence:dict[str,Any]={"case":case,"repeat":repeat,"seed":seed,"verdict":"failed","cleanup":False,
-        "backend_requested":os.getenv("CP_TEST_NATIVE_BACKEND","default"),
-        "fixture_sha256":hashlib.sha256(exe.read_bytes()).hexdigest() if exe else None}
+    evidence["fixture_sha256"] = hashlib.sha256(exe.read_bytes()).hexdigest() if exe else None
     start=time.monotonic()
     stop=threading.Event()
     sampled:list[int]=[]

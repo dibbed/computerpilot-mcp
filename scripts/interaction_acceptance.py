@@ -199,6 +199,23 @@ def backend_provenance(backend: str) -> dict[str, Any]:
     }
 
 
+def start_trial(root: Path, case: str, repeat: int) -> dict[str, Any]:
+    """Capture reset and backend evidence inside the pytest process, before fixture setup."""
+    if any(root.iterdir()):
+        raise ValueError("Trial fixture directory was not empty")
+    requested = os.getenv("CP_TEST_NATIVE_BACKEND", "default")
+    observed = backend_provenance(requested)
+    if requested in {"python", "rust"} and observed["selected"] != requested:
+        raise ValueError("Trial selected the wrong backend")
+    prefix = "synthetic" if case in DEVELOPMENT_EXCLUDED else "fixture"
+    return {
+        "case": case, "repeat": repeat, "seed": f"{prefix}-{case}-{repeat}",
+        "backend_requested": requested, "backend_selected": observed["selected"],
+        "binary_sha256": observed["binary_sha256"], "reset_verified": True,
+        "verdict": "failed", "cleanup": False,
+    }
+
+
 def collect(directory: Path, manifest: dict[str, Any]) -> dict[str, Any]:
     raw = sorted(directory.glob("fixtures/**/trial.json"))
     trials: list[dict[str, Any]] = []

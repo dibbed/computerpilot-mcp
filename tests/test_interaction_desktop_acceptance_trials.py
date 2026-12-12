@@ -24,6 +24,7 @@ from core.interaction.models import DesktopLaunch, Locator, SurfaceRef
 from core.interaction.native import native_engine
 from core.interaction.vision import PixelBox, WindowsOCR
 from core.recovery import OPERATION_RECOVERY
+from scripts.interaction_acceptance import start_trial
 from tools.desktop import interaction_worker
 from tools.desktop.interaction_adapter import DesktopBinding
 from tools.desktop.interaction_window import OWNED_WINDOW_ID
@@ -105,16 +106,20 @@ async def run_case(case: str, trial: Trial, binding: DesktopBinding, output: Pat
         assert binding.owned is not None and binding.owned.pid==binding.window.pid
         assert psutil.Process(binding.window.pid).create_time()==binding.window.process_created
         assert binding.window.handle>0 and binding.window.session_id>0
+        trial.evidence["owned_window"] = {"pid": binding.window.pid, "created": binding.window.process_created,
+                                          "handle": binding.window.handle, "session": binding.window.session_id}
     elif case=="desktop-attach":
         attached=await engine.open("fixture",binding.window)
         observed=await engine.observe("fixture",attached)
         assert any(n.name=="Apply fixture" for n in observed.nodes)
         assert await engine.close("fixture",attached)
         assert binding.owned is not None and binding.owned.poll() is None
+        trial.evidence["attached_control"] = "Apply fixture"
     elif case=="desktop-read":
         observed=await engine.observe("fixture",ref)
         node=await engine.read_observed("fixture",ref,observed.snapshot_id,Locator(role="text",name="Waiting"))
         assert node.text=="Waiting"
+        trial.evidence["observed_text"] = node.text
         trial.evidence["snapshot_bytes"]+=len(observed.model_dump_json().encode())
     elif case in {"desktop-set","desktop-invoke"}:
         expected=seed if case=="desktop-set" else ""
@@ -201,11 +206,10 @@ async def run_case(case: str, trial: Trial, binding: DesktopBinding, output: Pat
 @pytest.mark.parametrize("repeat",range(1,4))
 @pytest.mark.parametrize("case",CASES)
 def test_independent_desktop_trial(case: str,repeat: int,tmp_path: Path) -> None:
+    evidence = start_trial(tmp_path, case, repeat)
     exe,output,title,argv=fixture(case,tmp_path)
-    seed=f"fixture-{case}-{repeat}"
-    evidence:dict[str,Any]={"case":case,"repeat":repeat,"seed":seed,"verdict":"failed","cleanup":False,
-        "backend_requested":os.getenv("CP_TEST_NATIVE_BACKEND","default"),"fixture_sha256":hashlib.sha256(exe.read_bytes()).hexdigest(),
-        "snapshot_bytes":0,"receipts":[]}
+    seed=evidence["seed"]
+    evidence.update(fixture_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(), snapshot_bytes=0, receipts=[])
     OPERATION_RECOVERY.configure(tmp_path/"recovery.jsonl",uuid.uuid4().hex)
     started=time.monotonic()
     process=psutil.Process()

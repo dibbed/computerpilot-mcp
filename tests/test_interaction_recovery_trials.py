@@ -150,8 +150,9 @@ def _reconnect(root: Path) -> dict[str, Any]:
 @pytest.mark.parametrize("repeat",range(1,4))
 @pytest.mark.parametrize("case",["cross_app-reconnect","security-crash-post"])
 def test_independent_recovery_trial(case: str,repeat: int,tmp_path: Path,monkeypatch: pytest.MonkeyPatch) -> None:
-    evidence:dict[str,Any]={"case":case,"repeat":repeat,"seed":f"fixture-{case}-{repeat}","verdict":"failed","cleanup":False,
-        "backend_requested":os.getenv("CP_TEST_NATIVE_BACKEND","default")}
+    from scripts.interaction_acceptance import start_trial
+
+    evidence = start_trial(tmp_path, case, repeat)
     started=time.monotonic()
     stop=threading.Event()
     sampled:list[int]=[]

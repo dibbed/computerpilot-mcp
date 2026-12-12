@@ -7,6 +7,10 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+### 2026-12-12
+
+- Require formal trials to record their own backend and clean fixture state. Check the exact pytest case, observed effects, cleanup and source fingerprints before counting a pass.
+
 ## [0.12.0-rc.1] - 2026-12-11
 
 Release candidate only. Stable v0.11.0 remains the default distribution. Interaction is opt-in; external qualification and independent human review remain open.

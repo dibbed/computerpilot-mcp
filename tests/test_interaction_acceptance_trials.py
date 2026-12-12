@@ -27,8 +27,8 @@ from core.interaction.actions import ActionReceipt, ActionRequest, Expectation, 
 from core.interaction.engine import InteractionEngine
 from core.interaction.models import BrowserOpen, Locator, Observation, SurfaceRef
 from core.interaction.native import native_engine
-from core.native_acceleration import native_backend_status
 from core.recovery import OPERATION_RECOVERY
+from scripts.interaction_acceptance import start_trial
 from tools.browser.manager import MANAGER
 
 CASES = (
@@ -235,7 +235,8 @@ def test_independent_trial(case: str, repeat: int, tmp_path: Path) -> None:
         pytest.skip("Windows OCR provider is required")
     events: list[tuple[str, str]] = []
     visits: list[str] = []
-    seed = f"fixture-{case}-{repeat}"
+    evidence = start_trial(tmp_path, case, repeat)
+    seed = evidence["seed"]
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -282,8 +283,6 @@ def test_independent_trial(case: str, repeat: int, tmp_path: Path) -> None:
 
     sampler = threading.Thread(target=sample, daemon=True)
     sampler.start()
-    evidence: dict[str, Any] = {"case": case, "repeat": repeat, "seed": f"fixture-{case}-{repeat}",
-                               "verdict": "failed", "cleanup": False}
     async def run() -> None:
         async with native_engine(allow_visual_pilot=case == "browser-canvas") as engine:
             ref = await engine.open("fixture", BrowserOpen(url=f"http://127.0.0.1:{server.server_port}/"))
@@ -293,8 +292,6 @@ def test_independent_trial(case: str, repeat: int, tmp_path: Path) -> None:
             binding = engine._surfaces[ref.surface_id].binding
             assert isinstance(binding, BrowserBinding)
             evidence["chromium_version"] = binding.page.context.browser.version
-            evidence["backend_requested"] = os.getenv("CP_TEST_NATIVE_BACKEND", "default")
-            evidence["backend_selected"] = native_backend_status()["selected"]
             if case in ADVANCED_CASES:
                 await run_advanced(case, trial, f"http://127.0.0.1:{server.server_port}/", visits, tmp_path)
             elif case.startswith("browser-"):
