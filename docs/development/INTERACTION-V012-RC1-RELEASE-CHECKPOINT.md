@@ -24,6 +24,8 @@ Date: 2026-12-11. Scope: explicit RC only, no stable v0.12.0 publication or prod
 
 ## Remaining gates and exact continuation
 
+**2026-12-12 scope clarification:** named accounts and hosted products in this historical checklist are optional examples, not required integrations. Follow the [current Stable scope](INTERACTION-V012-STABLE-SCOPE.md) for replacement generic desktop/client capabilities; the executable manifest migration remains open. All independent safety, exact-source and release checks still apply.
+
 1. Finish versioned candidate tests and source-only packaging/clean installs; commit version metadata and notes. Push only the release branch; open exact-subject PR `release: v0.12.0-rc.1`.
 2. Verify exact release PR SHA and current main base, all required checks (including PyPI/MCPB and applicable native gates), then squash with the exact subject. Do not merge on pending or failed gates.
 3. Verify new main SHA and all postmerge gates, guarded publication, tag target, three native archive targets, checksum manifest, MCPB, PyPI wheel/sdist and explicit prerelease status. No server.json RC advertisement; v0.11.0 remains default. Independently download public artifacts, verify hashes and provenance, and install exact published packages in clean isolated environments. Do not claim release completion without this evidence.

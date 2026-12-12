@@ -38,8 +38,10 @@
 
 ## 3. Independent Reviewer Checklist (`P09.2` — Open Gate)
 
+For future acceptance, apply the [general computer-use scope](../development/INTERACTION-V012-STABLE-SCOPE.md). This clarification does not reduce independent review requirements or authorize any additional action.
+
 An independent reviewer outside the implementation session must inspect and sign off on:
 1. Cross-platform CI runs on exact PR head commits (online `Test & Validate`, `Native kernels`, `Native acceptance`, `Release Gate`, `verify-wheel`, `verify-bundle`, and `package`).
 2. `git diff` across `core/interaction/`, `tools/browser/`, `tools/desktop/`, `core/recovery.py`, and `native/crates/` for replay, privilege escalation, focus/window spoofing, path traversal/symlinks, and redaction leaks.
-3. Dedicated VM physical foreground (`desktop-switch`, `desktop-keyboard`, `desktop-hotkey`, `desktop-mouse`, `desktop-drag`, `security-focus-steal`), Explorer (`desktop-explorer`), isolated Telegram Desktop test account (`desktop-telegram-*`), ChatGPT connector (`cross_app-chatgpt`), and pinned local Qwen2.5-0.5B GGUF verification.
+3. Dedicated VM physical foreground (`desktop-switch`, `desktop-keyboard`, `desktop-hotkey`, `desktop-mouse`, `desktop-drag`, `security-focus-steal`), Explorer (`desktop-explorer`), real general desktop application navigation/local editing, actual compatible MCP client/transport task reconnect with independent effect evidence, and pinned local Qwen2.5-0.5B GGUF verification. Named-app and hosted-connector compatibility claims are separate optional tests; verify the coordinated formal-manifest migration without lowering any security oracle.
 4. Linux `amd64`/`arm64` native wheel builds, license checks, and CI release packaging gates.

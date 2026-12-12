@@ -26,6 +26,10 @@ Cursor: proposed project .cursor/mcp.json configuration (not executed):
 
 Check the installed client version and use its MCP tools list before attempting a read-only synthetic file operation. Cursor was not available on PATH in the test environment.
 
+## Application control versus client integration
+
+The desktop application being controlled and the MCP client invoking ComputerPilot are independent roles. Telegram Desktop and ChatGPT Desktop are illustrative applications, not required accounts or APIs for general computer-use acceptance. Hosted ChatGPT authentication is required only to claim that specific hosted integration works; it is not a prerequisite for generic desktop automation. See the [current Stable scope](development/INTERACTION-V012-STABLE-SCOPE.md). Existing authentication, reviewed host, and transport limitations below remain unchanged.
+
 ## Secure Tunnel HTTP identity (advanced, not yet remotely accepted)
 
 The bundled supervisor's existing stdio tunnel route does not carry HTTP Authorization headers. The upstream tunnel client documents a Streamable HTTP binding that forwards connector Authorization headers to the private HTTP MCP endpoint. An operator-managed HTTP binding can therefore use the local bearer policy instead of inferring a client identity from tunnel IDs, tool arguments or a control-plane API key. See the [upstream authentication flow](https://github.com/openai/tunnel-client/blob/master/docs/architecture.md#auth-and-data-flow-matrix).

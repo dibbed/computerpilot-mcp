@@ -55,6 +55,8 @@ ComputerPilot brings development and everyday computer automation into one MCP r
 
 Use a focused tool server when you only need one domain. In a narrow 1 KiB stdio file-read benchmark, the reference MCP Filesystem server was faster and lighter. ComputerPilot's value proposition is combining development and automation domains with recorded execution and recovery, not winning every microbenchmark. See [measured evidence](docs/development/MATURITY-VALIDATION-2026-12-07.md) and [design trade-offs](docs/COMPARISON.md).
 
+The general computer-use objective is application-independent: Telegram Desktop and ChatGPT Desktop are examples, not required integrations or accounts. Actual support depends on the application's exposed controls, platform capabilities, reviewed permissions and verified effects. See the [Stable computer-use acceptance scope](docs/development/INTERACTION-V012-STABLE-SCOPE.md).
+
 ## Capabilities
 
 | Domain | Examples |

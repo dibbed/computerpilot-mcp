@@ -70,7 +70,9 @@
 
 ---
 
-## 3. Genuine External Blockers Remaining (Unchanged Policy — No Shortcuts Taken)
+## 3. Genuine External Blockers Remaining (historical R29 policy)
+
+**2026-12-12 scope clarification:** this section records the original checkpoint, not current vendor-specific release requirements. See [current Stable scope](INTERACTION-V012-STABLE-SCOPE.md) for the approved capability-based replacements. Historical results, hashes and blocker labels below are preserved; executable acceptance migration remains open.
 
 1. **Dedicated medium-integrity interactive Windows VM (`desktop`, `cross_app`, `security-focus-steal` — `10` dedicated + `24` synthetic non-headless GUI = `34` formal manifest cases).**
 2. **External Telegram Desktop test account (`desktop-telegram-settings`, `desktop-telegram-draft`) and authorized ChatGPT connector (`cross_app-chatgpt`).**
