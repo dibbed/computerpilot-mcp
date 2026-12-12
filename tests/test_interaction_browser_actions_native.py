@@ -122,3 +122,49 @@ def test_native_browser_capabilities(tmp_path: Path) -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.skipif(os.getenv("CP_RUN_NATIVE_INTERACTION") != "1", reason="Requires real Chromium runtime")
+@pytest.mark.parametrize("change", ["replacement", "duplicate", "ancestry", "disabled", "password"])
+def test_prepared_target_drift_never_dispatches(tmp_path: Path, change: str) -> None:
+    Handler.events.clear()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    OPERATION_RECOVERY.configure(tmp_path / "recovery.jsonl", "browser-identity")
+
+    async def run() -> None:
+        async with native_engine() as engine:
+            ref = await engine.open("fixture", BrowserOpen(url=f"http://127.0.0.1:{server.server_port}/"))
+            locator = Locator(role="textbox", name="Draft")
+            snapshot = await engine.observe("fixture", ref)
+            target = await engine.find("fixture", ref, snapshot.snapshot_id, locator)
+            request = ActionRequest(
+                request_id=uuid.uuid4().hex, target=target, verb="fill", value="changed",
+                expected=Expectation(locator=locator, property="value", equals="changed"),
+            )
+            await engine.approve("fixture", request)
+            from tools.browser.interaction_adapter import BrowserBinding
+
+            binding = engine._surfaces[ref.surface_id].binding
+            assert isinstance(binding, BrowserBinding)
+            scripts = {
+                "replacement": "el.replaceWith(el.cloneNode(true))",
+                "duplicate": "el.parentElement.append(el.cloneNode(true))",
+                "ancestry": "const box=document.createElement('div'); box.dataset.testid='new-parent'; el.replaceWith(box); box.append(el)",
+                "disabled": "el.disabled=true",
+                "password": "el.type='password'",
+            }
+            await binding.page.evaluate("() => {const el=document.querySelector('#draft'); " + scripts[change] + "}")
+            receipt = await engine.act("fixture", request)
+            assert receipt.outcome == "not_dispatched" and not receipt.retry_allowed, receipt
+            assert Handler.events == []
+            assert await binding.page.locator("#draft").first.input_value() == "seed"
+
+    try:
+        asyncio.run(run())
+    finally:
+        OPERATION_RECOVERY.configure(None, None)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

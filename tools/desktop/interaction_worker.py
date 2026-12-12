@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -127,6 +128,18 @@ def _environment(*, mutation: bool) -> dict[str, str]:
         "programfiles", "programfiles(x86)", "programdata", "homedrive", "homepath", "systemdrive",
     }
     env = {key: value for key, value in os.environ.items() if key.casefold() in allowed}
+    # These are process-owned native selectors, not caller-provided environment
+    # or paths. Without them the isolated worker silently resets to auto and
+    # managed installs lose the verified wheel selector.
+    mode = os.getenv("MCP_NATIVE_BACKEND", "auto").strip().casefold() or "auto"
+    managed = os.getenv("MCP_NATIVE_MANAGED_SHA")
+    if mode not in {"auto", "python", "rust"} or (
+        managed is not None and managed != "disabled" and not re.fullmatch(r"[a-f0-9]{64}", managed)
+    ):
+        raise ToolError("interaction_uia_backend_invalid", "Invalid configured native worker backend selector.")
+    env["MCP_NATIVE_BACKEND"] = mode
+    if managed is not None:
+        env["MCP_NATIVE_MANAGED_SHA"] = managed
     if mutation:
         capability = current_resource_capability()
         if not capability:

@@ -449,6 +449,41 @@ class BrowserInteractionDriver:
             finally:
                 await prepared.handle.dispose()
 
+    @staticmethod
+    async def _exact_identity_probe(scope: Any, prepared: BrowserPrepared, node: UINode) -> bool | None:
+        """One read of exact locator uniqueness, ancestry and held DOM identity.
+
+        None means the normalized accessible-name route did not match; the
+        existing complete-snapshot structural fallback must still prove identity.
+        False is a distinct, exact but replaced element and must not fall back.
+        """
+        locator = _locator(scope, _node_locator(node))
+        probe = await locator.evaluate_all(
+            "(elements, held) => { if (elements.length !== 1) return null; "
+            "const el = elements[0]; return [(" + ANCESTOR_IDS_JS
+            + ")(el), el === held && el.isConnected]; }", prepared.handle,
+        )
+        if (
+            isinstance(probe, list) and len(probe) == 2 and isinstance(probe[0], list)
+            and tuple(probe[0]) == node.ancestors
+        ):
+            return probe[1] is True
+        return None
+
+    async def _structural_identity(self, value: BrowserBinding, scope: Any, prepared: BrowserPrepared, node: UINode) -> bool:
+        # Keep the existing strict locator/snapshot fallback for accessible
+        # names that contain redacted editable descendants.
+        locator = await self._live_locator(value, scope, node)
+        current = await locator.element_handle(timeout=1000)
+        if current is None:
+            raise NotDispatched("interaction_stale_target", "Browser element disappeared.")
+        try:
+            same = await prepared.handle.evaluate("(el, candidate) => el === candidate && el.isConnected", current)
+        finally:
+            await current.dispose()
+        actual = await prepared.handle.evaluate(ANCESTOR_IDS_JS)
+        return bool(same and isinstance(actual, list) and tuple(actual) == node.ancestors)
+
     async def _revalidate(self, value: BrowserBinding, prepared: BrowserPrepared, node: UINode) -> Any:
         page = self._page(value)
         if self.manager.semantic_generation(value.session_id) != prepared.generation:
@@ -457,16 +492,10 @@ class BrowserInteractionDriver:
             scope = await self._scope(value, page, node.frame)
             if scope is not prepared.scope:
                 raise NotDispatched("interaction_stale_target", "Prepared frame identity changed.")
-            locator = await self._live_locator(value, scope, node)
-            current = await locator.element_handle(timeout=1000)
-            if current is None:
-                raise NotDispatched("interaction_stale_target", "Browser element disappeared.")
-            try:
-                same = await prepared.handle.evaluate("(el, candidate) => el === candidate && el.isConnected", current)
-            finally:
-                await current.dispose()
-            actual = await prepared.handle.evaluate(ANCESTOR_IDS_JS)
-            if not same or not isinstance(actual, list) or tuple(actual) != node.ancestors:
+            same = await self._exact_identity_probe(scope, prepared, node)
+            if same is None:
+                same = await self._structural_identity(value, scope, prepared, node)
+            if not same:
                 raise NotDispatched("interaction_stale_target", "Browser element or structural ancestry changed.")
             if not await prepared.handle.is_visible() or not await prepared.handle.is_enabled():
                 raise NotDispatched("interaction_stale_target", "Browser element identity or actionability changed.")
@@ -573,6 +602,7 @@ class BrowserInteractionDriver:
 
     async def _verify_transition(self, value: BrowserBinding, page: Any, request: ActionRequest, deadline: float) -> None:
         consecutive = 0
+        quick_misses = 3
         while time.monotonic() < deadline:
             self._page(value)
             scope = await self._scope(value, page, request.expected.locator.frame)
@@ -580,7 +610,14 @@ class BrowserInteractionDriver:
             consecutive = consecutive + 1 if matched else 0
             if consecutive >= 2:
                 return
-            await asyncio.sleep(.05)
+            # A bounded fast start avoids a full polling interval after an
+            # asynchronous effect is first observed as absent. Keep the
+            # existing 50ms separation of the two successful observations.
+            if not matched and quick_misses:
+                quick_misses -= 1
+                await asyncio.sleep(.01)
+            else:
+                await asyncio.sleep(.05)
         raise TimeoutError("Expected browser transition was not observed.")
 
     async def dispatch(self, binding: object, prepared: object, node: UINode, request: ActionRequest, receipt: ActionReceipt) -> None:
