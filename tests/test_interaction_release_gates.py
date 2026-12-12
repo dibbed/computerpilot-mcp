@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import tarfile
 import zipfile
 from typing import Any
 
@@ -15,6 +16,13 @@ SHA = "a" * 40
 
 
 def _raw_files(key: str, name: str, run_id: int, inputs: set[str]) -> dict[str, bytes]:
+    if key == "platform":
+        proof = {"stable": "144788c0b6691177ff2ecba8a25e5f542d57210c", "candidate": SHA,
+                 "reopened": True, "activated": False, "jobs": 1, "workflows": 1,
+                 "backup": {"jobs.sqlite3": "a" * 64, "workflows.sqlite3": "b" * 64}}
+        return {"rollback.json": json.dumps(proof).encode()}
+    if key == "packaging":
+        return _source_packages()
     if key == "native":
         parity = b'{"runtime_opt_in_verified":true,"verification":{"span_cases":10}}'
         return {"native-acceptance.json": json.dumps({"source_commit": SHA, "output_parity": True}).encode(),
@@ -71,6 +79,31 @@ def _raw_files(key: str, name: str, run_id: int, inputs: set[str]) -> dict[str, 
     if "desktop-reproduction" in name:
         return _desktop_files()
     return {"cp-final-osv.json": b'{"package_count":1,"results":[{"advisory_ids":[]}]}'}
+
+
+def _source_packages() -> dict[str, bytes]:
+    files = {}
+    prefix = "computerpilot-mcp-v0.12.0"
+    for target in ("linux-amd64", "linux-arm64", "windows-amd64"):
+        manifest = {"target": target, "version": "0.12.0", "source_commit": SHA, "file_count": 1,
+                    "bundled_tunnel_runtime_included": False}
+        contents = {f"{prefix}/RELEASE-MANIFEST.json": json.dumps(manifest).encode(), f"{prefix}/main.py": b"pass"}
+        output = io.BytesIO()
+        if target.startswith("windows"):
+            with zipfile.ZipFile(output, "w") as archive:
+                for path, data in contents.items():
+                    archive.writestr(path, data)
+            suffix = ".zip"
+        else:
+            with tarfile.open(fileobj=output, mode="w:gz") as tar:
+                for path, data in contents.items():
+                    info = tarfile.TarInfo(path)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            suffix = ".tar.gz"
+        files[f"{prefix}-{target}{suffix}"] = output.getvalue()
+    files["SHA256SUMS.txt"] = "".join(f"{hashlib.sha256(v).hexdigest()}  {k}\n" for k, v in files.items()).encode()
+    return files
 
 
 def _desktop_files() -> dict[str, bytes]:
@@ -176,10 +209,12 @@ def test_caller_cannot_supply_a_boolean_or_unbound_review() -> None:
     assert not result["soak"] and not result["human_review"] and not result["rollback"]
 
 
-@pytest.mark.parametrize("defect", ["metadata_only", "substituted_context", "wrong_origin", "zip_digest", "missing_raw", "soak"])
+@pytest.mark.parametrize("defect", [
+    "metadata_only", "substituted_context", "wrong_origin", "zip_digest", "missing_raw", "soak", "platform", "packaging",
+])
 def test_release_requires_raw_evidence_from_the_selected_runs(defect: str) -> None:
     data, api, inputs = _fixture()
-    key = "soak" if defect == "soak" else "formal"
+    key = defect if defect in {"soak", "platform", "packaging"} else "formal"
     run = data["runs"][key]
     row = api[f"repos/{REPO}/actions/runs/{run}/artifacts?per_page=100"]["artifacts"][0]
     path = f"repos/{REPO}/actions/artifacts/{row['id']}/zip"
@@ -201,6 +236,10 @@ def test_release_requires_raw_evidence_from_the_selected_runs(defect: str) -> No
                 content = original.read(member)
                 if member == "events.jsonl":
                     content = content.replace(b'"cleanup": true', b'"cleanup": false')
+                if member == "rollback.json":
+                    content = content.replace(b'"reopened": true', b'"reopened": false')
+                if member.endswith(".tar.gz"):
+                    content += b"changed"
                 changed.writestr(member, content)
         api[path] = stream.getvalue()
         row.update(size_in_bytes=len(api[path]), digest="sha256:" + hashlib.sha256(api[path]).hexdigest())

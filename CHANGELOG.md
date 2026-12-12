@@ -11,6 +11,7 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 - Require formal trials to record their own backend and clean fixture state. Check the exact pytest case, observed effects, cleanup and source fingerprints before counting a pass.
 - Verify downloaded GitHub artifact digests, match local qualification inputs to those archives, and recheck raw soak events, native parity and installed packages.
+- Rehearse a disposable v0.11.0 backup, offline migration and restore on Windows and Linux. Retain the three source packages and checksums for inspection.
 
 ## [0.12.0-rc.1] - 2026-12-11
 

@@ -36,6 +36,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v7
@@ -51,3 +54,12 @@ jobs:
 
       - name: Run cross-platform release gate
         run: python -m scripts.platform_validation --json
+
+      - name: Rehearse offline migration and restore under the previous stable runtime
+        run: python -m pytest -o addopts= -q tests/interaction_rollback_rehearsal.py --basetemp="${{ runner.temp }}/cp-rollback"
+      - name: Retain synthetic backup inventory and recovery result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rollback-${{ matrix.platform }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rollback.json
+          if-no-files-found: error

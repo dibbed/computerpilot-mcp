@@ -47,8 +47,10 @@ WORKFLOWS = {
     "native": WorkflowRequirement(".github/workflows/native-backend-acceptance.yml", _matrix("Native acceptance", _TARGETS),
                                   tuple(f"native-acceptance-{target}-attempt-{{attempt}}" for target in _TARGETS)),
     "platform": WorkflowRequirement(".github/workflows/platform-validation.yml",
-                                    _matrix("Release Gate", ("Windows, Python 3.12", "Linux, Python 3.12"))),
-    "packaging": WorkflowRequirement(".github/workflows/release-packaging.yml", frozenset({"package"})),
+                                    _matrix("Release Gate", ("Windows, Python 3.12", "Linux, Python 3.12")),
+                                    ("rollback-Windows-attempt-{attempt}", "rollback-Linux-attempt-{attempt}")),
+    "packaging": WorkflowRequirement(".github/workflows/release-packaging.yml", frozenset({"package"}),
+                                     ("packaging-attempt-{attempt}",)),
     "pypi": WorkflowRequirement(".github/workflows/pypi-validation.yml",
                                 _matrix("verify-wheel", tuple(f"{os}, {py}" for os in _PLATFORMS for py in _PYTHONS)),
                                 tuple(f"pypi-{os}-py{py}" for os in _PLATFORMS for py in _PYTHONS)),
@@ -204,6 +206,39 @@ def _measurements(files: dict[str, bytes], name: str, run_id: int, sha: str, dig
             raise ValueError("Incomplete or unsuccessful dependency evidence")
 
 
+def _packaging(files: dict[str, bytes], sha: str) -> None:
+    import tarfile
+
+    checksums = _member(files, "SHA256SUMS.txt").decode("ascii").splitlines()
+    if len(checksums) != len(_TARGETS):
+        raise ValueError("Missing or repeated source checksums")
+    for target in _TARGETS:
+        prefix = "computerpilot-mcp-v0.12.0"
+        suffix = ".zip" if target.startswith("windows") else ".tar.gz"
+        name = f"{prefix}-{target}{suffix}"
+        payload = _member(files, name)
+        if f"{hashlib.sha256(payload).hexdigest()}  {name}" not in checksums:
+            raise ValueError("Source archive checksum mismatch")
+        path = f"{prefix}/RELEASE-MANIFEST.json"
+        if suffix == ".zip":
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                count = len(archive_inventory(archive, max_members=4096)) - 1
+                manifest = json.loads(archive.read(path))
+        else:
+            with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tar:
+                members = tar.getmembers()
+                count = sum(item.isfile() for item in members) - 1
+                if len(members) > 4096 or sum(item.size for item in members) > 32 * 1024 * 1024:
+                    raise ValueError("Oversized source archive")
+                stream = tar.extractfile(path)
+                if stream is None:
+                    raise ValueError("Missing source manifest")
+                manifest = json.load(stream)
+        if (manifest.get("version") != "0.12.0" or manifest.get("target") != target or manifest.get("source_commit") != sha
+                or count <= 0 or manifest.get("file_count") != count or manifest.get("bundled_tunnel_runtime_included") is not False):
+            raise ValueError("Source manifest mismatch")
+
+
 def _check_archive(key: str, name: str, files: dict[str, bytes], run_id: int, sha: str, digests: set[str]) -> None:
     if key == "formal":
         _formal_archive(files, name, sha, digests)
@@ -211,6 +246,15 @@ def _check_archive(key: str, name: str, files: dict[str, bytes], run_id: int, sh
         _measurements(files, name, run_id, sha, digests)
     elif key == "soak":
         _soak_archive(files, name, sha)
+    elif key == "platform":
+        proof = json.loads(_member(files, "rollback.json"))
+        if (proof.get("candidate") != sha or proof.get("stable") != "144788c0b6691177ff2ecba8a25e5f542d57210c"
+                or proof.get("reopened") is not True or proof.get("activated") is not False
+                or proof.get("jobs") != 1 or proof.get("workflows") != 1
+                or not {"jobs.sqlite3", "workflows.sqlite3"} <= proof.get("backup", {}).keys()):
+            raise ValueError("Disposable rollback proof missing or incomplete")
+    elif key == "packaging":
+        _packaging(files, sha)
     elif key == "native":
         report = json.loads(_member(files, "native-acceptance.json"))
         if report.get("source_commit") != sha or report.get("output_parity") is not True:
@@ -334,7 +378,7 @@ def validate_release_evidence(
         "soak": "soak" in runs and review["soak_resources"],
         "docs": review["docs"],
         "human_review": review["human_review"],
-        "rollback": review["rollback"],
+        "rollback": "platform" in runs and review["rollback"],
         "formal_run": "formal" in runs,
         "measurements_run": "measurements" in runs,
     }
