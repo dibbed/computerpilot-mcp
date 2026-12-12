@@ -53,13 +53,13 @@ jobs:
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-fix-tests"
           root.mkdir(exist_ok=False)
           subprocess.run([sys.executable,"-B","-m","pytest","-o","addopts=","-q","-p","no:cacheprovider",
-                          "tests/test_interaction_browser_revalidation.py","tests/test_interaction_uia_worker.py",
+                          "tests/test_interaction_browser_revalidation.py","tests/test_interaction_uia_worker.py","tests/test_interaction_formal_acceptance.py",
                           "--basetemp",str(root/"unit"),"--junitxml",str(root/"unit.xml")],check=True)
       - name: Lint, typecheck and complexity
         if: inputs.full
         run: |
-          python -m ruff check core/interaction core/errors.py core/recovery.py tools/desktop/uia.py tools/desktop/interaction_adapter.py tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py tests/test_interaction_browser_actions_native.py scripts/interaction_desktop_benchmark.py
-          python -m mypy core/errors.py core/recovery.py tools/desktop/uia.py tools/desktop/interaction_adapter.py tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py tests/test_interaction_browser_actions_native.py scripts/interaction_desktop_benchmark.py
+          python -m ruff check core/interaction core/errors.py core/recovery.py tools/desktop/uia.py tools/desktop/interaction_adapter.py tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py tests/test_interaction_browser_actions_native.py scripts/interaction_desktop_benchmark.py scripts/interaction_formal_acceptance.py tests/test_interaction_formal_acceptance.py
+          python -m mypy core/errors.py core/recovery.py tools/desktop/uia.py tools/desktop/interaction_adapter.py tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py tests/test_interaction_browser_actions_native.py scripts/interaction_desktop_benchmark.py scripts/interaction_formal_acceptance.py tests/test_interaction_formal_acceptance.py
           python -m scripts.complexity_budget
       - name: Actual Browser, stale identity and durable recovery regression
         if: inputs.full && runner.os == 'Windows'
