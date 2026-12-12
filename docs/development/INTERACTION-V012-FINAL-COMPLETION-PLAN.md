@@ -46,3 +46,44 @@ Persistent or pre-warmed workers, native UIA rewrite, direct CDP rewrite, event-
 
 ## Current evidence
 8cd32fc passed the focused Windows/Linux and real Chromium/recovery tests, 30-pair desktop benchmark, and same-host paired performance run 48968567123. The intermittent historical Fill uncertainty was not reproduced; root cause remains unproven. Earlier 4137c39 passed 318 non-foreground formal trials, 54 dedicated tests, and both one-hour soaks (48962424139, 48964702980). These are historical supporting evidence, not qualification of a later SHA. PR #135 remains draft. No merge, tag, publication or live upgrade is performed by this plan alone.
+
+## Executable qualification evidence (implementation, not a certificate)
+
+Use the existing Interaction dedicated qualification workflow on an exact clean
+candidate: scope=formal-all (all 260 trials and raw artifact aggregation),
+scope=soak-only (one uninterrupted hour per backend), and scope=measurements
+(same-host ABBA, desktop benchmark, pinned model/tokenizer, locked dependency
+audit). CI, Native Backend Acceptance, Platform Release Validation, PyPI/MCPB
+clean installation and Release Packaging Smoke have independent same-source runs.
+No prior-source success can substitute for this candidate.
+
+The aggregate CLI accepts --release-evidence pointing to a JSON object with
+source_sha, runs (numeric GitHub run IDs keyed by ci, native, platform, packaging,
+pypi, mcpb, formal, soak, measurements), and optionally review (numeric pr and
+review_id). Use --require-release-ready to require every gate rather than only
+formal trial certification. The verifier reads GitHub directly with read-only
+gh API requests and checks official repository, exact source, workflow path,
+complete successful required jobs and required nonexpired artifacts. Raw
+performance/context and both backends' partition evidence are still required.
+A caller-supplied boolean, stale SHA, absent artifact or diagnostic-only run
+cannot substitute for a passing gate.
+
+Independent human review remains required. An authorized independent reviewer
+outside the implementation session should approve the exact candidate PR and
+include the following explicit scope and actual evidence links in the review
+body (replace all placeholders; never use this example as evidence):
+
+    ComputerPilot-v0.12.0-qualification: <exact SHA>
+    human_review: approved <independent security audit HTTPS link>
+    docs: approved <reviewed documentation HTTPS link>
+    rollback: approved <actual disposable rollback rehearsal HTTPS link>
+    soak_resources: approved <exact GitHub Actions soak run URL>
+
+GitHub review identity is checked for current approval, exact commit and an
+authorized account distinct from the PR author; that is an attestation of the
+reviewer's human judgment, not automated proof of the audit or the referenced
+rehearsal. Reviewers must actually inspect the evidence and be independent.
+Soak continuity alone does not establish acceptable resource growth. Do not
+approve rollback without exercising a compatible backup/restore procedure on
+disposable state. No review or publication approval is created by the automation.
+Explicit owner permission to publish/upgrade remains separate.

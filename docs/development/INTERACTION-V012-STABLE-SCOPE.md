@@ -1,6 +1,6 @@
 # v0.12.0 Stable: general computer-use scope
 
-**Owner clarification, 2026-12-12.** This is the current product-scope and release-acceptance policy for subsequent work. It supersedes named-application/account requirements in older interaction plans, not historical test results or safety controls. It is not a release certificate.
+**Owner clarification, 2026-12-12.** This defines the current product scope. For the later bounded release-policy migration, follow [the final completion plan](INTERACTION-V012-FINAL-COMPLETION-PLAN.md) and schema-3 executable manifest (260 trials, same-security benchmarks, one-hour Stable soak). Historical numerical requirements below are retained for context only where superseded. No historical test result or safety control is waived. This is not a release certificate.
 
 ## Product objective
 

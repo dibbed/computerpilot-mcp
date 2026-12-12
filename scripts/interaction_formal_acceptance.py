@@ -809,6 +809,34 @@ def validate_measurement_evidence(
     return result
 
 
+def _aggregate_inputs(
+    args: argparse.Namespace, manifest: dict[str, Any], before: dict[str, Any], inside_checkout: bool,
+) -> tuple[dict[str, Any], dict[str, bool]]:
+    gates = validate_measurement_evidence(
+        manifest, before, performance_directory=args.performance_evidence, context_path=args.context_evidence,
+    )
+    if args.peer_input:
+        peer_backend = "python" if args.backend == "rust" else "rust"
+        peer = ingest_partitions(args.peer_input, manifest, backend=peer_backend, before=before, allow_dirty=args.allow_dirty)
+        peer_report = reconcile_matrix(manifest, peer, scope="aggregate-only", before=before, after=fingerprint(),
+                                       backend=peer_backend, allow_dirty=args.allow_dirty, allow_partial=args.allow_partial,
+                                       output_inside_checkout=inside_checkout)
+        gates["both_backends"] = peer_report["formal_trials_certified"] is True
+    executed = ingest_partitions(args.input, manifest, backend=args.backend, before=before, allow_dirty=args.allow_dirty)
+    if args.release_evidence is not None:
+        from scripts.interaction_release_gates import validate_release_evidence
+
+        evidence = _read_bounded_json(args.release_evidence)
+        external = validate_release_evidence(evidence, before["head"])
+        gates["both_backends"] = gates.get("both_backends", False) and external.pop("formal_run")
+        measured = external.pop("measurements_run")
+        for name in ("performance", "context"):
+            gates[name] = gates[name] and measured
+        gates.update(external)
+        executed["external_release_evidence"] = evidence
+    return executed, gates
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("python", "rust"), required=True)
@@ -820,6 +848,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--performance-evidence", type=Path, help="Same-host ABBA report directory, aggregate-only")
     parser.add_argument("--context-evidence", type=Path, help="Exact-source pinned tokenizer report, aggregate-only")
     parser.add_argument("--peer-input", type=Path, action="append", default=[], help="Other backend partition, aggregate-only")
+    parser.add_argument("--release-evidence", type=Path, help="Exact-source GitHub workflow and independent review IDs")
+    parser.add_argument("--require-release-ready", action="store_true", help="Exit nonzero until every release gate passes")
     parser.add_argument("--execute-native", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true", help="Allow pre-commit dirty checkout audit without certifying release")
     parser.add_argument(
@@ -827,12 +857,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Return 0 when executed subset passes even though full 60x3 is blocked (never certifies stable acceptance)",
     )
     args = parser.parse_args(argv)
+    if args.require_release_ready and (args.scope != "aggregate-only" or args.release_evidence is None):
+        parser.error("--require-release-ready requires aggregate-only and --release-evidence")
     if args.scope == "io-diagnostic" and not args.allow_partial:
         parser.error("io-diagnostic requires --allow-partial")
     if args.scope != "aggregate-only":
         if not args.execute_native:
             parser.error("--execute-native is required when running trials")
-        if args.input or args.peer_input or args.performance_evidence or args.context_evidence:
+        if args.input or args.peer_input or args.performance_evidence or args.context_evidence or args.release_evidence:
             parser.error("Evidence inputs are only valid with --scope aggregate-only")
     elif not args.input:
         parser.error("--scope aggregate-only requires at least one --input path")
@@ -851,19 +883,7 @@ def main(argv: list[str] | None = None) -> int:
 
     release_gates: dict[str, bool] = {}
     if args.scope == "aggregate-only":
-        release_gates.update(validate_measurement_evidence(
-            manifest, before, performance_directory=args.performance_evidence, context_path=args.context_evidence,
-        ))
-        if args.peer_input:
-            peer_backend = "python" if args.backend == "rust" else "rust"
-            peer = ingest_partitions(args.peer_input, manifest, backend=peer_backend, before=before, allow_dirty=args.allow_dirty)
-            peer_report = reconcile_matrix(manifest, peer, scope="aggregate-only", before=before, after=fingerprint(),
-                                           backend=peer_backend, allow_dirty=args.allow_dirty, allow_partial=args.allow_partial,
-                                           output_inside_checkout=inside_checkout)
-            release_gates["both_backends"] = peer_report["formal_trials_certified"] is True
-        executed = ingest_partitions(
-            args.input, manifest, backend=args.backend, before=before, allow_dirty=args.allow_dirty,
-        )
+        executed, release_gates = _aggregate_inputs(args, manifest, before, inside_checkout)
         exit_code = int(any(t["trial_verdict"] != "passed" for t in executed["trial_records"]))
     else:
         env = {k: v for k, v in os.environ.items()
@@ -907,6 +927,8 @@ def main(argv: list[str] | None = None) -> int:
         "group_thresholds_met", "all_required_passed", "invalid_record_count", "formal_trials_certified", "formal_release_ready",
     )
     print(json.dumps({k: report[k] for k in summary_keys}))
+    if args.require_release_ready:
+        return int(not report["formal_release_ready"])
     if report["formal_trials_certified"]:
         return 0
     if args.allow_partial and exit_code == 0 and report["source_unchanged_during_run"] and report["failed_cases"] == 0:
