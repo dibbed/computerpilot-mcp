@@ -254,3 +254,83 @@ def test_release_requires_raw_evidence_from_the_selected_runs(defect: str) -> No
         row.update(size_in_bytes=len(api[path]), digest="sha256:" + hashlib.sha256(api[path]).hexdigest())
     with pytest.raises(ValueError):
         validate_release_evidence(data, SHA, fetch=api.__getitem__, input_digests=inputs)
+
+
+def _publication_fixture() -> tuple[dict[str, Any], dict[str, Any], set[str], int]:
+    from scripts.interaction_formal_acceptance import REQUIRED_RELEASE_GATES
+
+    data, api, inputs = _fixture()
+    data["review"] = {"pr": 123, "review_id": 9}
+    run_id = 90
+    base = f"repos/{REPO}/actions/runs/{run_id}"
+    api[base] = {"id": run_id, "head_sha": SHA, "path": ".github/workflows/interaction-soak.yml",
+                 "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
+                 "run_attempt": 1, "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO}}
+    api[f"{base}/attempts/1/jobs?per_page=100"] = {"total_count": 1, "jobs": [
+        {"name": "verify-evidence", "status": "completed", "conclusion": "success",
+         "head_sha": SHA, "run_id": run_id, "run_attempt": 1}]}
+    report = {"scope": "aggregate-only", "backend_requested": "rust", "passed_trials": 180,
+              "formal_trials_certified": True, "formal_release_ready": True,
+              "source_clean": True, "source_unchanged_during_run": True,
+              "before": {"head": SHA, "clean": True}, "after": {"head": SHA, "clean": True},
+              "release_gates": dict.fromkeys(REQUIRED_RELEASE_GATES, True),
+              "executed": {"external_release_evidence": data, "external_input_digests": sorted(inputs),
+                           "external_run_attempts": dict.fromkeys(WORKFLOWS, 1)}}
+    _publication_archive(api, run_id, report)
+    return report, api, inputs, run_id
+
+
+def _publication_archive(api: dict[str, Any], run_id: int, report: dict[str, Any]) -> None:
+    base = f"repos/{REPO}/actions/runs/{run_id}"
+    artifact_id = run_id * 100
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("formal-report.json", json.dumps(report).encode())
+    raw = stream.getvalue()
+    api[f"repos/{REPO}/actions/artifacts/{artifact_id}/zip"] = raw
+    api[f"{base}/artifacts?per_page=100"] = {"total_count": 1, "artifacts": [
+        {"id": artifact_id, "name": "reviewed-inputs-attempt-1", "expired": False,
+         "size_in_bytes": len(raw), "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+         "workflow_run": {"id": run_id, "head_sha": SHA}}]}
+
+
+def test_publication_requires_completed_reviewed_aggregate() -> None:
+    from scripts.interaction_release_gates import require_publication_evidence
+
+    _, api, _, run_id = _publication_fixture()
+    require_publication_evidence(SHA, run_id, fetch=api.__getitem__)
+
+
+@pytest.mark.parametrize("defect", [
+    "machine_only", "false_gate", "mixed_source", "wrong_job", "wrong_event", "stale_review",
+    "missing_run", "wrong_input_digest", "changed_attempt", "missing_report",
+])
+def test_publication_rejects_unqualified_or_changed_evidence(defect: str) -> None:
+    from scripts.interaction_release_gates import require_publication_evidence
+
+    report, api, _, run_id = _publication_fixture()
+    base = f"repos/{REPO}/actions/runs/{run_id}"
+    if defect == "machine_only":
+        report["formal_release_ready"] = False
+        report["executed"]["external_release_evidence"].pop("review")
+    elif defect == "false_gate":
+        report["release_gates"]["soak"] = False
+    elif defect == "mixed_source":
+        report["after"]["head"] = "b" * 40
+    elif defect == "wrong_job":
+        api[f"{base}/attempts/1/jobs?per_page=100"]["jobs"][0]["name"] = "aggregate-formal"
+    elif defect == "wrong_event":
+        api[base]["event"] = "push"
+    elif defect == "stale_review":
+        api[f"repos/{REPO}/pulls/123/reviews?per_page=100"][0]["state"] = "DISMISSED"
+    elif defect == "missing_run":
+        report["executed"]["external_release_evidence"]["runs"].pop("soak")
+    elif defect == "wrong_input_digest":
+        report["executed"]["external_input_digests"][0] = "f" * 64
+    elif defect == "changed_attempt":
+        report["executed"]["external_run_attempts"]["soak"] = 2
+    _publication_archive(api, run_id, report)
+    if defect == "missing_report":
+        api[f"{base}/artifacts?per_page=100"] = {"total_count": 0, "artifacts": []}
+    with pytest.raises(ValueError):
+        require_publication_evidence(SHA, run_id, fetch=api.__getitem__)

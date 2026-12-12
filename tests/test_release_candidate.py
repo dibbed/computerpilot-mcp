@@ -76,3 +76,26 @@ def test_invalid_release_trigger_fails_closed(version: str) -> None:
         python_version(version)
     assert release_outputs(f"release: v{version}") == {"publish": "false"}
     assert release_outputs(f"feat: v{RC}") == {"publish": "false"}
+
+
+def test_v012_stable_requires_explicit_publication_dispatch() -> None:
+    assert release_outputs("release: v0.12.0") == {"publish": "false"}
+    assert release_outputs("release: v0.12.0", manual_v012=True) == {
+        "publish": "true", "version": "0.12.0", "tag": "v0.12.0",
+        "python_version": "0.12.0", "prerelease": "false",
+    }
+    assert release_outputs("release: v0.11.0", manual_v012=True) == {"publish": "false"}
+    assert release_outputs("release: v0.12.0-rc.1", manual_v012=True) == {"publish": "false"}
+
+
+def test_v012_publication_workflow_checks_evidence_before_release() -> None:
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    gate = workflow.index("- name: Require independently approved v0.12.0 exact-source qualification")
+    publish = workflow.index("- name: Publish GitHub release")
+    assert gate < publish < workflow.index("gh release create")
+    assert "steps.release.outputs.version == '0.12.0'" in workflow[gate:publish]
+    assert 'python -m scripts.interaction_release_gates --publication-sha "$SHA" --verification-run "$VERIFY_RUN"' in workflow[gate:publish]
+    assert "github.actor == github.repository_owner" in workflow
+    assert "github.triggering_actor == github.repository_owner" in workflow
+    assert "inputs.candidate_sha == github.sha" in workflow
+    assert '--subject="release: v0.12.0" --manual-v012' in workflow

@@ -74,7 +74,7 @@ It recomputes both soak summaries from the events and inspects CI JUnit,
 native wheel parity and reproducibility, package manifests, installation
 reports and the Windows and Linux backup/restore proofs. Without a review,
 the job checks the automated gates only and leaves release readiness false.
-With a review the job requires every gate. It cannot publish a release.
+With a review the job requires every gate. It cannot publish a release. The report retains the eight parsed input digests and the exact attempts of all nine authenticated workflows. The v0.12.0 Stable publisher requires an explicit owner dispatch on `main` with the reviewed candidate SHA and this fully approved verification run ID, revalidates the report and its underlying evidence, and refuses stale attempts or revoked approval. A commit subject alone cannot publish v0.12.0. Preserve the exact qualified SHA when promoting to `main`; any changed SHA must be requalified. Existing main-push validation and native-wheel provenance remain required.
 
 Platform validation creates a synthetic completed job and workflow using the
 v0.11.0 source at `144788c0b6691177ff2ecba8a25e5f542d57210c`. It hashes the

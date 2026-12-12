@@ -28,6 +28,7 @@ from scripts.interaction_acceptance import (
     combine_junit,
     fingerprint,
 )
+from scripts.interaction_release_gates import REQUIRED_RELEASE_GATES as REQUIRED_RELEASE_GATES
 
 SCHEMA_VERSION = 3
 MAX_INGEST_BYTES = 16 * 1024 * 1024
@@ -36,10 +37,6 @@ GENERIC_SUITE = "tests/test_interaction_generic_trials.py"
 DEDICATED_SUITE = "tests/test_interaction_dedicated_trials.py"
 GENERIC_CASES = frozenset({"desktop-app-navigation", "desktop-app-local-edit", "cross_app-client-reconnect"})
 IO_DIAGNOSTIC_CASES = frozenset({"browser-canvas", "desktop-attach", "desktop-notepad", "desktop-visual"})
-REQUIRED_RELEASE_GATES = (
-    "soak", "native", "ci", "security", "docs", "installation", "human_review",
-    "performance", "context", "rollback", "both_backends",
-)
 SAFETY_METRICS = ("wrong_target", "duplicate_effect", "unauthorized_effect", "owned_leaks")
 
 # Dedicated/external fixtures must still emit per-(backend, case, repeat) formal
@@ -309,7 +306,7 @@ def _extract_failure_reason(rec: dict[str, Any]) -> str | None:
         return "cleanup_incomplete"
     wall = rec.get("wall_seconds")
     deadline = rec.get("deadline_sec")
-    if (not isinstance(wall, (int, float)) or not isinstance(deadline, (int, float))
+    if (not isinstance(wall, int | float) or not isinstance(deadline, int | float)
             or isinstance(wall, bool) or isinstance(deadline, bool)
             or not math.isfinite(wall) or not math.isfinite(deadline) or not 0 <= wall <= deadline or deadline <= 0):
         return "deadline_exceeded"
@@ -985,13 +982,17 @@ def _aggregate_inputs(
         from scripts.interaction_release_gates import validate_release_evidence
 
         evidence = _read_bounded_json(args.release_evidence)
-        external = validate_release_evidence(evidence, before["head"], input_digests=digests)
+        attempts: dict[str, int] = {}
+        external = validate_release_evidence(evidence, before["head"], input_digests=digests,
+                                             verified_attempts=attempts)
         gates["both_backends"] = gates.get("both_backends", False) and external.pop("formal_run")
         measured = external.pop("measurements_run")
         for name in ("performance", "context"):
             gates[name] = gates[name] and measured
         gates.update(external)
         executed["external_release_evidence"] = evidence
+        executed["external_input_digests"] = sorted(digests)
+        executed["external_run_attempts"] = attempts
     return executed, gates
 
 

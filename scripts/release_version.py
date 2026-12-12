@@ -22,11 +22,13 @@ def python_version(version: str) -> str:
     return match.group("base") + (f"rc{rc}" if rc else "")
 
 
-def release_outputs(subject: str) -> dict[str, str]:
+def release_outputs(subject: str, *, manual_v012: bool = False) -> dict[str, str]:
     prefix = "release: v"
     if not subject.startswith(prefix):
         return {"publish": "false"}
     version = subject[len(prefix):]
+    if (version == "0.12.0") != manual_v012:
+        return {"publish": "false"}
     try:
         normalized = python_version(version)
     except ValueError:
@@ -40,8 +42,9 @@ def release_outputs(subject: str) -> dict[str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--subject", required=True)
+    parser.add_argument("--manual-v012", action="store_true")
     args = parser.parse_args()
-    for key, value in release_outputs(args.subject).items():
+    for key, value in release_outputs(args.subject, manual_v012=args.manual_v012).items():
         print(f"{key}={value}")
     return 0
 

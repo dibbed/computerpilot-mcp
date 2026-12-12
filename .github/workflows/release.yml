@@ -4,19 +4,36 @@ on:
   workflow_run:
     workflows: ["Platform Release Validation"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact independently reviewed v0.12.0 SHA already on main
+        type: string
+        required: true
+      verification_run:
+        description: Successful same-SHA verify-evidence run with every release gate passed
+        type: string
+        required: true
 
 permissions:
   contents: write
   actions: read
+  pull-requests: read
 
 jobs:
   publish:
     if: >-
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      inputs.candidate_sha == github.sha) ||
+      (github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.repository.full_name == github.repository
+      github.event.workflow_run.repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 55
     outputs:
@@ -26,7 +43,7 @@ jobs:
       python_version: ${{ steps.release.outputs.python_version }}
     env:
       GH_TOKEN: ${{ github.token }}
-      SHA: ${{ github.event.workflow_run.head_sha }}
+      SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
     steps:
       - name: Checkout validated commit
         uses: actions/checkout@v7
@@ -34,13 +51,22 @@ jobs:
           ref: ${{ env.SHA }}
           fetch-depth: 0
 
-      - name: Detect release commit
+      - name: Detect release commit or explicit owner dispatch
         id: release
         shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.candidate_sha }}
+          VERIFY_RUN: ${{ inputs.verification_run }}
         run: |
           set -euo pipefail
-          subject="$(git log -1 --pretty=%s "$SHA")"
-          python -m scripts.release_version --subject="$subject" >> "$GITHUB_OUTPUT"
+          [[ "$(git rev-parse HEAD)" == "$SHA" ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$REQUESTED_SHA" == "$SHA" && "$SHA" =~ ^[0-9a-f]{40}$ && "$VERIFY_RUN" =~ ^[1-9][0-9]*$ ]]
+            python -m scripts.release_version --subject="release: v0.12.0" --manual-v012 >> "$GITHUB_OUTPUT"
+          else
+            subject="$(git log -1 --pretty=%s "$SHA")"
+            python -m scripts.release_version --subject="$subject" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Python 3.12
         if: steps.release.outputs.publish == 'true'
@@ -89,6 +115,7 @@ jobs:
             echo "Timed out waiting for $workflow on $SHA" >&2
             return 1
           }
+          wait_for_workflow "platform-validation.yml" >/dev/null
           wait_for_workflow "ci.yml" >/dev/null
           wait_for_workflow "release-packaging.yml" >/dev/null
           wait_for_workflow "pypi-validation.yml" >/dev/null
@@ -129,6 +156,17 @@ jobs:
           (cd dist && sha256sum "$bundle" "${registry[@]}" >> SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
           notes="docs/V${VERSION}-RELEASE-NOTES.md"
           test -s "$notes"
+
+      - name: Require independently approved v0.12.0 exact-source qualification
+        if: steps.release.outputs.publish == 'true' && steps.release.outputs.version == '0.12.0'
+        shell: bash
+        env:
+          VERIFY_RUN: ${{ inputs.verification_run }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$VERIFY_RUN" =~ ^[1-9][0-9]*$ ]]
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$SHA"
+          python -m scripts.interaction_release_gates --publication-sha "$SHA" --verification-run "$VERIFY_RUN"
 
       - name: Publish GitHub release
         id: github_release
@@ -173,7 +211,7 @@ jobs:
     permissions:
       contents: read
     env:
-      SHA: ${{ github.event.workflow_run.head_sha }}
+      SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
       VERSION: ${{ needs.publish.outputs.version }}
     steps:
       - uses: actions/checkout@v7

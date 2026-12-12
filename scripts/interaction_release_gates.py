@@ -12,7 +12,7 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +21,10 @@ from scripts.native_wheel_artifact import archive_inventory, inspect_acceptance_
 REPO = "dibbed/computerpilot-mcp"
 MAX_API_BYTES = 16 * 1024 * 1024
 API = Callable[[str], Any]
+REQUIRED_RELEASE_GATES = (
+    "soak", "native", "ci", "security", "docs", "installation", "human_review",
+    "performance", "context", "rollback", "both_backends",
+)
 
 
 @dataclass(frozen=True)
@@ -279,12 +283,14 @@ def _check_archive(key: str, name: str, files: dict[str, bytes], run_id: int, sh
             raise ValueError("Installation report is not bound to the exact package")
 
 
-def _verify_run(key: str, run_id: int, sha: str, fetch: API, digests: set[str]) -> None:
-    spec = WORKFLOWS[key]
+def _verified_archives(
+    key: str, spec: WorkflowRequirement, run_id: int, sha: str, fetch: API,
+    *, attempts: dict[str, int] | None = None, events: tuple[str, ...] = ("workflow_dispatch", "push"),
+) -> Iterator[tuple[str, dict[str, bytes]]]:
     base = f"repos/{REPO}/actions/runs/{run_id}"
     run = fetch(base)
     if (not isinstance(run, dict) or run.get("id") != run_id or run.get("head_sha") != sha
-            or run.get("path") != spec.path or run.get("event") not in {"workflow_dispatch", "push"}
+            or run.get("path") != spec.path or run.get("event") not in events
             or run.get("status") != "completed" or run.get("conclusion") != "success"
             or (run.get("repository") or {}).get("full_name") != REPO
             or (run.get("head_repository") or {}).get("full_name") != REPO):
@@ -304,11 +310,19 @@ def _verify_run(key: str, run_id: int, sha: str, fetch: API, digests: set[str]) 
             if (len(matches) != 1 or matches[0].get("expired") is not False
                     or not isinstance(matches[0].get("size_in_bytes"), int) or matches[0]["size_in_bytes"] <= 0):
                 raise ValueError(f"{key}: missing, expired or duplicate artifact: {name}")
-            files = _download(matches[0], run_id, sha, fetch)
-            _check_archive(key, name, files, run_id, sha, digests)
+            yield name, _download(matches[0], run_id, sha, fetch)
     latest = fetch(base)
     if latest.get("run_attempt") != attempt or latest.get("status") != "completed" or latest.get("conclusion") != "success":
         raise ValueError(f"{key}: run changed while inspecting evidence")
+    if attempts is not None:
+        attempts[key] = attempt
+
+
+def _verify_run(
+    key: str, run_id: int, sha: str, fetch: API, digests: set[str], *, attempts: dict[str, int] | None = None,
+) -> None:
+    for name, files in _verified_archives(key, WORKFLOWS[key], run_id, sha, fetch, attempts=attempts):
+        _check_archive(key, name, files, run_id, sha, digests)
 
 
 _REVIEW_KEYS = ("human_review", "docs", "rollback", "soak_resources")
@@ -363,6 +377,7 @@ def _review_attestations(
 
 def validate_release_evidence(
     evidence: Any, sha: str, *, input_digests: set[str] | None = None, fetch: API = _github_api,
+    verified_attempts: dict[str, int] | None = None,
 ) -> dict[str, bool]:
     if (not isinstance(evidence, dict) or set(evidence) - {"source_sha", "runs", "review"}
             or evidence.get("source_sha") != sha or not re.fullmatch(r"[a-f0-9]{40}", sha)):
@@ -373,7 +388,7 @@ def validate_release_evidence(
     runs = {key: _positive_id(value) for key, value in raw_runs.items()}
     digests: set[str] = set()
     for key, run_id in runs.items():
-        _verify_run(key, run_id, sha, fetch, digests)
+        _verify_run(key, run_id, sha, fetch, digests, attempts=verified_attempts)
     expected = 6 * int("formal" in runs) + 2 * int("measurements" in runs)
     if len(digests) != expected or digests != (input_digests or set()):
         raise ValueError("Local inputs differ from the raw artifacts of the verified GitHub runs")
@@ -390,3 +405,64 @@ def validate_release_evidence(
         "formal_run": "formal" in runs,
         "measurements_run": "measurements" in runs,
     }
+
+
+def require_publication_evidence(sha: str, run_id: int, *, fetch: API = _github_api) -> None:
+    """Require the exact hosted, independently reviewed aggregate before publication."""
+    if not re.fullmatch(r"[a-f0-9]{40}", sha):
+        raise ValueError("Invalid publication source")
+    run_id = _positive_id(run_id)
+    spec = WorkflowRequirement(_INTERACTION, frozenset({"verify-evidence"}), ("reviewed-inputs-attempt-{attempt}",))
+    archives = dict(_verified_archives("publication", spec, run_id, sha, fetch, events=("workflow_dispatch",)))
+    raw = _member(next(iter(archives.values())), "formal-report.json")
+    report = json.loads(raw)
+    if not isinstance(report, dict):
+        raise ValueError("Invalid publication report")
+    before = report.get("before")
+    if (not isinstance(before, dict) or before.get("head") != sha or before.get("clean") is not True
+            or before != report.get("after") or report.get("source_clean") is not True
+            or report.get("source_unchanged_during_run") is not True
+            or report.get("scope") != "aggregate-only" or report.get("backend_requested") != "rust"
+            or report.get("passed_trials") != 180 or report.get("formal_trials_certified") is not True
+            or report.get("formal_release_ready") is not True):
+        raise ValueError("Publication report did not qualify the exact source")
+    gates = report.get("release_gates")
+    if not isinstance(gates, dict) or set(gates) != set(REQUIRED_RELEASE_GATES) or any(
+        value is not True for value in gates.values()
+    ):
+        raise ValueError("Publication report has open or missing gates")
+    executed = report.get("executed")
+    if not isinstance(executed, dict):
+        raise ValueError("Missing authenticated aggregate inputs")
+    evidence = executed.get("external_release_evidence")
+    if (not isinstance(evidence, dict) or not isinstance(evidence.get("runs"), dict)
+            or set(evidence["runs"]) != set(WORKFLOWS) or "review" not in evidence):
+        raise ValueError("Publication requires all nine runs and independent review")
+    digests = executed.get("external_input_digests")
+    attempts = executed.get("external_run_attempts")
+    if (not isinstance(digests, list) or len(digests) != 8
+            or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value) for value in digests)
+            or len(set(digests)) != 8 or not isinstance(attempts, dict) or set(attempts) != set(WORKFLOWS)
+            or any(type(value) is not int or value < 1 for value in attempts.values())):
+        raise ValueError("Publication inputs lack exact archive digests or run attempts")
+    current_attempts: dict[str, int] = {}
+    verified = validate_release_evidence(evidence, sha, input_digests=set(digests),
+                                         fetch=fetch, verified_attempts=current_attempts)
+    if not all(verified.values()) or current_attempts != attempts:
+        raise ValueError("Publication evidence or independent approval changed since aggregation")
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--publication-sha", required=True)
+    parser.add_argument("--verification-run", required=True, type=int)
+    args = parser.parse_args()
+    require_publication_evidence(args.publication_sha, args.verification_run)
+    print("Exact-source publication evidence verified.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
