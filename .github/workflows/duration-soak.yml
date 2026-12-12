@@ -53,14 +53,21 @@ jobs:
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-fix-tests"
           root.mkdir(exist_ok=False)
           subprocess.run([sys.executable,"-B","-m","pytest","-o","addopts=","-q","-p","no:cacheprovider",
-                          "tests/test_interaction_browser_revalidation.py","tests/test_interaction_uia_worker.py","tests/test_interaction_formal_acceptance.py",
+                          "tests/test_interaction_browser_revalidation.py","tests/test_interaction_uia_worker.py","tests/test_interaction_formal_acceptance.py","tests/test_interaction_hosted_foreground.py","tests/test_interaction_dedicated_acceptance.py",
                           "--basetemp",str(root/"unit"),"--junitxml",str(root/"unit.xml")],check=True)
       - name: Lint, typecheck and complexity
         if: inputs.full
+        shell: python
         run: |
-          python -m ruff check core/interaction core/errors.py core/recovery.py tools/desktop/uia.py tools/desktop/interaction_adapter.py tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py tests/test_interaction_browser_actions_native.py scripts/interaction_desktop_benchmark.py scripts/interaction_formal_acceptance.py tests/test_interaction_formal_acceptance.py
-          python -m mypy core/errors.py core/recovery.py tools/desktop/uia.py tools/desktop/interaction_adapter.py tools/browser/interaction_adapter.py tools/desktop/interaction_worker.py tests/test_interaction_browser_revalidation.py tests/test_interaction_uia_worker.py tests/test_interaction_browser_actions_native.py scripts/interaction_desktop_benchmark.py scripts/interaction_formal_acceptance.py tests/test_interaction_formal_acceptance.py
-          python -m scripts.complexity_budget
+          import subprocess,sys
+          files=["core/errors.py","core/recovery.py","tools/desktop/uia.py","tools/desktop/interaction_adapter.py",
+                 "tools/browser/interaction_adapter.py","tools/desktop/interaction_worker.py","scripts/interaction_desktop_benchmark.py",
+                 "scripts/interaction_formal_acceptance.py","scripts/interaction_hosted_foreground.py","scripts/interaction_dedicated_acceptance.py",
+                 "tests/test_interaction_browser_revalidation.py","tests/test_interaction_uia_worker.py",
+                 "tests/test_interaction_browser_actions_native.py","tests/test_interaction_formal_acceptance.py",
+                 "tests/test_interaction_dedicated_trials.py","tests/test_interaction_explorer_native.py","tests/test_interaction_context_native.py"]
+          for command in (["ruff","check","core/interaction",*files],["mypy",*files],["scripts.complexity_budget"]):
+              subprocess.run([sys.executable,"-m",*command],check=True)
       - name: Actual Browser, stale identity and durable recovery regression
         if: inputs.full && runner.os == 'Windows'
         shell: python
@@ -111,7 +118,7 @@ jobs:
       - name: Same-host ABBA paired comparison
         shell: python
         run: |
-          import os,sys,pathlib,subprocess,json,statistics,math
+          import os,sys,pathlib,subprocess,json,statistics,math,hashlib
           assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
           root=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-paired"
           root.mkdir(exist_ok=False)
@@ -131,9 +138,16 @@ jobs:
               summaries[name].extend(row["total_ms"] for row in rows)
               check(name)
           summary={name:{"n":len(rows),"p50_ms":statistics.median(rows),"p95_ms":sorted(rows)[math.ceil(.95*len(rows))-1]} for name,rows in summaries.items()}
-          result={"source":expected,"summary":summary,"p50_improvement":1-summary["candidate"]["p50_ms"]/summary["baseline"]["p50_ms"],"scope":"same-security unified path across source SHAs; not the legacy release gate"}
+          result={"source":expected,"summary":summary,"p50_improvement":1-summary["candidate"]["p50_ms"]/summary["baseline"]["p50_ms"],"scope":"same-security unified path across source SHAs",
+                  "order":["baseline","candidate","candidate","baseline"],"run_id":os.environ["GITHUB_RUN_ID"],
+                  "runner_os":os.environ["RUNNER_OS"],"image_version":os.environ.get("ImageVersion","unknown"),
+                  "reports":{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in root.glob("[0-9]-*.json")}}
           (root/"summary.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
           print(json.dumps(result))
+          sys.path.insert(0,str(pathlib.Path("candidate").resolve()))
+          from scripts.interaction_formal_acceptance import validate_measurement_evidence
+          manifest=json.loads(pathlib.Path("candidate/docs/development/interaction-v012-acceptance.json").read_text(encoding="utf-8"))
+          assert validate_measurement_evidence(manifest,{"head":os.environ["CP_SOURCE"]},performance_directory=root,context_path=None)["performance"], "Secure performance gate failed"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
