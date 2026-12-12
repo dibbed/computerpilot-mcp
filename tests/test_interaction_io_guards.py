@@ -1,0 +1,90 @@
+"""Regression checks for bounded OCR and exact Notepad save effects."""
+from __future__ import annotations
+
+import hashlib
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from core.errors import ToolError
+from core.interaction import vision
+from core.interaction.engine import NotDispatched
+from core.recovery_models import NativeUIATarget
+from tools.desktop import interaction_notepad as notepad
+
+
+def test_ocr_preparation_cannot_spend_a_second_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [0.0]
+    exe = tmp_path / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    monkeypatch.setattr(vision, "os", SimpleNamespace(name="nt", environ={"WINDIR": str(tmp_path)}))
+    monkeypatch.setattr(vision, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def crop(*args: Any) -> bytes:
+        clock[0] = 2.0
+        return b"fixture"
+
+    def spawn(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("Expired OCR deadline must not start a worker.")
+
+    monkeypatch.setattr(vision, "crop_redacted_png", crop)
+    monkeypatch.setattr(vision, "spawn_owned_process", spawn)
+    with pytest.raises(ToolError) as exc:
+        vision.WindowsOCR._recognize(b"fixture", vision.PixelBox(x=0, y=0, width=1, height=1), "fixture", 1)
+    assert exc.value.code == "interaction_vision_timeout"
+
+
+def test_notepad_rechecks_editor_digest_at_send_barrier(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    output = tmp_path / "fixture.txt"
+    output.write_bytes(b"original")
+    editor = SimpleNamespace(Value="approved")
+    element = SimpleNamespace(GetValuePattern=lambda: editor)
+    target = NativeUIATarget(pid=10, process_created=10.0, window_handle=20)
+    monkeypatch.setattr(notepad, "_identity", lambda target: output)
+    monkeypatch.setattr(notepad, "_save_command", lambda hwnd: 100)
+    calls: list[int] = []
+
+    def send(*args: Any) -> None:
+        calls.append(1)
+        output.write_bytes(editor.Value.encode())
+
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(SendMessageTimeout=send))
+    binding = notepad.prepare_save(target, element, hashlib.sha256(b"approved").hexdigest())
+    editor.Value = "changed after preparation"
+    with pytest.raises(NotDispatched) as exc:
+        binding.perform(time.monotonic() + 1)
+    assert exc.value.code == "interaction_save_digest"
+    assert not calls and output.read_bytes() == b"original"
+
+def test_ocr_stage_never_returns_raw_error_text() -> None:
+    assert vision._ocr_stage(b"private error text") == "startup"
+    assert vision._ocr_stage(b"CP_OCR_STAGE:decode\r\nCP_OCR_STAGE:private\nCP_OCR_STAGE:recognize\nsecret") == "recognize"
+
+@pytest.mark.parametrize("stage", ["identity", "editor", "file", "menu"])
+def test_save_preflight_failure_reports_no_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str,
+) -> None:
+    output = tmp_path / "fixture.txt"
+    output.write_bytes(b"original")
+    target = NativeUIATarget(pid=10, process_created=10.0, window_handle=20)
+    element = SimpleNamespace(GetValuePattern=lambda: SimpleNamespace(Value="approved"))
+
+    def fail(*args: Any) -> Any:
+        raise PermissionError("private path must not appear in the error")
+
+    monkeypatch.setattr(notepad, "_identity", fail if stage == "identity" else lambda target: output)
+    monkeypatch.setattr(notepad, "_save_command", fail if stage == "menu" else lambda hwnd: 100)
+    if stage == "editor":
+        element.GetValuePattern = fail
+    if stage == "file":
+        monkeypatch.setattr(notepad, "_bytes", fail)
+    with pytest.raises(NotDispatched) as exc:
+        notepad.prepare_save(target, element, hashlib.sha256(b"approved").hexdigest())
+    assert exc.value.code == "interaction_save_preflight_" + stage + "_access_denied"
+    assert "private path" not in str(exc.value)
+    assert output.read_bytes() == b"original"

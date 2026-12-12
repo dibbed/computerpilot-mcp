@@ -18,3 +18,14 @@ Dispatch the hosted interaction qualification workflow with scope=formal-io. On 
 Native Desktop trial evidence now captures the bounded worker error and action verb, retry permission and the synthetic file oracle even when Save fails. The file oracle does not override the receipt verdict. Neither a hash mismatch nor an uncertain outcome may be converted into a pass or trigger automatic dispatch. Further isolate UIA value timing, OS version, token restrictions and file oracle divergence before making a runtime change.
 
 The complete release still requires all existing gates, including the 24/72-hour dedicated soak and independent security review.
+
+
+## Follow-up controlled comparison
+
+Hosted run 48952950950 (exact 6c24f1c): both backends passed 6/12 in the baseline and 3/12 in the ordinary reduced-token worker. The attach cases passed 12/12 across the four partitions. Both OCR scenarios timed out in all 24 trials. Notepad passed all six baseline saves but failed all six reduced-token saves; each failed file oracle confirmed the original bytes were unchanged, and the worker reported interaction_uia_worker_failed. This isolates an environment-sensitive Save failure, not a confirmed access-denied or WinRT root cause. The local intermittent editor digest failure is a separate observation.
+
+Two guard defects were independently reproduced before fixing: OCR could start a worker after its preparation deadline expired; and Notepad could send Save after its approved editor value changed during preparation. The worker now receives the remaining deadline, rechecks the approved digest at the dispatch barrier, and reports read-only Save preparation failures as not-dispatched with bounded stage codes. Post-admission uncertainty remains conservative; no automatic Save replay or permission escalation was added. OCR errors return only allowlisted worker stage names, never raw stderr. The exact hosted cause is still open pending a new controlled run.
+
+Local changed-source tests: 18 passed / 10 skipped in the guard, deadline and visual holdout group; 19/19 per backend in the native group (guard, deadline, actual browser/desktop OCR, owned classic Notepad and attach). Ruff, mypy and complexity budget passed. The test invocation reported an existing pytest cache_dir configuration warning. These are local results, not final release certification.
+
+The completed historical one-hour run 48947998354 (964ef7a) validated 800 actions per backend over 200 cycles. Post-warmup root handle slopes: Python +39.16/hour, Rust +22.37/hour; root RSS slopes +37.19 and +36.67 MB/hour, respectively. Neither backend proves a resource plateau. Keep the 24/72-hour and independent review gates.

@@ -10,7 +10,7 @@ import hashlib
 import os
 import time
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +107,7 @@ class SaveBinding:
     original_digest: str
     original_identity: tuple[int, int]
     expected_digest: str
+    element: Any = field(repr=False, compare=False)
 
     def perform(self, deadline: float) -> None:
         import win32gui
@@ -119,6 +120,11 @@ class SaveBinding:
             or hashlib.sha256(_bytes(self.path)).hexdigest() != self.original_digest or time.monotonic() >= deadline
         ):
             raise RuntimeError("Notepad file or menu changed at dispatch.")
+        # Re-read the same editor in its COM apartment at the dispatch barrier.
+        # A previous matching observation is not permission to save changed text.
+        _require_editor_digest(self.element, self.expected_digest)
+        if time.monotonic() >= deadline:
+            raise NotDispatched("interaction_deadline", "Save deadline expired at the dispatch barrier.")
         win32gui.SendMessageTimeout(self.target.window_handle, 0x111, self.command, 0, 0x3,
                                    max(1, int((deadline-time.monotonic())*1000)))
         while time.monotonic() < deadline:
@@ -130,19 +136,38 @@ class SaveBinding:
         raise TimeoutError("Notepad save effect was not verified.")
 
 
-def prepare_save(target: NativeUIATarget, element: Any, expected_digest: str) -> SaveBinding:
-    path = _identity(target)
-    assert target.window_handle is not None
+def _require_editor_digest(element: Any, expected_digest: str) -> None:
     actual = element.GetValuePattern().Value
     if not isinstance(actual, str) or len(actual.encode("utf-8")) > _MAX_BYTES:
         raise NotDispatched("interaction_save_encoding", "Editor content exceeds the bounded text contract.")
     if hashlib.sha256(actual.encode("utf-8")).hexdigest() != expected_digest:
         raise NotDispatched("interaction_save_digest", "Editor bytes do not match the explicitly approved digest.")
-    before = path.lstat()
-    original = hashlib.sha256(_bytes(path)).hexdigest()
-    after = path.lstat()
-    if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
-        raise NotDispatched("interaction_save_file_scope", "File identity changed during preparation.")
-    if original == expected_digest:
-        raise NotDispatched("interaction_expectation_already_true", "File already matches the expected digest.")
-    return SaveBinding(target, path, _save_command(target.window_handle), original, (before.st_dev, before.st_ino), expected_digest)
+
+
+def prepare_save(target: NativeUIATarget, element: Any, expected_digest: str) -> SaveBinding:
+    # Every operation in this block is read-only. Report failures as
+    # not-dispatched, including OS/provider failures that are not ToolErrors.
+    stage = "identity"
+    try:
+        path = _identity(target)
+        assert target.window_handle is not None
+        stage = "editor"
+        _require_editor_digest(element, expected_digest)
+        stage = "file"
+        before = path.lstat()
+        original = hashlib.sha256(_bytes(path)).hexdigest()
+        after = path.lstat()
+        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+            raise NotDispatched("interaction_save_file_scope", "File identity changed during preparation.")
+        if original == expected_digest:
+            raise NotDispatched("interaction_expectation_already_true", "File already matches the expected digest.")
+        stage = "menu"
+        command = _save_command(target.window_handle)
+    except NotDispatched:
+        raise
+    except Exception as exc:
+        denied = isinstance(exc, (PermissionError, psutil.AccessDenied)) or getattr(exc, "winerror", None) == 5
+        reason = "access_denied" if denied else "failed"
+        raise NotDispatched(f"interaction_save_preflight_{stage}_{reason}",
+                            f"Notepad Save preparation failed at {stage}; no command was sent.") from None
+    return SaveBinding(target, path, command, original, (before.st_dev, before.st_ino), expected_digest, element)

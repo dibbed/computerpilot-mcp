@@ -9,6 +9,7 @@ import math
 import os
 import platform
 import subprocess
+import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -102,6 +103,8 @@ def crop_redacted_png(png: bytes, crop: PixelBox, masks: Sequence[PixelBox] = ()
 _OCR_SCRIPT = r"""
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+function Stage($name) { [Console]::Error.WriteLine('CP_OCR_STAGE:'+$name) }
+Stage 'initialize'
 [void][System.Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime')
 [void][Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
 [void][Windows.Storage.Streams.DataWriter,Windows.Storage.Streams,ContentType=WindowsRuntime]
@@ -117,6 +120,7 @@ function Wait-Result($operation,$type) {
   $task=$asTask.MakeGenericMethod($type).Invoke($null,@($operation))
   $task.GetAwaiter().GetResult()
 }
+Stage 'input'
 $bytes=[Convert]::FromBase64String([Console]::In.ReadToEnd())
 $stream=New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
 $writer=New-Object Windows.Storage.Streams.DataWriter($stream)
@@ -126,11 +130,15 @@ $writer.WriteBytes($bytes)
 [void]$writer.DetachStream()
 $writer.Dispose()
 $stream.Seek(0)
+Stage 'decode'
 $decoder=Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
 $bitmap=Wait-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+Stage 'engine'
 $engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language('en-US')))
 if($null -eq $engine){throw 'OCR language unavailable'}
+Stage 'recognize'
 $result=Wait-Result ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+Stage 'serialize'
 $count=0
 $lines=@(foreach($line in $result.Lines){
   $words=@(foreach($word in $line.Words){
@@ -144,6 +152,7 @@ $lines=@(foreach($line in $result.Lines){
 ConvertTo-Json -Compress -Depth 5 -InputObject $lines
 $bitmap.Dispose()
 $stream.Dispose()
+Stage 'complete'
 """
 
 
@@ -184,6 +193,16 @@ def _match_lines(lines: list[_Line], crop: PixelBox, target: str) -> tuple[tuple
     return tuple(candidates), False
 
 
+def _ocr_stage(raw: bytes) -> str:
+    allowed = {b"initialize", b"input", b"decode", b"engine", b"recognize", b"serialize", b"complete"}
+    prefix = b"CP_OCR_STAGE:"
+    stage = "startup"
+    for line in raw.splitlines():
+        if line.startswith(prefix) and line[len(prefix):] in allowed:
+            stage = line[len(prefix):].decode("ascii")
+    return stage
+
+
 class WindowsOCR:
     """Actual Windows Runtime OCR, local only, currently en-US.
 
@@ -200,6 +219,7 @@ class WindowsOCR:
             raise ToolError("interaction_vision_unavailable", "Windows OCR requires Windows and the en-US language pack.")
         if not 0 < timeout_sec <= 15 or not 1 <= len(target) <= 256:
             raise ToolError("interaction_vision_budget", "Invalid OCR target or deadline.")
+        deadline = time.monotonic() + timeout_sec
         # Validate even direct callers, and strip metadata before invoking OCR.
         png = crop_redacted_png(png, PixelBox(x=0, y=0, width=crop.width, height=crop.height))
         exe = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -211,22 +231,39 @@ class WindowsOCR:
             "systemroot", "windir", "path", "temp", "tmp", "userprofile", "appdata", "localappdata",
             "programfiles", "programfiles(x86)", "programdata", "homedrive", "homepath", "systemdrive",
         }}
-        proc = spawn_owned_process(
-            command, cwd=Path(__file__).resolve().parents[2], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, creationflags=0x08000000, require_native=True,
-        )
-        try:
+        payload = base64.b64encode(png)
+        if time.monotonic() >= deadline:
+            raise ToolError("interaction_vision_timeout", "Local OCR preparation exceeded its deadline.")
+        # Stderr may contain OS errors. Only return fixed stage identifiers,
+        # never raw stderr, image text, paths or interpreter diagnostics.
+        with tempfile.TemporaryFile() as diagnostic:
+            proc = spawn_owned_process(
+                command, cwd=Path(__file__).resolve().parents[2], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=diagnostic, creationflags=0x08000000, require_native=True,
+            )
+            timed_out = False
+            output = b""
             try:
-                output, _ = proc.process.communicate(base64.b64encode(png), timeout=timeout_sec)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout_sec)
+                output, _ = proc.process.communicate(payload, timeout=remaining)
+                timed_out = time.monotonic() >= deadline
+                failed = proc.returncode != 0
             except subprocess.TimeoutExpired:
-                raise ToolError("interaction_vision_timeout", "Local OCR worker exceeded its deadline.") from None
-            if proc.returncode != 0:
-                raise ToolError("interaction_vision_unavailable", "Local OCR worker or language capability failed.")
-        finally:
-            proc.close_ownership()
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                if stream is not None:
-                    stream.close()
+                timed_out = True
+                failed = True
+            finally:
+                proc.close_ownership()
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream is not None:
+                        stream.close()
+            if timed_out or failed:
+                diagnostic.seek(0)
+                stage = _ocr_stage(diagnostic.read(8192))
+                if timed_out:
+                    raise ToolError("interaction_vision_timeout", f"Local OCR worker exceeded its deadline (stage: {stage}).")
+                raise ToolError("interaction_vision_unavailable", f"Local OCR worker or language capability failed (stage: {stage}).")
         if len(output) > _MAX_OUTPUT:
             raise ToolError("interaction_vision_budget", "OCR output exceeds its byte limit.")
         try:
