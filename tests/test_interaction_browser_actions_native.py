@@ -150,12 +150,18 @@ def test_prepared_target_drift_never_dispatches(tmp_path: Path, change: str) -> 
             assert isinstance(binding, BrowserBinding)
             scripts = {
                 "replacement": "el.replaceWith(el.cloneNode(true))",
-                "duplicate": "el.parentElement.append(el.cloneNode(true))",
+                "duplicate": ("const twin=el.cloneNode(true); twin.removeAttribute('id'); "
+                              "twin.setAttribute('aria-label','Draft'); el.parentElement.append(twin)"),
                 "ancestry": "const box=document.createElement('div'); box.dataset.testid='new-parent'; el.replaceWith(box); box.append(el)",
                 "disabled": "el.disabled=true",
                 "password": "el.type='password'",
             }
             await binding.page.evaluate("() => {const el=document.querySelector('#draft'); " + scripts[change] + "}")
+            if change == "duplicate":
+                from tools.browser.interaction_adapter import _locator, _node_locator
+
+                observed, = [node for node in snapshot.nodes if locator.matches(node)]
+                assert await _locator(binding.page, _node_locator(observed)).count() == 2
             receipt = await engine.act("fixture", request)
             assert receipt.outcome == "not_dispatched" and not receipt.retry_allowed, receipt
             assert Handler.events == []
