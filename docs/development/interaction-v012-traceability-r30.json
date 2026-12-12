@@ -1,0 +1,55 @@
+{
+  "checkpoint": "R30-scope-migration",
+  "scope": "delta only; no new native acceptance results certified",
+  "historical_source": "b024174218cd6be6c0c5e40b4e91b115306ef9d7",
+  "historical_traceability": "interaction-v012-traceability-r29.json",
+  "old_manifest_git_blob_sha256": "859239dbb8faccd869f7f4fa7aec6db66e60954eebd142684ba7195fc68a81cb",
+  "new_manifest_git_blob_sha256": "cc8a33dc3913946c5bb2c44fb0ebc756fc4232f5de3bd037778342ffe7970f70",
+  "manifest_cases": 60,
+  "repetitions_per_backend": 3,
+  "non_foreground_cases": 53,
+  "dedicated_remaining_cases": 7,
+  "requirements": [
+    {
+      "id": "P08.7",
+      "status": "PARTIAL",
+      "title": "Real generic desktop navigation and local edit, including changed layout and decoy-window oracle",
+      "next_action": "Run new native trials on both backends; validate independent effects and cleanup"
+    },
+    {
+      "id": "P08.8",
+      "status": "PARTIAL",
+      "title": "Real authenticated compatible MCP client cross-app task/reconnect, direct Python and CLI adapter parity",
+      "next_action": "Run new native trials on both backends; verify task identity and no duplicate effects"
+    },
+    {
+      "id": "P09.1",
+      "status": "PARTIAL",
+      "title": "60 cases x3 remain required; no historical evidence silently transferred",
+      "next_action": "Requalify exact final source and manifest"
+    }
+  ],
+  "replacements": [
+    {
+      "historical_id": "desktop-telegram-settings",
+      "id": "desktop-app-navigation",
+      "status": "not_run",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0
+    },
+    {
+      "historical_id": "desktop-telegram-draft",
+      "id": "desktop-app-local-edit",
+      "status": "not_run",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0
+    },
+    {
+      "historical_id": "cross_app-chatgpt",
+      "id": "cross_app-client-reconnect",
+      "status": "not_run",
+      "python_trials_passed": 0,
+      "rust_trials_passed": 0
+    }
+  ]
+}

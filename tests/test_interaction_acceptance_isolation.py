@@ -11,12 +11,12 @@ from scripts.interaction_acceptance import MANIFEST, expected_development_trials
 def test_collection_requires_exact_manifest_subset_and_repetitions() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     expected = expected_development_trials(manifest)
-    assert len(expected) == 150
-    assert len({case for case, _ in expected}) == 50
+    assert len(expected) == 159
+    assert len({case for case, _ in expected}) == 53
     lines = [f"tests/test_interaction_acceptance_trials.py::test_independent_trial[{case}-{repeat}]"
              for case, repeat in sorted(expected)]
     output = "\n".join(lines)
-    assert len(parse_collection(output, manifest)) == 150
+    assert len(parse_collection(output, manifest)) == 159
     for invalid in ("\n".join(lines[:-1]), output + "\n" + lines[0],
                     output + "\ntests/test_interaction_acceptance_trials.py::test_independent_trial[desktop-explorer-1]"):
         with pytest.raises(ValueError):

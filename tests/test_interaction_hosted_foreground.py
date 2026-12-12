@@ -424,7 +424,7 @@ def test_restricted_worker_checks_actual_child_before_resume_and_owns_cleanup(
         assert ("terminate-job" if failure in ("child-token", "child-defaults") else "terminate-suspended") in events
     assert all(f"close:{name}" in events for name in ("source", "reduced", "child", "thread", "job"))
 
-@pytest.mark.parametrize("suite", ["foreground", "formal"])
+@pytest.mark.parametrize("suite", ["foreground", "formal", "formal-generic"])
 def test_worker_uses_only_fixed_qualification_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite: str,
 ) -> None:
@@ -442,15 +442,15 @@ def test_worker_uses_only_fixed_qualification_command(
 
     def run(args: list[str], **kwargs: Any) -> Any:
         seen.append(args)
-        assert kwargs["timeout"] == (1800 if suite == "foreground" else 5400)
+        assert kwargs["timeout"] == (5400 if suite == "formal" else 1800)
         assert kwargs["env"]["CP_SOAK_SHA"] == "a" * 40
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(hosted.subprocess, "run", run)
     assert hosted.worker(directory, nonce) == 0
-    if suite == "formal":
+    if suite in {"formal", "formal-generic"}:
         assert seen == [[hosted.sys.executable, "-B", "-m", "scripts.interaction_formal_acceptance",
-                         "--backend", "rust", "--scope", "non-foreground",
+                         "--backend", "rust", "--scope", "generic-apps" if suite == "formal-generic" else "non-foreground",
                          "--execute-native", "--allow-partial",
                          "--output", str(tmp_path.resolve() / "cp-interaction-formal")]]
     else:

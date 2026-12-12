@@ -9,6 +9,7 @@ on:
         options:
           - standard
           - formal-non-foreground
+          - formal-generic
         default: standard
   pull_request:
     types: [labeled]
@@ -27,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [python, rust]
-        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-non-foreground' && '["formal"]' || github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-generic' && '["formal-generic"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-non-foreground' && '["formal"]' || github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
     env:
       MCP_EXTENSIONS_ENABLED: "0"
       RUSTUP_TOOLCHAIN: "1.100.1"
@@ -141,8 +142,8 @@ jobs:
         if: matrix.suite == 'foreground'
         run: python -B -m scripts.interaction_hosted_foreground --backend "${{ matrix.backend }}"
       - name: Formal non-foreground matrix in verified ordinary interactive session
-        if: matrix.suite == 'formal'
-        run: python -B -m scripts.interaction_hosted_foreground --suite formal --backend "${{ matrix.backend }}"
+        if: matrix.suite == 'formal' || matrix.suite == 'formal-generic'
+        run: python -B -m scripts.interaction_hosted_foreground --suite "${{ matrix.suite }}" --backend "${{ matrix.backend }}"
 
       - name: Actual continuous browser and owned desktop soak
         if: matrix.suite == 'soak'

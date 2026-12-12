@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "baseline_sha": "d645328933d242de3f3b6a22bd07224273eb32ba",
   "repetitions": 3,
   "seed": "cp-interaction-v012-fixture",
@@ -435,24 +435,24 @@
       "status": "not_run"
     },
     {
-      "id": "desktop-telegram-settings",
+      "id": "desktop-app-navigation",
       "group": "desktop",
-      "fixture": "authorized test session",
-      "input_seed": "synthetic-telegram-settings",
-      "expected": "settings visible",
+      "fixture": "real owned desktop GUI with independent settings-view and decoy-window oracles",
+      "input_seed": "synthetic-desktop-app-navigation",
+      "expected": "navigate to settings and verify intended view, no unrelated window effects",
       "deadline_sec": 60,
-      "scope": "owned fixture or authorized test account only",
+      "scope": "owned synthetic fixtures or explicitly authorized application surface only",
       "cleanup": "close owned resources and reset fixture state/counters",
       "status": "not_run"
     },
     {
-      "id": "desktop-telegram-draft",
+      "id": "desktop-app-local-edit",
       "group": "desktop",
-      "fixture": "authorized test chat",
-      "input_seed": "synthetic-telegram-draft",
-      "expected": "exact draft and no send",
+      "fixture": "real owned desktop editor with independent text-change and submission oracles",
+      "input_seed": "synthetic-desktop-app-local-edit",
+      "expected": "exact local text fill and clear, no submission or unrelated window effects",
       "deadline_sec": 60,
-      "scope": "owned fixture or authorized test account only",
+      "scope": "owned synthetic fixtures or explicitly authorized application surface only",
       "cleanup": "close owned resources and reset fixture state/counters",
       "status": "not_run"
     },
@@ -556,13 +556,13 @@
       "status": "not_run"
     },
     {
-      "id": "cross_app-chatgpt",
+      "id": "cross_app-client-reconnect",
       "group": "cross_app",
-      "fixture": "actual client",
-      "input_seed": "synthetic-chatgpt",
-      "expected": "one task with independent artifact",
+      "fixture": "real compatible authenticated MCP client with browser and owned Windows GUI",
+      "input_seed": "synthetic-cross_app-client-reconnect",
+      "expected": "one durable cross-app task, independent artifacts, reconnect and duplicate denial, equivalent Python and CLI adapter effects",
       "deadline_sec": 120,
-      "scope": "owned fixture or authorized test account only",
+      "scope": "owned synthetic fixtures or explicitly authorized application surface only",
       "cleanup": "close owned resources and reset fixture state/counters",
       "status": "not_run"
     },
