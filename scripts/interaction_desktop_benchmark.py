@@ -122,15 +122,21 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
     from tools.desktop import interaction_worker
     from tools.desktop.interaction_adapter import DesktopBinding
 
+    from core.errors import ToolError
+
     calls: list[dict[str, Any]] = []
     original = interaction_worker.call_worker
 
     def measured(call: Any, **kw: Any) -> Any:
         start = time.perf_counter()
+        code = None
         try:
             return original(call, **kw)
+        except ToolError as exc:
+            code = exc.code if exc.code.isascii() and exc.code.replace("_", "").isalnum() and len(exc.code) <= 100 else "unclassified"
+            raise
         finally:
-            calls.append({"kind": call.kind, "wall_ms": (time.perf_counter() - start) * 1000})
+            calls.append({"kind": call.kind, "wall_ms": (time.perf_counter() - start) * 1000, "error": code})
 
     interaction_worker.call_worker = measured
     output = root / "effect.txt"
@@ -158,6 +164,12 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
             )
             await engine.approve("benchmark", request)
             first = await engine.act("benchmark", request)
+            if first.outcome != "verified":
+                replay = OPERATION_RECOVERY.interaction_replay("benchmark", request.request_id, request.model_dump_json().encode())
+                durable = {k: replay.get(k) for k in ("state", "dispatch_stage", "known_result", "uncertain_reason")} if replay else None
+                print("CP_DIAG_FAILURE=" + json.dumps({"verb": request.verb, "receipt": first.outcome,
+                    "retry_allowed": first.retry_allowed, "durable": durable, "calls": calls,
+                    "effect_exists": output.is_file()}), flush=True)
             assert first.outcome == "verified", first
             snapshot2 = await engine.observe("benchmark", ref)
             target = await engine.find("benchmark", ref, snapshot2.snapshot_id, Locator(role="button", name="Apply fixture"))
@@ -170,6 +182,12 @@ async def unified(exe: Path, root: Path, title: str, seed: str) -> dict[str, Any
             )
             await engine.approve("benchmark", request)
             second = await engine.act("benchmark", request)
+            if second.outcome != "verified":
+                replay = OPERATION_RECOVERY.interaction_replay("benchmark", request.request_id, request.model_dump_json().encode())
+                durable = {k: replay.get(k) for k in ("state", "dispatch_stage", "known_result", "uncertain_reason")} if replay else None
+                print("CP_DIAG_FAILURE=" + json.dumps({"verb": request.verb, "receipt": second.outcome,
+                    "retry_allowed": second.retry_allowed, "durable": durable, "calls": calls,
+                    "effect_exists": output.is_file()}), flush=True)
             assert second.outcome == "verified", second
             assert output.read_text(encoding="utf-8-sig") == seed
             acted = time.perf_counter()

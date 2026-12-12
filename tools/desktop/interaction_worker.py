@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import nullcontext, redirect_stdout
 from dataclasses import asdict
@@ -145,28 +146,35 @@ def call_worker(call: WorkerCall, *, timeout_sec: float = _READ_TIMEOUT) -> Any:
     environment = _environment(mutation=mutation)
     if mutation:
         environment[WORKER_DEADLINE_ENV] = str(worker_cutoff(deadline))
-    proc = spawn_owned_process(
-        [sys.executable, "-E", "-s", "-m", "tools.desktop.interaction_worker"],
-        cwd=_ROOT, env=environment,
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        creationflags=0x08000000 if os.name == "nt" else 0, require_native=True,
-    )
-    try:
+    with tempfile.TemporaryFile() as diagnostic:
+        proc = spawn_owned_process(
+            [sys.executable, "-E", "-s", "-m", "tools.desktop.interaction_worker"],
+            cwd=_ROOT, env=environment,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostic,
+            creationflags=0x08000000 if os.name == "nt" else 0, require_native=True,
+        )
         try:
-            stdout, _ = proc.process.communicate(payload, timeout=max(0.001, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            raise ToolError("interaction_uia_worker_timeout", "Owned UIA worker exceeded its deadline.") from None
-        if proc.returncode != 0:
-            raise ToolError("interaction_uia_worker_failed", "Owned UIA worker exited without a valid result.")
-        if len(stdout) > _MAX_RESPONSE or time.monotonic() >= deadline:
-            raise ToolError("interaction_uia_worker_timeout", "UIA worker response exceeded the execution budget.")
-    finally:
-        proc.close_ownership()
-        # If cleanup fails, propagate the quarantine error without waiting on
-        # a pipe reader whose still-owned process may not have exited.
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            if stream is not None:
-                stream.close()
+            try:
+                stdout, _ = proc.process.communicate(payload, timeout=max(0.001, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                raise ToolError("interaction_uia_worker_timeout", "Owned UIA worker exceeded its deadline.") from None
+            if proc.returncode != 0:
+                raise ToolError("interaction_uia_worker_failed", "Owned UIA worker exited without a valid result.")
+            if len(stdout) > _MAX_RESPONSE or time.monotonic() >= deadline:
+                raise ToolError("interaction_uia_worker_timeout", "UIA worker response exceeded the execution budget.")
+        finally:
+            proc.close_ownership()
+            # If cleanup fails, propagate the quarantine error without waiting on
+            # a pipe reader whose still-owned process may not have exited.
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+        diagnostic.seek(0)
+        for line in diagnostic.read(8192).decode('ascii', errors='ignore').splitlines():
+            if line.startswith(('CP_NATIVE_STAGE:', 'CP_NATIVE_ERROR:', 'CP_NATIVE_CODE:')):
+                kind, _, value = line.partition(':')
+                if value.isascii() and value.isidentifier() and len(value) <= 100:
+                    print(kind + ':' + value, flush=True)
     try:
         reply = json.loads(stdout)
         if not isinstance(reply, dict):

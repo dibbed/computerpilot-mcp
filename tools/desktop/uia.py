@@ -851,7 +851,9 @@ class UIAutomationService:
                         raise RuntimeError("Foreground changed at the dispatch barrier.") from exc
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Action budget expired at the dispatch barrier.")
+                print('CP_NATIVE_STAGE:perform', flush=True)
                 acknowledged = perform()
+                print('CP_NATIVE_STAGE:verify', flush=True)
                 if guarded and acknowledged is False:
                     raise RuntimeError("The native UIA provider did not acknowledge the effect.")
                 consecutive = 0
@@ -866,6 +868,7 @@ class UIAutomationService:
                     )
                     consecutive = consecutive + 1 if matched else 0
                     if consecutive >= 2:
+                        print('CP_NATIVE_STAGE:verified', flush=True)
                         return
                     time.sleep(.05)
                 raise TimeoutError("Expected UIA transition was not observed.")

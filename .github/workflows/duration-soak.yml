@@ -1,44 +1,63 @@
-name: Duration soak
-
+name: Focused performance diagnosis
 on:
   workflow_dispatch:
-    inputs:
-      authority_mode:
-        description: "Disposable authority layout"
-        type: choice
-        options:
-          - split
-          - unified-preview
-        default: split
-  pull_request:
-    types: [labeled]
-
 permissions:
   contents: read
-
 jobs:
-  one-hour:
-    if: github.event_name == 'workflow_dispatch' || ((github.event.label.name == 'soak-1h' || github.event.label.name == 'soak-unified-1h') && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
+  diagnostic:
+    runs-on: windows-2025
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [browser, desktop]
     env:
-      AUTHORITY_MODE: ${{ github.event.label.name == 'soak-unified-1h' && 'unified-preview' || inputs.authority_mode || 'split' }}
+      MCP_EXTENSIONS_ENABLED: "0"
+      CP_RUN_PHYSICAL_INTERACTION: "0"
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-python@v7
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
-      - name: Install runtime dependencies
-        run: python -m pip install -r requirements-runtime.txt
-      - name: Run actual one-hour recovery soak
-        run: python -m scripts.duration_soak --root .agent_state/hosted-duration --duration-sec 3600 --interval-sec 60 --authority-mode "$AUTHORITY_MODE"
-      - name: Retain append-only evidence even on failure
+      - name: Install fixture dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt -r requirements-browser.txt "maturin==1.16.0"
+          python -m playwright install chromium
+      - name: Build exact Rust candidate
+        if: matrix.workload == 'desktop'
+        shell: python
+        run: |
+          import os, sys, pathlib, subprocess
+          subprocess.run(["rustup","toolchain","install","1.100.1","--profile","minimal"],check=True)
+          os.environ["SOURCE_DATE_EPOCH"]=subprocess.check_output(["git","show","-s","--format=%ct","HEAD"],text=True).strip()
+          output=pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-bench-wheel"
+          subprocess.run([sys.executable,"-m","maturin","build","--release","--locked","--manifest-path","native/Cargo.toml","--out",str(output)],check=True)
+          wheel,=output.glob("*.whl")
+          subprocess.run([sys.executable,"-m","pip","--isolated","install","--no-index","--no-deps",str(wheel)],check=True)
+      - name: Run actual synthetic fixtures
+        shell: python
+        run: |
+          import os, sys, pathlib, subprocess
+          assert os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+          assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==os.environ["GITHUB_SHA"]
+          assert not subprocess.check_output(["git","status","--porcelain"],text=True).strip()
+          if "${{ matrix.workload }}"=="browser":
+              command=[sys.executable,"-B","-m","scripts.interaction_perf_diagnosis"]
+          else:
+              command=[sys.executable,"-B","-m","scripts.interaction_backend_benchmark","--execute-native","--workload","desktop","--repetitions","15","--output",str(pathlib.Path(os.environ["RUNNER_TEMP"])/"cp-diag-desktop")]
+          subprocess.run(command,check=True,timeout=2400)
+      - name: Retain diagnostic evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: duration-soak-evidence
-          path: .agent_state/hosted-duration/duration-report.jsonl
-          include-hidden-files: true
+          name: perf-diagnosis-${{ matrix.workload }}
+          path: |
+            ${{ runner.temp }}/cp-profile/profile.json
+            ${{ runner.temp }}/cp-diag-desktop/report.json
+            ${{ runner.temp }}/cp-diag-desktop/failure.json
+            ${{ runner.temp }}/cp-diag-desktop/pairs.jsonl
           if-no-files-found: warn

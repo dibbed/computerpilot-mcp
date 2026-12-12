@@ -2471,6 +2471,12 @@ def native_uia_mutation(
                         interaction_elapsed_ms=(time.monotonic() - started) * 1000 if interaction_payload is not None else None,
                     )
             except BaseException as exc:
+                # Qualification-only bounded error markers; no messages or arguments.
+                error = type(exc).__name__
+                if error.isascii() and error.isidentifier() and len(error) <= 64:
+                    print("CP_NATIVE_ERROR:" + error, flush=True)
+                if isinstance(exc, ToolError) and exc.code.isascii() and exc.code.replace("_", "").isalnum() and len(exc.code) <= 100:
+                    print("CP_NATIVE_CODE:" + exc.code, flush=True)
                 if owned or dispatched:
                     try:
                         OPERATION_RECOVERY.finish(handle, known_result="raised")
