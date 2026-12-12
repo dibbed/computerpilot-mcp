@@ -39,7 +39,7 @@ def validate_handoff(payload: dict[str, Any], nonce: str, directory: Path) -> tu
     source, backend, session, suite = payload["source"], payload["backend"], payload["session"], payload["suite"]
     if (not isinstance(source, str) or not re.fullmatch(r"[a-f0-9]{40}", source)
             or backend not in ("python", "rust") or type(session) is not int or session <= 0
-            or suite not in ("foreground", "formal", "formal-generic", "formal-io")):
+            or suite not in ("foreground", "formal", "formal-generic", "formal-io", "formal-foreground")):
         raise ValueError("Invalid qualification identity")
     temp = Path(payload["runner_temp"])
     if not temp.is_absolute() or directory.resolve() != temp.resolve() / f"cp-foreground-launch-{nonce}":
@@ -79,8 +79,9 @@ def worker(directory: Path, nonce: str) -> int:
         env = _worker_environment(source, temp)
         stage = "fixture_launch"
         command = [sys.executable, "-B", "-m"]
-        if suite in {"formal", "formal-generic", "formal-io"}:
-            scope = {"formal": "non-foreground", "formal-generic": "generic-apps", "formal-io": "io-diagnostic"}[suite]
+        if suite in {"formal", "formal-generic", "formal-io", "formal-foreground"}:
+            scope = {"formal": "non-foreground", "formal-generic": "generic-apps", "formal-io": "io-diagnostic",
+                     "formal-foreground": "dedicated-foreground"}[suite]
             command += ["scripts.interaction_formal_acceptance", "--backend", backend,
                         "--scope", scope,
                         "--execute-native", "--allow-partial",
@@ -372,7 +373,7 @@ def main() -> int:
     parser.add_argument("--worker", type=Path)
     parser.add_argument("--nonce")
     parser.add_argument("--backend", choices=("python", "rust"))
-    parser.add_argument("--suite", choices=("foreground", "formal", "formal-generic", "formal-io"))
+    parser.add_argument("--suite", choices=("foreground", "formal", "formal-generic", "formal-io", "formal-foreground"))
     parser.add_argument("--probe-token", action="store_true", help="Hosted CI token-only diagnostic; no input")
     args = parser.parse_args()
     require_hosted_runner()

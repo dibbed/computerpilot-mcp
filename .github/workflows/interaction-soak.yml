@@ -11,6 +11,7 @@ on:
           - formal-non-foreground
           - formal-generic
           - formal-io
+          - formal-dedicated
         default: standard
   pull_request:
     types: [labeled]
@@ -29,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         backend: [python, rust]
-        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-io' && '["formal-io"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-generic' && '["formal-generic"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-non-foreground' && '["formal"]' || github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-dedicated' && '["formal-foreground","formal-explorer"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-io' && '["formal-io"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-generic' && '["formal-generic"]' || github.event_name == 'workflow_dispatch' && inputs.scope == 'formal-non-foreground' && '["formal"]' || github.event.label.name == 'interaction-foreground' && '["foreground"]' || '["foreground","explorer","soak"]') }}
     env:
       MCP_EXTENSIONS_ENABLED: "0"
       RUSTUP_TOOLCHAIN: "1.100.1"
@@ -165,9 +166,13 @@ jobs:
                           "--execute-native", "--allow-partial",
                           "--output", str(temp / "cp-interaction-io-baseline")],
                          env=env, check=True, timeout=1800)
-      - name: Formal non-foreground matrix in verified ordinary interactive session
-        if: matrix.suite == 'formal' || matrix.suite == 'formal-generic' || matrix.suite == 'formal-io'
+      - name: Formal matrix in verified ordinary interactive session
+        if: matrix.suite == 'formal' || matrix.suite == 'formal-generic' || matrix.suite == 'formal-io' || matrix.suite == 'formal-foreground'
         run: python -B -m scripts.interaction_hosted_foreground --suite "${{ matrix.suite }}" --backend "${{ matrix.backend }}"
+
+      - name: Independently provisioned Explorer formal trials
+        if: matrix.suite == 'formal-explorer'
+        run: python -B -m scripts.interaction_formal_acceptance --scope dedicated-explorer --backend "${{ matrix.backend }}" --execute-native --allow-partial --output "${{ runner.temp }}/cp-interaction-formal"
 
       - name: Preserve baseline failure verdict
         if: always() && matrix.suite == 'formal-io' && steps.io_baseline.outcome == 'failure'
@@ -221,6 +226,7 @@ jobs:
             ${{ runner.temp }}/cp-interaction-formal/independent-results.json
             ${{ runner.temp }}/cp-interaction-formal/junit.xml
             ${{ runner.temp }}/cp-interaction-formal/junit-parts/*.xml
+            ${{ runner.temp }}/cp-interaction-formal/junit-parts/*.log
             ${{ runner.temp }}/cp-interaction-formal/fixtures/**/trial.json
             ${{ runner.temp }}/cp-soak-wheel.json
             ${{ runner.temp }}/cp-foreground-launch-*/result.json

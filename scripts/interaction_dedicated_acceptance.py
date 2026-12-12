@@ -209,6 +209,45 @@ def prepare_explorer(output: Path, repeat: int) -> Any:
     raise RuntimeError("A distinct Explorer fixture window did not appear")
 
 
+def close_explorer_fixture(scope: Any) -> None:
+    """Close only the exact synthetic shell window created by this hosted trial."""
+    import psutil
+    import win32gui
+    import win32process
+
+    from scripts.interaction_hosted_foreground import require_hosted_runner
+    from tools.desktop.interaction_explorer import with_shell_windows
+
+    require_hosted_runner()
+    root = Path(scope.test_root)
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+    # pytest uses a separate temp root outside the checkout; require the
+    # actual hosted runner's temp tree, exact fixture prefix and HWND/PID.
+    if not root.name.startswith("cp-explorer-fixture-") or not root.resolve(strict=True).is_relative_to(temp):
+        raise RuntimeError("Explorer fixture cleanup outside reviewed runner storage")
+    hwnd = scope.window.handle
+    def close(windows: Any) -> None:
+        count = int(windows.Count)
+        if not 0 <= count <= 128:
+            raise RuntimeError("Shell cleanup inventory exceeded budget")
+        matches = [window for i in range(count) if (window := windows.Item(i)) is not None and int(window.HWND) == hwnd]
+        if len(matches) != 1:
+            raise RuntimeError("Exact Explorer fixture window not found for cleanup")
+        window = matches[0]
+        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+        if (pid != scope.window.pid or abs(psutil.Process(pid).create_time()-scope.window.process_created) >= .02
+                or os.path.normcase(str(window.Document.Folder.Self.Path)) != os.path.normcase(str(root))):
+            raise RuntimeError("Explorer fixture identity changed; refusing cleanup")
+        window.Quit()
+    with_shell_windows(close)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if not win32gui.IsWindow(hwnd):
+            return
+        time.sleep(.1)
+    raise RuntimeError("Exact Explorer fixture window did not close")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)

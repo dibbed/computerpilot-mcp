@@ -30,7 +30,10 @@ def test_real_reviewed_explorer_folder(repeat: int) -> None:
     assert isinstance(values, list) and len(values) == 3
     scopes = [ExplorerAttach.model_validate_json(json.dumps(item)) for item in values]
     assert len({scope.window.handle for scope in scopes}) == len({scope.test_root for scope in scopes}) == 3
-    scope = scopes[repeat - 1]
+    exercise_reviewed_explorer(scopes[repeat - 1], repeat)
+
+
+def exercise_reviewed_explorer(scope: ExplorerAttach, repeat: int) -> None:
     root = Path(scope.test_root)
     assert root.name.startswith("cp-explorer-fixture-") and root.resolve(strict=True) == root
     expected = f"cp-explorer-fixture-{repeat}.txt"

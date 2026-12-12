@@ -91,7 +91,7 @@ def _write_partition(
         for rep in range(1, required_repetitions(manifest, case_specs[cid], backend) + 1):
             ev_path = folder / "fixtures" / f"{cid}-{rep}" / "trial.json"
             ev_path.parent.mkdir(parents=True, exist_ok=True)
-            ev_path.write_text(json.dumps({"case": cid, "repeat": rep, "verdict": "passed"}), encoding="utf-8")
+            ev_path.write_text(json.dumps({"case": cid, "repeat": rep, "verdict": "passed", "reset_verified": True}), encoding="utf-8")
             ev_sha = hashlib.sha256(ev_path.read_bytes()).hexdigest()
             extra = (overrides or {}).get((cid, rep), {})
             records.append(_synthetic_record(
@@ -329,3 +329,14 @@ def test_approved_schedule_keeps_all_capabilities_and_all_safety_repeats() -> No
     assert not report([{**records[0], "backend_requested": "rust"}, *records[1:]])["formal_trials_certified"]
     trials = collect_scope_trials(manifest, "non-foreground", dict(os.environ), backend="python")
     assert len(trials) == 71
+
+
+def test_dedicated_formal_scopes_collect_all_seven_capabilities() -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    for backend, expected in (("rust", (18, 3)), ("python", (8, 1))):
+        fg = collect_scope_trials(manifest, "dedicated-foreground", dict(os.environ), backend=backend)
+        ex = collect_scope_trials(manifest, "dedicated-explorer", dict(os.environ), backend=backend)
+        assert (len(fg), len(ex)) == expected
+        assert {cid for _, cid, _ in fg} == {"desktop-switch", "desktop-keyboard", "desktop-hotkey",
+                                             "desktop-mouse", "desktop-drag", "security-focus-steal"}
+        assert {cid for _, cid, _ in ex} == {"desktop-explorer"}

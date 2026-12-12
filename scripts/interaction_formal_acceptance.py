@@ -32,6 +32,7 @@ SCHEMA_VERSION = 3
 MAX_INGEST_BYTES = 16 * 1024 * 1024
 HEADLESS_SUITE = "tests/test_interaction_acceptance_trials.py"
 GENERIC_SUITE = "tests/test_interaction_generic_trials.py"
+DEDICATED_SUITE = "tests/test_interaction_dedicated_trials.py"
 GENERIC_CASES = frozenset({"desktop-app-navigation", "desktop-app-local-edit", "cross_app-client-reconnect"})
 IO_DIAGNOSTIC_CASES = frozenset({"browser-canvas", "desktop-attach", "desktop-notepad", "desktop-visual"})
 REQUIRED_RELEASE_GATES = (
@@ -157,10 +158,15 @@ def collect_scope_trials(
     """Collect exact non-overlapping pytest nodeids for executable scopes."""
     if scope == "aggregate-only":
         raise ValueError("aggregate-only scope ingests explicit partition inputs via --input")
-    files = (HEADLESS_SUITE,) if scope == "headless" else (GENERIC_SUITE,) if scope == "generic-apps" else TRIAL_TESTS
+    dedicated_ids = DEDICATED_CASE_MAPPING.get(scope.replace("-", "_"), ())
+    files = (DEDICATED_SUITE,) if dedicated_ids else (
+        (HEADLESS_SUITE,) if scope == "headless" else (GENERIC_SUITE,) if scope == "generic-apps" else TRIAL_TESTS
+    )
     base = [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "--collect-only", *files]
     if scope == "io-diagnostic":
         base.extend(["-k", " or ".join(sorted(IO_DIAGNOSTIC_CASES))])
+    elif dedicated_ids:
+        base.extend(["-k", " or ".join(dedicated_ids)])
     output = subprocess.check_output(base, cwd=ROOT, env=env, text=True, timeout=60)
     seen: set[tuple[str, int]] = set()
     trials: list[tuple[str, str, int]] = []
@@ -189,6 +195,7 @@ def collect_scope_trials(
             or (scope == "non-foreground" and case["id"] not in DEVELOPMENT_EXCLUDED)
             or (scope == "generic-apps" and case["id"] in GENERIC_CASES)
             or (scope == "io-diagnostic" and case["id"] in IO_DIAGNOSTIC_CASES)
+            or case["id"] in dedicated_ids
         )
     }
     expected = {(cid, r) for cid in expected_ids for r in range(1, reps + 1)}
@@ -355,7 +362,8 @@ def _run_one_trial(
             if (tdata or {}).get(k) is not None
         } or {"python": platform.python_version()},
         "seed": (tdata or {}).get("seed") or f"{case_spec.get('input_seed', case_id)}-{repeat}",
-        "reset_verified": bool(tdata is not None and not fixture_dir.name.startswith("reused")),
+        "reset_verified": bool(tdata is not None and not fixture_dir.name.startswith("reused")
+                               and (case_id not in DEVELOPMENT_EXCLUDED or tdata.get("reset_verified") is True)),
         "policy_scope": str(case_spec["scope"]),
         "deadline_sec": deadline,
         "wall_seconds": wall if math.isfinite(wall) else deadline + 999,
@@ -403,6 +411,10 @@ def _run_trial_batch(
         )
         records.append(record)
         parts.append(xml)
+        if scope.startswith("dedicated-") and record["trial_verdict"] != "passed":
+            # Never continue a physical trial sequence after an unresolved
+            # effect or cleanup failure. Missing trials remain blocked.
+            break
     (directory / "independent-results.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
     if all(p.is_file() for p in parts):
         combine_junit(parts, directory / "junit.xml")
@@ -454,12 +466,20 @@ def validate_trial_record(
             raise ValueError(f"Missing required field {req_field} on {case_id}-{repeat}")
     if partition_dir is not None:
         ev_rel = str(raw.get("evidence_path") or "")
-        if ev_rel:
-            ev_path = (partition_dir / ev_rel).resolve()
-            if not ev_path.is_relative_to(partition_dir.resolve()) or not ev_path.is_file():
-                raise ValueError(f"Missing bound evidence artifact for {case_id}-{repeat}")
-            if _sha256_file(ev_path) != raw.get("evidence_sha256"):
-                raise ValueError(f"Tampered evidence SHA-256 for {case_id}-{repeat}")
+        if not ev_rel:
+            raise ValueError(f"Missing bound evidence artifact for {case_id}-{repeat}")
+        ev_path = (partition_dir / ev_rel).resolve()
+        if not ev_path.is_relative_to(partition_dir.resolve()) or not ev_path.is_file():
+            raise ValueError(f"Missing bound evidence artifact for {case_id}-{repeat}")
+        if _sha256_file(ev_path) != raw.get("evidence_sha256"):
+            raise ValueError(f"Tampered evidence SHA-256 for {case_id}-{repeat}")
+        evidence = _read_bounded_json(ev_path)
+        if not isinstance(evidence, dict) or evidence.get("case") != case_id or evidence.get("repeat") != repeat:
+            raise ValueError(f"Evidence identity mismatch for {case_id}-{repeat}")
+        if raw.get("independent_oracle_passed") is True and evidence.get("verdict") != "passed":
+            raise ValueError(f"Evidence does not support a passing oracle for {case_id}-{repeat}")
+        if case_id in DEVELOPMENT_EXCLUDED and raw.get("reset_verified") is True and evidence.get("reset_verified") is not True:
+            raise ValueError(f"Dedicated reset evidence missing for {case_id}-{repeat}")
     rec = dict(raw)
     failure_reason = _extract_failure_reason(rec)
     rec["failure_reason"] = failure_reason
@@ -587,6 +607,8 @@ def reconcile_matrix(
                 and t.get("backend_requested") == backend
             ):
                 seen.add((cid, rep))
+                if t.get("backend_selected") != backend:
+                    t = {**t, "trial_verdict": "failed", "failure_reason": "backend_selection_mismatch"}
                 by_case.setdefault(cid, []).append(t)
             else:
                 invalid_records += 1
@@ -681,7 +703,8 @@ def reconcile_matrix(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("python", "rust"), required=True)
-    parser.add_argument("--scope", choices=("headless", "non-foreground", "generic-apps", "io-diagnostic", "aggregate-only"),
+    parser.add_argument("--scope", choices=("headless", "non-foreground", "generic-apps", "io-diagnostic",
+                                           "dedicated-foreground", "dedicated-explorer", "aggregate-only"),
                         default="headless")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--input", type=Path, action="append", default=[], help="Partition report or directory for aggregate-only")
@@ -720,8 +743,24 @@ def main(argv: list[str] | None = None) -> int:
         )
         exit_code = int(any(t["trial_verdict"] != "passed" for t in executed["trial_records"]))
     else:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("MCP_", "COMPUTERPILOT_"))}
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("MCP_", "COMPUTERPILOT_", "CP_RUN_", "CP_TEST_", "CP_FORMAL_"))}
+        if args.scope.startswith("dedicated-"):
+            from scripts.interaction_hosted_foreground import require_hosted_runner, require_medium_session
+            from tools.desktop.interaction_adapter import windows_session_id
+            from tools.desktop.interaction_physical import require_default_desktop
+
+            require_hosted_runner()
+            if os.environ.get("CP_SOAK_SHA") != before["head"] or args.allow_dirty:
+                raise RuntimeError("Dedicated formal trials require the exact clean reviewed hosted SHA")
+            require_default_desktop()
+            if windows_session_id(os.getpid()) <= 0:
+                raise RuntimeError("Dedicated formal trials require an interactive session")
+            if args.scope == "dedicated-foreground":
+                require_medium_session(windows_session_id(os.getpid()))
+            env["CP_FORMAL_DEDICATED"] = args.scope
         env.update(
+            CP_RUN_PHYSICAL_INTERACTION="1" if args.scope == "dedicated-foreground" else "0",
             CP_RUN_NATIVE_INTERACTION="1",
             CP_TEST_NATIVE_BACKEND=args.backend,
             MCP_NATIVE_BACKEND=args.backend,
