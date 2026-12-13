@@ -388,7 +388,7 @@ class BrowserInteractionDriver:
 
     async def _live_locator(self, value: BrowserBinding, scope: Any, node: UINode) -> Any:
         locator = _locator(scope, _node_locator(node))
-        if await locator.count() == 1 and await _ancestors_match(locator, node.ancestors, 1000):
+        if await asyncio.wait_for(self._exact_identity_probe(locator, node), timeout=1):
             return locator
         # The redacted DOM name deliberately omits editable descendant text.
         # Native accessible names (e.g. a select inside a wrapping label)
@@ -396,7 +396,7 @@ class BrowserInteractionDriver:
         # only if a fresh, complete normalized observation still matches.
         if node.identifier:
             structural = _locator(scope, Locator(identifier=node.identifier, role=node.role, ancestors=node.ancestors))
-            if await structural.count() == 1 and await _ancestors_match(structural, node.ancestors, 1000):
+            if await asyncio.wait_for(self._exact_identity_probe(structural, node), timeout=1):
                 fresh = await self._snapshot(value, scope, 5000, 64000)
                 matches = [
                     self._node({**item, "ref": node.ref, "frame": node.frame})
@@ -503,18 +503,17 @@ class BrowserInteractionDriver:
                 await prepared.handle.dispose()
 
     @staticmethod
-    async def _exact_identity_probe(scope: Any, prepared: BrowserPrepared, node: UINode) -> bool | None:
-        """One read of exact locator uniqueness, ancestry and held DOM identity.
+    async def _exact_identity_probe(locator: Any, node: UINode, held: Any = None) -> bool | None:
+        """One read of uniqueness, ancestry and, after preparation, held DOM identity.
 
         None means the normalized accessible-name route did not match; the
         existing complete-snapshot structural fallback must still prove identity.
         False is a distinct, exact but replaced element and must not fall back.
         """
-        locator = _locator(scope, _node_locator(node))
         probe = await locator.evaluate_all(
             "(elements, held) => { if (elements.length !== 1) return null; "
             "const el = elements[0]; return [(" + ANCESTOR_IDS_JS
-            + ")(el), el === held && el.isConnected]; }", prepared.handle,
+            + ")(el), (held === null || el === held) && el.isConnected]; }", held,
         )
         if (
             isinstance(probe, list) and len(probe) == 2 and isinstance(probe[0], list)
@@ -545,13 +544,18 @@ class BrowserInteractionDriver:
             scope = await self._scope(value, page, node.frame)
             if scope is not prepared.scope:
                 raise NotDispatched("interaction_stale_target", "Prepared frame identity changed.")
-            same = await self._exact_identity_probe(scope, prepared, node)
+            same = await self._exact_identity_probe(_locator(scope, _node_locator(node)), node, prepared.handle)
             if same is None:
                 same = await self._structural_identity(value, scope, prepared, node)
             if not same:
                 raise NotDispatched("interaction_stale_target", "Browser element or structural ancestry changed.")
-            if not await prepared.handle.is_visible() or not await prepared.handle.is_enabled():
-                raise NotDispatched("interaction_stale_target", "Browser element identity or actionability changed.")
+            # Settle both native reads before the final password check, preserving error order.
+            states = await asyncio.gather(prepared.handle.is_visible(), prepared.handle.is_enabled(), return_exceptions=True)
+            for state in states:
+                if isinstance(state, BaseException):
+                    raise state
+                if not state:
+                    raise NotDispatched("interaction_stale_target", "Browser element identity or actionability changed.")
             if await prepared.handle.get_attribute("type") == "password":
                 raise NotDispatched("interaction_sensitive_target", "Password controls require separate authorization.")
         except Exception as exc:

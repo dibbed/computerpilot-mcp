@@ -16,19 +16,20 @@ from tools.browser import interaction_adapter as adapter
     ([[], True], True, True, "text", None),
     ([[], False], True, True, "text", "interaction_stale_target"),
     ([[], True], False, True, "text", "interaction_stale_target"),
+    ([[], True], False, RuntimeError("secondary read"), "text", "interaction_stale_target"),
     ([[], True], True, False, "text", "interaction_stale_target"),
     ([[], True], True, True, "password", "interaction_sensitive_target"),
 ])
 def test_exact_revalidation_uses_one_locator_probe(
     monkeypatch: pytest.MonkeyPatch, probe: list[object], visible: bool,
-    enabled: bool, kind: str, expected: str | None,
+    enabled: bool | RuntimeError, kind: str, expected: str | None,
 ) -> None:
     page = object()
     manager = SimpleNamespace(semantic_generation=lambda sid: 1)
     driver = adapter.BrowserInteractionDriver(manager)  # type: ignore[arg-type]
     binding = adapter.BrowserBinding("session", "scope", ("http", "127.0.0.1", 80), page)
-    handle = SimpleNamespace(is_visible=AsyncMock(return_value=visible),
-                             is_enabled=AsyncMock(return_value=enabled),
+    enabled_read = AsyncMock(side_effect=enabled) if isinstance(enabled, RuntimeError) else AsyncMock(return_value=enabled)
+    handle = SimpleNamespace(is_visible=AsyncMock(return_value=visible), is_enabled=enabled_read,
                              get_attribute=AsyncMock(return_value=kind))
     prepared = adapter.BrowserPrepared(handle, 1, page)
     node = UINode(ref="n1", role="textbox", name="Fixture", provenance="dom")
@@ -45,6 +46,68 @@ def test_exact_revalidation_uses_one_locator_probe(
         assert exc.value.code == expected
     locator.evaluate_all.assert_awaited_once()
     assert locator.evaluate_all.await_args.args[1] is handle
+    if expected == "interaction_stale_target":
+        handle.get_attribute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("probe", [[["group"], True], [["other"], True], [["group"], False], None])
+def test_prepare_resolves_unique_ancestry_in_one_read(monkeypatch: pytest.MonkeyPatch, probe: object) -> None:
+    page = object()
+    driver = adapter.BrowserInteractionDriver()
+    binding = adapter.BrowserBinding("session", "scope", ("http", "127.0.0.1", 80), page)
+    node = UINode(ref="n1", role="textbox", name="Name", ancestors=("group",), provenance="dom")
+    locator = SimpleNamespace(evaluate_all=AsyncMock(return_value=probe),
+                              count=AsyncMock(side_effect=AssertionError("separate count RPC")))
+    monkeypatch.setattr(adapter, "_locator", lambda *args: locator)
+    if probe == [["group"], True]:
+        assert asyncio.run(driver._live_locator(binding, page, node)) is locator
+    else:
+        with pytest.raises(NotDispatched) as exc:
+            asyncio.run(driver._live_locator(binding, page, node))
+        assert exc.value.code == "interaction_target_changed"
+    locator.evaluate_all.assert_awaited_once()
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_revalidation_overlaps_native_reads_after_identity(monkeypatch: pytest.MonkeyPatch, cancel: bool) -> None:
+    async def exercise() -> None:
+        page = object()
+        driver = adapter.BrowserInteractionDriver(SimpleNamespace(semantic_generation=lambda sid: 1))  # type: ignore[arg-type]
+        binding = adapter.BrowserBinding("session", "scope", ("http", "127.0.0.1", 80), page)
+        node = UINode(ref="n1", role="button", name="Submit", provenance="dom")
+        started = asyncio.Event()
+        settled: set[str] = set()
+        locator = SimpleNamespace(evaluate_all=AsyncMock(return_value=[[], True]))
+        monkeypatch.setattr(adapter, "_locator", lambda *args: locator)
+        monkeypatch.setattr(driver, "_page", lambda value: page)
+
+        async def read(name: str) -> bool:
+            locator.evaluate_all.assert_awaited_once()
+            try:
+                if name == "enabled":
+                    started.set()
+                await asyncio.wait_for(started.wait(), 1)
+                if cancel:
+                    await asyncio.Event().wait()
+                return True
+            finally:
+                settled.add(name)
+
+        handle = SimpleNamespace(is_visible=lambda: read("visible"), is_enabled=lambda: read("enabled"),
+                                 get_attribute=AsyncMock(return_value="text"))
+        task = asyncio.create_task(driver._revalidate(binding, adapter.BrowserPrepared(handle, 1, page), node))
+        if cancel:
+            await asyncio.wait_for(started.wait(), 1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            handle.get_attribute.assert_not_awaited()
+        else:
+            assert await task is page
+            handle.get_attribute.assert_awaited_once_with("type")
+        assert settled == {"visible", "enabled"}
+
+    asyncio.run(exercise())
 
 
 def test_false_predicate_polls_are_bounded_without_shortening_stability(
