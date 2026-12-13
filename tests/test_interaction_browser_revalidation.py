@@ -68,6 +68,25 @@ def test_prepare_resolves_unique_ancestry_in_one_read(monkeypatch: pytest.Monkey
     locator.evaluate_all.assert_awaited_once()
 
 
+def test_cancel_at_locator_completion_cannot_return_a_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def exercise() -> None:
+        page = object()
+        driver = adapter.BrowserInteractionDriver()
+        binding = adapter.BrowserBinding("session", "scope", ("http", "127.0.0.1", 80), page)
+        node = UINode(ref="n1", role="textbox", name="Name", provenance="dom")
+
+        async def resolve(*args: object) -> list[object]:
+            task.cancel()
+            return [[], True]
+
+        monkeypatch.setattr(adapter, "_locator", lambda *args: SimpleNamespace(evaluate_all=resolve))
+        task = asyncio.create_task(driver._live_locator(binding, page, node))
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 def test_revalidation_overlaps_native_reads_after_identity(monkeypatch: pytest.MonkeyPatch, cancel: bool) -> None:
     async def exercise() -> None:
@@ -86,9 +105,10 @@ def test_revalidation_overlaps_native_reads_after_identity(monkeypatch: pytest.M
             try:
                 if name == "enabled":
                     started.set()
-                await asyncio.wait_for(started.wait(), 1)
-                if cancel:
-                    await asyncio.Event().wait()
+                async with asyncio.timeout(1):
+                    await started.wait()
+                    if cancel:
+                        await asyncio.Event().wait()
                 return True
             finally:
                 settled.add(name)

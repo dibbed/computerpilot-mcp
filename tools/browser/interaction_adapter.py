@@ -387,8 +387,13 @@ class BrowserInteractionDriver:
         return page
 
     async def _live_locator(self, value: BrowserBinding, scope: Any, node: UINode) -> Any:
+        async def matches_identity(candidate: Any) -> bool | None:
+            # Keep cancellation in this task even if the read completes concurrently on Python 3.11.
+            async with asyncio.timeout(1):
+                return await self._exact_identity_probe(candidate, node)
+
         locator = _locator(scope, _node_locator(node))
-        if await asyncio.wait_for(self._exact_identity_probe(locator, node), timeout=1):
+        if await matches_identity(locator):
             return locator
         # The redacted DOM name deliberately omits editable descendant text.
         # Native accessible names (e.g. a select inside a wrapping label)
@@ -396,7 +401,7 @@ class BrowserInteractionDriver:
         # only if a fresh, complete normalized observation still matches.
         if node.identifier:
             structural = _locator(scope, Locator(identifier=node.identifier, role=node.role, ancestors=node.ancestors))
-            if await asyncio.wait_for(self._exact_identity_probe(structural, node), timeout=1):
+            if await matches_identity(structural):
                 fresh = await self._snapshot(value, scope, 5000, 64000)
                 matches = [
                     self._node({**item, "ref": node.ref, "frame": node.frame})

@@ -9,7 +9,7 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ### 2026-12-13
 
-- Resolve browser locator uniqueness and ancestry in one read during preparation. Check native visibility and enabled state together after proving target identity, before the final password check.
+- Resolve browser locator uniqueness and ancestry in one bounded read that preserves cancellation on Python 3.11. Check native visibility and enabled state together after proving target identity, before the final password check.
 - Record the owner's explicit v0.12.0 policy amendment: independent human sign-off is optional; all nine exact-source machine workflows, authenticated raw evidence and current attempts, owner-only publication and main-push checks remain required. Do not represent an absent review as approval.
 
 ### 2026-12-12
