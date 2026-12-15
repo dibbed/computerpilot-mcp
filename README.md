@@ -146,10 +146,10 @@ The [v0.11.0 source release notes](docs/V0.11.0-RELEASE-NOTES.md), [v0.10.1 rele
 
 Licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) and [binary provenance](BINARY_PROVENANCE.md).
 
-## Release candidate evaluation
+## Release status
 
-The repair branch carries v0.12.0 metadata for isolated [candidate qualification](docs/V0.12.0-VALIDATION.md). Stable publication and automatic upgrades remain separate. Use the published v0.11.0 stable channel until a new release is approved. See the [RC notes](docs/V0.12.0-rc.1-RELEASE-NOTES.md) for the earlier preview.
+The v0.12.0 Cross-Platform Preview was published on GitHub and PyPI on December 13, 2026. The v0.12.1 patch adds an experimental native audio delivery probe; see the [release notes](docs/V0.12.1-RELEASE-NOTES.md) and [validation record](docs/V0.12.1-VALIDATION.md). Publication of v0.12.1 remains subject to the guarded release workflow. The probe tests transport support, not model hearing or arbitrary media analysis.
 
-## PyPI distribution candidate
+## PyPI distribution
 
-A separately staged Python wheel and source distribution (Python 3.11+) are in release validation. The installed stdio CLI has explicit state-directory configuration and defaults to the observer profile. PyPI Trusted Publishing is configured; stable v0.11.0 is published and new versions remain subject to release validation. See [distribution scope and installation instructions](docs/PYPI.md).
+The Python wheel and source distribution (Python 3.11+) are published through Trusted Publishing. The installed stdio CLI has explicit state-directory configuration and defaults to the observer profile. Install with `python -m pip install computerpilot-mcp`; new versions remain subject to release validation. See [distribution scope and installation instructions](docs/PYPI.md).

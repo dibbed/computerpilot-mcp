@@ -136,8 +136,8 @@ asyncio.run(run())
         raise RuntimeError(f"MCP restart returned invalid tool count: {tool_count!r}")
     if payload.get("unique_tool_names") is not True:
         raise RuntimeError("MCP restart registered duplicate tool names")
-    if os.name == "nt" and tool_count != 157:
-        raise RuntimeError(f"MCP restart registered {tool_count} tools instead of 157 on Windows")
+    if os.name == "nt" and tool_count != 158:
+        raise RuntimeError(f"MCP restart registered {tool_count} tools instead of 158 on Windows")
     return payload
 
 

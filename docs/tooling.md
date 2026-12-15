@@ -28,6 +28,10 @@ MCP_TOOL_PROFILE=<profile>
 
 `coding_core` uses the coding domains with an exact 44-tool native catalog covering discovery, files, project/LSP context, verification, Git, recovery and job observation/cancellation. Set it before startup and restart; clients can cache the catalog for the whole session. Choose `coding` or `full` and restart when broader capabilities are needed. Hidden native tools are rejected before dispatch, and extensions need explicit `coding_core` profile eligibility. Profiles are capability filters, not security sandboxes; visible mutations keep their existing policy, lifecycle and recovery guards. Static SDK journeys pass, but the separately budgeted live-model UX comparison is unverified; this profile does not change the default.
 
+### Experimental native audio delivery probe
+
+`test_audio_delivery` takes no arguments and returns a single integrity-checked, short synthetic WAV as MCP `AudioContent` with MIME `audio/wav`. It is available by default in the full profile; restricted allowlists are unchanged. No arbitrary audio file is read and no external model is called. SDK transport success does not establish that a client or model can perceive audio. Codex returned inaccessible audio in an isolated test; ChatGPT Web understanding is unverified. `read_file` remains a text reader with existing image delivery and binary-file rejection. General `read_media` is not part of this release.
+
 ### Opt-in native read batching
 
 The [2026-10-28 real GPT/Tunnel acceptance](development/NATIVE-READ-BATCH-LIVE-ACCEPTANCE-2026-10-28.md) measured 5 warmups and 30 rounds per case through the connected plugin. N16 p95 was 9.895 seconds for the fastest direct mode (parallel 4) versus 1.646 seconds for Batch 4, an 83.37% reduction. N4 improved from 4.587 to 1.680 seconds. All 1,470 calls returned correct, complete results and the service drained its active read/claim counters. The operator installation keeps Batch enabled across normal starts; other installations still opt in. These are measured connection results, not a general latency guarantee.

@@ -23,7 +23,7 @@ def runtime_file(name: str) -> bool:
     parts = PurePosixPath(name).parts
     if not parts or any(part in {"..", ".agent_state", ".secrets", "__pycache__", ".venv"} for part in parts):
         return False
-    if name in ROOT_FILES or name == "tools/panel/index.html":
+    if name in ROOT_FILES or name in {"tools/panel/index.html", "core/audio_probe.wav"}:
         return True
     if len(parts) > 1 and parts[0] in {"core", "tools"}:
         return name.endswith(".py")

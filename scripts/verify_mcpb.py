@@ -22,6 +22,8 @@ import asyncio, json, os, sys
 from pathlib import Path
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import AudioContent
+from packaging.version import Version
 
 async def run():
     uv, source, state, fixture, cache = sys.argv[1:]
@@ -56,6 +58,17 @@ async def run():
             health = await client.call_tool('server_health', {})
             assert not health.is_error and health.structured_content['ok']
             versions.add(health.structured_content['version'])
+            if Version(health.structured_content['version']) >= Version('0.12.1'):
+                if profile=='observer':
+                    assert 'test_audio_delivery' not in names
+                else:
+                    import base64, hashlib
+                    audio=await client.call_tool('test_audio_delivery',{})
+                    assert not audio.is_error and audio.structured_content is None and len(audio.content)==1
+                    item=audio.content[0]
+                    assert isinstance(item,AudioContent) and item.mime_type=='audio/wav'
+                    raw=base64.b64decode(item.data,validate=True)
+                    assert hashlib.sha256(raw).hexdigest()=='80089cef82ae6e18f88a70b6e8594d61dd07ef93cf019f1e4dc6871b62f82c9f'
             if preview:
                 assert health.structured_content['active_browser_sessions']==0
                 denial=await client.call_tool('interaction_open',{'request':{'url':'http://127.0.0.1:9/'}})

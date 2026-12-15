@@ -644,7 +644,7 @@ def test_ten_tool_output_schemas_preserve_catalog_identity(monkeypatch: pytest.M
             assert names <= tools.keys()
             if profile == "full":
                 # Windows-only tool domains are excluded by capability negotiation on POSIX.
-                assert len(tools) == (157 if os.name == "nt" else 142)
+                assert len(tools) == (158 if os.name == "nt" else 143)
             for name in names:
                 schema = tools[name].output_schema
                 assert schema is not None
@@ -918,7 +918,7 @@ def test_portable_catalogue_excludes_only_platform_gated_domains(
     monkeypatch.setattr(registry, "detect_capabilities", lambda: fake_posix)
 
     async def scenario() -> None:
-        for profile, count in (("full", 142), ("coding", 101), ("coding_core", 44)):
+        for profile, count in (("full", 143), ("coding", 102), ("coding_core", 44)):
             monkeypatch.setattr(registry, "SETTINGS", replace(registry.SETTINGS, tool_profile=profile))
             tools = await registry.create_server().list_tools()
             assert len(tools) == count
@@ -950,13 +950,15 @@ def test_p08_catalogue_budget_and_non_output_metadata_are_preserved() -> None:
     from core import registry
 
     baseline = {
-        "full": (157 if os.name == "nt" else 142, 161424, "dd943f86782309bdadfce181d99ff868ae7a1a496a2aeaadcb177ad3e47257e6"),
-        "coding": (101, 100462, "63d7cefc60e4f461de32b37fa45d3aeca267ada484e074114f9824d0d570e593"),
+        "full": (158 if os.name == "nt" else 143, 161424, "dd943f86782309bdadfce181d99ff868ae7a1a496a2aeaadcb177ad3e47257e6"),
+        "coding": (102, 100462, "63d7cefc60e4f461de32b37fa45d3aeca267ada484e074114f9824d0d570e593"),
         "coding_core": (44, 47156, "6bac11be7330500d44e2439fe434e216faf46e0ccd025b8c2cb7c7614b88275f"),
     }
     names = {"code_context", "affected_tests", "search_files", "project_summary", "job_status",
              "workflow_status", "server_health", "verify_changes", "language_diagnostics", "execution_recommend"}
-    added_tools = {"command_status", "windows_scheduled_task", "submit_jobs", "jobs_snapshot", "cross_language_references"}
+    added_tools = {
+        "command_status", "windows_scheduled_task", "submit_jobs", "jobs_snapshot", "cross_language_references", "test_audio_delivery",
+    }
 
     def encode(value: Any) -> bytes:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
@@ -1056,6 +1058,7 @@ def test_p08_catalogue_budget_and_non_output_metadata_are_preserved() -> None:
                     "submit_jobs": 3_072,
                     "jobs_snapshot": 2_048,
                     "cross_language_references": 1_280,
+                    "test_audio_delivery": 1_024,
                 }
                 assert all(len(encode([item])) <= descriptor_budgets[item["name"]] for item in extra_descriptors)
                 # Budget the added terminal resource schema separately; do not

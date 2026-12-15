@@ -69,6 +69,7 @@ job_status job_wait job_output cancel_job
 """.split())
 
 PREFERRED_USE: dict[str, str] = {
+    "test_audio_delivery": "Test native audio delivery; protocol success does not establish model hearing.",
     "apply_patch": "Use for transactional multi-file unified-diff edits.",
     "replace_exact": "Use for one bounded exact replacement with an expected match count.",
     "write_file": "Use only for an intentional full-file replacement.",

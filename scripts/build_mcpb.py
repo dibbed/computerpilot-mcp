@@ -58,7 +58,7 @@ def included(name: str) -> bool:
     path = PurePosixPath(name)
     if path.is_absolute() or any(part in {"", ".", "..", ".secrets", ".agent_state", "__pycache__", ".venv"} for part in path.parts):
         return False
-    if name in ROOT_FILES:
+    if name in ROOT_FILES or name == "core/audio_probe.wav":
         return True
     if len(path.parts) > 1 and path.parts[0] in {"core", "tools", "scripts"}:
         return path.suffix == ".py"
