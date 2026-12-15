@@ -11,9 +11,11 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
 from mcp.server import MCPServer
+from mcp.types import CallToolResult
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.artifacts import deliver_text
+from core.audio_probe import audio_delivery_probe
 from core.audit import audit_action
 from core.config import resolve_path
 from core.errors import ToolError
@@ -117,6 +119,15 @@ def _model_image_result(target: Path) -> dict[str, Any]:
     return image_tool_result(metadata, target, delivery="auto")
 
 
+def _register_audio_probe(mcp: MCPServer) -> None:
+    @mcp.tool(annotations=READ_ONLY, structured_output=False)
+    @compact_errors("test_audio_delivery")
+    def test_audio_delivery() -> CallToolResult:
+        """Return a short synthetic WAV as native MCP AudioContent to test client audio support."""
+
+        return audio_delivery_probe()
+
+
 def register(mcp: MCPServer, *, batch_enabled: bool = False) -> None:
     if batch_enabled:
         reader = BatchReader(mcp)
@@ -132,6 +143,8 @@ def register(mcp: MCPServer, *, batch_enabled: bool = False) -> None:
         ) -> BatchResult:
             """Read independent local text windows in one response; use read_file for one file. No shared snapshot or hard I/O timeout."""
             return await reader.execute(root, items, max_parallel, timeout_sec)
+
+    _register_audio_probe(mcp)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     @compact_errors("view_image")

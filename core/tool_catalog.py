@@ -74,6 +74,9 @@ def _meta(
 TOOL_EXECUTION_METADATA: dict[str, ToolExecutionMetadata] = {
     # Filesystem
     "read_file": _meta("read_file", "filesystem", RouteClass.NATIVE_FILESYSTEM, 5, RiskClass.LOW, RecoverabilityClass.STRONG),
+    "test_audio_delivery": _meta(
+        "test_audio_delivery", "filesystem", RouteClass.NATIVE_FILESYSTEM, 5, RiskClass.LOW, RecoverabilityClass.STRONG,
+    ),
     "native_read_batch": _meta(
         "native_read_batch", "filesystem", RouteClass.NATIVE_FILESYSTEM, 5, RiskClass.LOW, RecoverabilityClass.STRONG,
     ),

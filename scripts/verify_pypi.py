@@ -21,6 +21,8 @@ from pathlib import Path
 from importlib.metadata import version
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.types import AudioContent
+from packaging.version import Version
 
 async def call(client,name,args):
     result=await client.call_tool(name,args)
@@ -51,6 +53,17 @@ async def run():
             counts[profile]=len(names)
             health=await call(client,'server_health',{})
             runtime_versions.add(health['version'])
+            if Version(health['version']) >= Version('0.12.1'):
+                if profile=='observer':
+                    assert 'test_audio_delivery' not in names
+                else:
+                    import base64, hashlib
+                    audio=await client.call_tool('test_audio_delivery',{})
+                    assert not audio.is_error and audio.structured_content is None and len(audio.content)==1
+                    item=audio.content[0]
+                    assert isinstance(item,AudioContent) and item.mime_type=='audio/wav'
+                    raw=base64.b64decode(item.data,validate=True)
+                    assert hashlib.sha256(raw).hexdigest()=='80089cef82ae6e18f88a70b6e8594d61dd07ef93cf019f1e4dc6871b62f82c9f'
             data=await call(client,'read_file',{'path':str(fixture),'max_chars':100})
             assert data['content']=='installed package fixture'
             if profile=='observer':

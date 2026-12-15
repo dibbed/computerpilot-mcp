@@ -26,6 +26,7 @@ _SERVER_BOOTSTRAP = (
 )
 REQUIRED_TOOLS = {
     "view_image",
+    "test_audio_delivery",
     "read_file",
     "write_file",
     "create_file",

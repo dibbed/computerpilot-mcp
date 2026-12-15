@@ -7,6 +7,15 @@ Project releases do not bundle upstream tunnel-client/Cloudflared executables; m
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-15
+
+- Add the experimental read-only `test_audio_delivery` native MCP tool to the full catalog, returning one integrity-checked synthetic WAV AudioContent block. No arbitrary file paths, external upload or changes to binary text reading.
+- Include the fixed fixture in wheel and MCPB distributions, test profile restrictions and retain existing Rust and Tunnel behavior. Client-side audio understanding is not established; `read_media` is not included.
+
+## [0.12.0] - 2026-12-13
+
+Published on GitHub and PyPI as a Cross-Platform Preview; the following December 12–13 entries record historical qualification work.
+
 ### 2026-12-13
 
 - Resolve browser locator uniqueness and ancestry in one bounded read that preserves cancellation on Python 3.11. Check native visibility and enabled state together after proving target identity, before the final password check.

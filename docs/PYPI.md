@@ -1,6 +1,6 @@
 # PyPI distribution
 
-Project: computerpilot-mcp. Stable v0.11.0 is published; v0.12.0-rc.1 is an explicitly selected candidate pending its publication gates. The existing source and GitHub release launchers have not been replaced by the installed distribution.
+Project: computerpilot-mcp. The v0.12.0 Cross-Platform Preview was published on PyPI on December 13, 2026; v0.12.1 adds the experimental audio delivery probe, subject to release validation. The existing source and GitHub release launchers have not been replaced by the installed distribution.
 
 ## Installation
 
