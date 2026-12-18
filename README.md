@@ -11,7 +11,7 @@ ComputerPilot MCP connects compatible AI clients to structured local tools for s
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Get started locally](docs/installation.md) · [Run the demos](docs/examples/product-demo.md) · [Benchmarks](docs/development/MATURITY-VALIDATION-2026-12-07.md) · [Downloads](https://github.com/dibbed/computerpilot-mcp/releases/latest) · [Glama directory listing](https://glama.ai/mcp/servers/dibbed/computerpilot-mcp)
+[Install from GitHub MCP Registry](https://github.com/mcp/io.github.dibbed/computerpilot-mcp) · [Get started locally](docs/installation.md) · [Run the demos](docs/examples/product-demo.md) · [Benchmarks](docs/development/MATURITY-VALIDATION-2026-12-07.md) · [Downloads](https://github.com/dibbed/computerpilot-mcp/releases/latest) · [Glama directory listing](https://glama.ai/mcp/servers/dibbed/computerpilot-mcp)
 
 ![ComputerPilot product capability overview (diagram, not a screenshot)](docs/media/product-overview.svg)
 
