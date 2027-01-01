@@ -153,3 +153,11 @@ The v0.12.0 Cross-Platform Preview was published on GitHub and PyPI on December 
 ## PyPI distribution
 
 The Python wheel and source distribution (Python 3.11+) are published through Trusted Publishing. The installed stdio CLI has explicit state-directory configuration and defaults to the observer profile. Install with `python -m pip install computerpilot-mcp`; new versions remain subject to release validation. See [distribution scope and installation instructions](docs/PYPI.md).
+
+## Maintainer
+
+Maintained by **Ali Khalili (Dibbed / ItsDibbed)**.
+
+- [Official website and profile](https://dibbed.github.io/about/)
+- [GitHub profile](https://github.com/dibbed)
+- [LinkedIn](https://www.linkedin.com/in/itsdibbed/)
